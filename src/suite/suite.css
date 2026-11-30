@@ -1,0 +1,187 @@
+/* Delad Studio-svit: skarpt arkitektoniskt formspråk, färgpalett, timer, vattenmärke & GPU-snälla Space Ambiance-ytor */
+
+.suite-swatches {
+ display: inline-flex;
+ align-items: center;
+ gap: 4px;
+ padding: 3px 6px;
+ border-radius: 2px;
+ background: color-mix(in srgb, currentColor 6%, transparent);
+ border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.suite-swatch {
+ width: 14px;
+ height: 14px;
+ border-radius: 2px;
+ border: 1px solid rgba(255, 255, 255, 0.45);
+ cursor: pointer;
+ padding: 0;
+ transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.suite-swatch:hover,
+.suite-swatch.on {
+ transform: scale(1.16);
+ border-color: #ffffff;
+}
+
+.suite-timer {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ padding: 3px 8px;
+ border-radius: 2px;
+ font-size: 11.5px;
+ font-weight: 700;
+ font-variant-numeric: tabular-nums;
+ background: rgba(245, 158, 11, 0.14);
+ color: #fbbf24;
+ border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.suite-watermark {
+ position: absolute;
+ inset: 0;
+ pointer-events: none;
+ z-index: 1;
+ display: grid;
+ place-items: center;
+ opacity: 0.07;
+ color: currentColor;
+ user-select: none;
+}
+
+/* GPU-vänliga animerade Space Ambiance-ytor (ZERO filter: blur -> inga compositor-frysningar) */
+.suite-surface {
+ position: absolute;
+ inset: 0;
+ pointer-events: none;
+ overflow: hidden;
+ z-index: 0;
+ contain: strict;
+ --gas-a: rgba(56, 189, 248, 0.18);
+ --gas-b: rgba(168, 85, 247, 0.16);
+ --gas-c: rgba(236, 72, 153, 0.08);
+ --star-opacity: 0.72;
+}
+
+.suite-surface[data-surface='aurora'] {
+ --gas-a: rgba(16, 185, 129, 0.2);
+ --gas-b: rgba(56, 189, 248, 0.18);
+ --gas-c: rgba(139, 92, 246, 0.1);
+ --star-opacity: 0.65;
+}
+
+.suite-surface[data-surface='void'] {
+ --gas-a: rgba(148, 163, 184, 0.08);
+ --gas-b: rgba(56, 189, 248, 0.07);
+ --gas-c: rgba(15, 23, 42, 0.28);
+ --star-opacity: 0.84;
+}
+
+.suite-surface[data-surface='solar'] {
+ --gas-a: rgba(245, 158, 11, 0.2);
+ --gas-b: rgba(244, 63, 94, 0.18);
+ --gas-c: rgba(168, 85, 247, 0.1);
+ --star-opacity: 0.66;
+}
+
+.suite-surface[data-surface='cyber'] {
+ --gas-a: rgba(34, 211, 238, 0.18);
+ --gas-b: rgba(99, 102, 241, 0.2);
+ --gas-c: rgba(14, 165, 233, 0.12);
+ --star-opacity: 0.76;
+}
+
+.suite-surface[data-surface='clean'] {
+ display: none;
+}
+
+.suite-nebula-a,
+.suite-nebula-b {
+ position: absolute;
+ inset: -15%;
+ pointer-events: none;
+ will-change: transform;
+}
+
+.suite-nebula-a {
+ background:
+  radial-gradient(ellipse 52% 44% at 22% 24%, var(--gas-a) 0%, var(--gas-c) 38%, transparent 72%),
+  radial-gradient(ellipse 40% 34% at 74% 30%, var(--gas-b) 0%, transparent 68%);
+ animation: suiteNebulaDriftA 38s ease-in-out infinite alternate;
+}
+
+.suite-nebula-b {
+ background:
+  radial-gradient(ellipse 54% 46% at 78% 76%, var(--gas-b) 0%, var(--gas-c) 40%, transparent 74%),
+  radial-gradient(ellipse 38% 36% at 28% 80%, var(--gas-a) 0%, transparent 66%);
+ animation: suiteNebulaDriftB 46s ease-in-out infinite alternate;
+}
+
+.suite-stars-1,
+.suite-stars-2 {
+ position: absolute;
+ inset: -40px;
+ opacity: var(--star-opacity);
+ will-change: transform;
+}
+
+.suite-stars-1 {
+ background-image:
+  radial-gradient(1.4px 1.4px at 24px 38px, rgba(255, 255, 255, 0.9), transparent),
+  radial-gradient(1px 1px at 96px 142px, rgba(224, 242, 254, 0.72), transparent),
+  radial-gradient(1.6px 1.6px at 172px 64px, rgba(255, 255, 255, 0.92), transparent),
+  radial-gradient(1.2px 1.2px at 218px 190px, rgba(186, 230, 253, 0.78), transparent),
+  radial-gradient(1px 1px at 62px 210px, rgba(255, 255, 255, 0.6), transparent),
+  radial-gradient(1.3px 1.3px at 140px 18px, rgba(243, 232, 255, 0.8), transparent);
+ background-size: 260px 260px;
+ animation: suiteStarDrift1 56s linear infinite;
+}
+
+.suite-stars-2 {
+ background-image:
+  radial-gradient(1.8px 1.8px at 52px 84px, rgba(255, 255, 255, 0.85), transparent),
+  radial-gradient(1.2px 1.2px at 188px 236px, rgba(165, 243, 252, 0.74), transparent),
+  radial-gradient(2px 2px at 310px 118px, rgba(255, 255, 255, 0.82), transparent),
+  radial-gradient(1.4px 1.4px at 270px 320px, rgba(221, 214, 254, 0.7), transparent),
+  radial-gradient(1px 1px at 112px 344px, rgba(255, 255, 255, 0.55), transparent);
+ background-size: 380px 380px;
+ animation: suiteStarDrift2 84s linear infinite;
+}
+
+.suite-vignette {
+ position: absolute;
+ inset: 0;
+ background: radial-gradient(circle at 50% 45%, transparent 50%, rgba(2, 6, 23, 0.48) 100%);
+}
+
+@keyframes suiteNebulaDriftA {
+ 0% { transform: translate3d(0, 0, 0) scale(1); }
+ 100% { transform: translate3d(3%, 2.5%, 0) scale(1.04); }
+}
+
+@keyframes suiteNebulaDriftB {
+ 0% { transform: translate3d(0, 0, 0) scale(1.02); }
+ 100% { transform: translate3d(-3%, -2.5%, 0) scale(0.98); }
+}
+
+@keyframes suiteStarDrift1 {
+ from { transform: translate3d(0, 0, 0); }
+ to { transform: translate3d(-24px, -32px, 0); }
+}
+
+@keyframes suiteStarDrift2 {
+ from { transform: translate3d(0, 0, 0); }
+ to { transform: translate3d(18px, -24px, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+ .suite-nebula-a,
+ .suite-nebula-b,
+ .suite-stars-1,
+ .suite-stars-2 {
+  animation: none;
+ }
+}

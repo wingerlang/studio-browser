@@ -1,0 +1,26 @@
+{
+  "name": "@emergens/tools",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "sideEffects": [
+    "./src/whiteboard/web/element.mjs",
+    "./src/pulse/web/element.mjs",
+    "./src/mindmap/web/element.mjs",
+    "./src/deck/web/element.mjs",
+    "./src/notes/web/element.mjs",
+    "./src/studio/web/element.mjs"
+  ],
+  "exports": {
+    "./whiteboard/element": "./src/whiteboard/web/element.mjs",
+    "./pulse/element": "./src/pulse/web/element.mjs",
+    "./mindmap/element": "./src/mindmap/web/element.mjs",
+    "./deck/element": "./src/deck/web/element.mjs",
+    "./notes/element": "./src/notes/web/element.mjs",
+    "./studio/element": "./src/studio/web/element.mjs",
+    "./realtime/client": "./src/realtime/client.mjs"
+  }
+}

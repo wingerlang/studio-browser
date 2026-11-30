@@ -1,0 +1,634 @@
+// Datamodell och reducer för Studio | Notes (<emergens-notes>):
+// Kombinerar Google Keep-snabbkort och OneNote-anteckningsbok (sektioner -> sidor -> block) + live datakällor.
+
+export const NOTES_TEMPLATES = ['blank', 'meeting_notes', 'project_keep'];
+export const NOTES_VIEW_MODES = ['keep', 'notebook'];
+export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'table', 'data_source', 'embed'];
+
+export function createNotesState({
+ id = `n_${Date.now().toString(36)}`,
+ title = 'Studio Notes',
+ theme = 'aurora',
+ watermark = null,
+ viewMode = 'keep',
+ template = 'blank'
+} = {}) {
+ const now = Date.now();
+ const sec1Id = 'sec_inbox';
+ const sec2Id = 'sec_work';
+
+ const base = {
+  id,
+  title,
+  theme,
+  watermark: watermark || {preset: 'none', text: '', imageUrl: ''},
+  timer: null,
+  permissions: {
+   editMode: 'collab' // 'collab' | 'add_only' | 'admin'
+  },
+  viewMode: NOTES_VIEW_MODES.includes(viewMode) ? viewMode : 'keep',
+  sections: {
+   [sec1Id]: {id: sec1Id, title: 'Snabbanteckningar', color: '#a5d8ff', order: 0, createdAt: now}
+  },
+  pages: {},
+  activeSectionId: sec1Id,
+  activePageId: null
+ };
+
+ if (template === 'meeting_notes') {
+  base.title = title === 'Studio Notes' ? 'Mötesanteckningar' : title;
+  base.viewMode = 'notebook';
+  base.sections[sec2Id] = {id: sec2Id, title: 'Beslut & Action', color: '#b2f2bb', order: 1, createdAt: now + 1};
+  const p1 = 'page_agenda';
+  const p2 = 'page_decisions';
+  base.pages[p1] = {
+   id: p1,
+   sectionId: sec1Id,
+   title: 'Veckomöte — Agenda & Stödord',
+   color: '#fff3a8',
+   tags: ['möte', 'agenda'],
+   pinned: true,
+   archived: false,
+   order: 0,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now,
+   updatedAt: now,
+   blocks: [
+    {id: 'blk_1', kind: 'heading', level: 1, text: 'Dagens agenda'},
+    {id: 'blk_2', kind: 'paragraph', text: 'Samla nuläge, beslutspunkter och nästa steg direkt i realtid.'},
+    {
+     id: 'blk_3',
+     kind: 'checklist',
+     items: [
+      {id: 'chk_1', text: 'Gå igenom föregående veckas åtgärder', done: true, owner: 'Teamet', deadline: ''},
+      {id: 'chk_2', text: 'Prioritera veckans sprint-mål', done: false, owner: '', deadline: ''},
+      {id: 'chk_3', text: 'Skicka sammanfattning till Deck', done: false, owner: '', deadline: ''}
+     ]
+    }
+   ]
+  };
+  base.pages[p2] = {
+   id: p2,
+   sectionId: sec2Id,
+   title: 'Beslutslogg',
+   color: '#b2f2bb',
+   tags: ['beslut'],
+   pinned: false,
+   archived: false,
+   order: 1,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now + 2,
+   updatedAt: now + 2,
+   blocks: [
+    {id: 'blk_4', kind: 'heading', level: 2, text: 'Beslut & ägare'},
+    {
+     id: 'blk_5',
+     kind: 'table',
+     headers: ['Beslut', 'Ägare', 'Status'],
+     rows: [
+      ['Lansera Studio-sviten', 'Produktteamet', 'Pågår'],
+      ['Pilot med kundgrupp', 'Facilitator', 'Planerad']
+     ]
+    }
+   ]
+  };
+  base.activePageId = p1;
+ } else if (template === 'project_keep') {
+  base.title = title === 'Studio Notes' ? 'Idékort & Sprint' : title;
+  base.viewMode = 'keep';
+  const p1 = 'page_ideas';
+  const p2 = 'page_tasks';
+  const p3 = 'page_customer';
+  base.pages[p1] = {
+   id: p1,
+   sectionId: sec1Id,
+   title: 'Kärnidéer inför Q4',
+   color: '#fff3a8',
+   tags: ['idé', 'prioritet'],
+   pinned: true,
+   archived: false,
+   order: 0,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now,
+   updatedAt: now,
+   blocks: [
+    {id: 'blk_k1', kind: 'paragraph', text: 'Snabb onboarding utan trösklar — allt sparas och synkas live.'},
+    {id: 'blk_k2', kind: 'paragraph', text: 'Dra kort rakt in i Deck för presentation på 10 sekunder.'}
+   ]
+  };
+  base.pages[p2] = {
+   id: p2,
+   sectionId: sec1Id,
+   title: 'Checklista före demo',
+   color: '#b2f2bb',
+   tags: ['beslut', 'demo'],
+   pinned: true,
+   archived: false,
+   order: 1,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now + 1,
+   updatedAt: now + 1,
+   blocks: [
+    {
+     id: 'blk_k3',
+     kind: 'checklist',
+     items: [
+      {id: 'chk_k1', text: 'Förbered Board-mall', done: true, owner: '', deadline: ''},
+      {id: 'chk_k2', text: 'Koppla Pulse-fråga', done: true, owner: '', deadline: ''},
+      {id: 'chk_k3', text: 'Testa live-delning i Teams', done: false, owner: '', deadline: ''}
+     ]
+    }
+   ]
+  };
+  base.pages[p3] = {
+   id: p3,
+   sectionId: sec1Id,
+   title: 'Kundinsikter',
+   color: '#a5d8ff',
+   tags: ['kund'],
+   pinned: false,
+   archived: false,
+   order: 2,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now + 2,
+   updatedAt: now + 2,
+   blocks: [{id: 'blk_k4', kind: 'paragraph', text: 'Användare älskar att kunna gå från stödord till färdiga slides utan copy-paste.'}]
+  };
+  base.activePageId = p1;
+ } else {
+  // 'blank': start with one clean editable card/page ready to type
+  const p1 = 'page_start';
+  base.pages[p1] = {
+   id: p1,
+   sectionId: sec1Id,
+   title: 'Ny anteckning',
+   color: '#fff3a8',
+   tags: [],
+   pinned: false,
+   archived: false,
+   order: 0,
+   authorId: 'sys',
+   authorName: 'Studio',
+   createdAt: now,
+   updatedAt: now,
+   blocks: [{id: 'blk_start', kind: 'paragraph', text: ''}]
+  };
+  base.activePageId = p1;
+ }
+
+ return base;
+}
+
+export function getNotesPermissions(doc) {
+ const p = doc?.permissions || {};
+ return {
+  editMode: ['collab', 'add_only', 'admin'].includes(p.editMode) ? p.editMode : 'collab'
+ };
+}
+
+export function canAddNotes(doc, me) {
+ if (me?.role === 'admin') return true;
+ const mode = getNotesPermissions(doc).editMode;
+ return mode === 'collab' || mode === 'add_only';
+}
+
+export function canEditNotes(doc, me, page = null) {
+ if (me?.role === 'admin') return true;
+ const mode = getNotesPermissions(doc).editMode;
+ if (mode === 'collab') return true;
+ if (mode === 'add_only' && page && me?.id && page.authorId === me.id) return true;
+ return false;
+}
+
+function nextId(prefix) {
+ return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+const safeStr = v => (v === null || v === undefined ? '' : String(v));
+
+function normalizeChecklistItems(items = [], fallbackText = '') {
+ if (!Array.isArray(items) || items.length === 0) {
+  return fallbackText ? [{id: nextId('chk'), text: safeStr(fallbackText), done: false, owner: '', deadline: ''}] : [];
+ }
+ return items.map(it => ({
+  id: it?.id || nextId('chk'),
+  text: safeStr(it?.text),
+  done: Boolean(it?.done),
+  owner: safeStr(it?.owner),
+  deadline: safeStr(it?.deadline)
+ }));
+}
+
+function normalizeTableData(headers, rows, defaultHeaders = ['Kolumn 1', 'Kolumn 2'], defaultRows = [['', '']]) {
+ const normHeaders = Array.isArray(headers) && headers.length > 0 ? headers.map(safeStr) : [...defaultHeaders];
+ const width = normHeaders.length;
+ const normRows = Array.isArray(rows)
+  ? rows.map(r => {
+     const arr = Array.isArray(r) ? r : [];
+     return Array.from({length: width}, (_, idx) => safeStr(arr[idx]));
+    })
+  : defaultRows.map(r => Array.from({length: width}, (_, idx) => safeStr(r[idx])));
+ return {headers: normHeaders, rows: normRows};
+}
+
+function normalizeBlockData(b) {
+ const out = {...b, id: b.id || nextId('blk')};
+ if (out.liveRef && typeof out.liveRef === 'object') out.liveRef = {...out.liveRef};
+ if (out.kind === 'heading' || out.kind === 'paragraph') out.text = safeStr(out.text);
+ else if (out.kind === 'checklist') out.items = normalizeChecklistItems(out.items, '');
+ else if (out.kind === 'table' || out.kind === 'data_source') {
+  const tbl = normalizeTableData(
+   out.headers,
+   out.rows,
+   out.kind === 'data_source' ? ['Namn', 'Detalj'] : ['Kolumn 1', 'Kolumn 2'],
+   out.kind === 'data_source' ? [] : [['', '']]
+  );
+  out.headers = tbl.headers;
+  out.rows = tbl.rows;
+ }
+ return out;
+}
+
+function normalizeTag(raw) {
+ return String(raw ?? '')
+  .trim()
+  .replace(/^#+/, '')
+  .toLowerCase()
+  .slice(0, 32);
+}
+
+export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role: 'participant'}) {
+ if (!doc || !op || typeof op.type !== 'string') return doc;
+ const now = Date.now();
+ const isAdmin = actor?.role === 'admin';
+ const next = structuredClone(doc);
+
+ switch (op.type) {
+  case 'note:setTitle': {
+   if (!isAdmin && getNotesPermissions(next).editMode !== 'collab') return doc;
+   next.title = String(op.title ?? '').trim() || 'Studio Notes';
+   return next;
+  }
+  case 'note:setViewMode': {
+   if (NOTES_VIEW_MODES.includes(op.viewMode)) {
+    next.viewMode = op.viewMode;
+   }
+   return next;
+  }
+  case 'note:setTheme': {
+   if (!isAdmin) return doc;
+   if (op.theme) next.theme = String(op.theme);
+   return next;
+  }
+  case 'note:setWatermark': {
+   if (!isAdmin) return doc;
+   next.watermark = {
+    preset: op.watermark?.preset || 'none',
+    text: String(op.watermark?.text ?? ''),
+    imageUrl: String(op.watermark?.imageUrl ?? '')
+   };
+   return next;
+  }
+  case 'note:setTimer': {
+   if (!isAdmin) return doc;
+   if (!op.timer || !op.timer.endsAt) {
+    next.timer = null;
+   } else {
+    next.timer = {
+     endsAt: Number(op.timer.endsAt),
+     durationMs: Number(op.timer.durationMs || 0),
+     label: String(op.timer.label ?? '')
+    };
+   }
+   return next;
+  }
+  case 'note:setPermissions': {
+   if (!isAdmin) return doc;
+   const editMode = ['collab', 'add_only', 'admin'].includes(op.editMode) ? op.editMode : 'collab';
+   next.permissions = {editMode};
+   return next;
+  }
+
+  // Sections
+  case 'section:add': {
+   if (!canAddNotes(next, actor)) return doc;
+   const id = op.id || nextId('sec');
+   const order = Object.keys(next.sections || {}).length;
+   next.sections[id] = {
+    id,
+    title: String(op.title ?? 'Ny sektion').trim() || 'Ny sektion',
+    color: op.color || '#a5d8ff',
+    order,
+    createdAt: now
+   };
+   next.activeSectionId = id;
+   return next;
+  }
+  case 'section:update': {
+   if (!canEditNotes(next, actor)) return doc;
+   const sec = next.sections?.[op.sectionId];
+   if (!sec) return doc;
+   if (op.title !== undefined) sec.title = String(op.title).trim() || sec.title;
+   if (op.color !== undefined) sec.color = String(op.color);
+   return next;
+  }
+  case 'section:delete': {
+   if (!isAdmin) return doc;
+   if (!next.sections?.[op.sectionId] || Object.keys(next.sections).length <= 1) return doc;
+   delete next.sections[op.sectionId];
+   const remainingSecIds = Object.keys(next.sections);
+   const fallbackSecId = remainingSecIds[0];
+   for (const p of Object.values(next.pages || {})) {
+    if (p.sectionId === op.sectionId) p.sectionId = fallbackSecId;
+   }
+   if (next.activeSectionId === op.sectionId) next.activeSectionId = fallbackSecId;
+   return next;
+  }
+
+  // Pages / Keep cards
+  case 'page:add': {
+   if (!canAddNotes(next, actor)) return doc;
+   const id = op.id || nextId('page');
+   const sectionId = op.sectionId && next.sections?.[op.sectionId] ? op.sectionId : next.activeSectionId || Object.keys(next.sections)[0];
+   const order = Object.values(next.pages || {}).length;
+   const blocks =
+    Array.isArray(op.blocks) && op.blocks.length > 0 ? op.blocks.map(normalizeBlockData) : [{id: nextId('blk'), kind: 'paragraph', text: safeStr(op.text)}];
+   const tags = Array.isArray(op.tags) ? op.tags.map(normalizeTag).filter(Boolean) : [];
+   next.pages[id] = {
+    id,
+    sectionId,
+    title: safeStr(op.title).trim() || 'Ny anteckning',
+    color: op.color || '#fff3a8',
+    tags,
+    pinned: Boolean(op.pinned),
+    archived: false,
+    order,
+    authorId: actor?.id || 'anon',
+    authorName: actor?.name || 'Deltagare',
+    createdAt: now,
+    updatedAt: now,
+    blocks
+   };
+   next.activePageId = id;
+   return next;
+  }
+  case 'page:update': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   if (op.title !== undefined) page.title = safeStr(op.title);
+   if (op.color !== undefined) page.color = safeStr(op.color);
+   if (op.sectionId !== undefined && next.sections?.[op.sectionId]) page.sectionId = op.sectionId;
+   if (op.pinned !== undefined) page.pinned = Boolean(op.pinned);
+   if (op.archived !== undefined) page.archived = Boolean(op.archived);
+   if (Array.isArray(op.tags)) page.tags = [...new Set(op.tags.map(normalizeTag).filter(Boolean))];
+   page.updatedAt = now;
+   return next;
+  }
+  case 'page:togglePin': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   page.pinned = !page.pinned;
+   page.updatedAt = now;
+   return next;
+  }
+  case 'page:setColor': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   if (op.color) page.color = String(op.color);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'page:addTag': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const tag = normalizeTag(op.tag);
+   if (tag && !page.tags.includes(tag)) {
+    page.tags.push(tag);
+    page.updatedAt = now;
+   }
+   return next;
+  }
+  case 'page:removeTag': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const tag = normalizeTag(op.tag);
+   page.tags = page.tags.filter(t => t !== tag);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'page:delete': {
+   const page = next.pages?.[op.pageId];
+   if (!page || (!isAdmin && !(actor?.id && page.authorId === actor.id))) return doc;
+   delete next.pages[op.pageId];
+   if (next.activePageId === op.pageId) {
+    const remaining = Object.keys(next.pages);
+    next.activePageId = remaining[0] || null;
+   }
+   return next;
+  }
+
+  // Blocks inside a page
+  case 'block:add': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const kind = NOTES_BLOCK_KINDS.includes(op.kind) ? op.kind : 'paragraph';
+   const block = {
+    id: op.id || nextId('blk'),
+    kind
+   };
+   if (op.liveRef && typeof op.liveRef === 'object') block.liveRef = {...op.liveRef};
+   if (kind === 'heading') {
+    block.level = op.level === 2 ? 2 : 1;
+    block.text = safeStr(op.text ?? 'Rubrik');
+   } else if (kind === 'paragraph') {
+    block.text = safeStr(op.text);
+   } else if (kind === 'checklist') {
+    block.items = normalizeChecklistItems(op.items, 'Ny uppgift');
+   } else if (kind === 'table') {
+    const tbl = normalizeTableData(op.headers, op.rows);
+    block.headers = tbl.headers;
+    block.rows = tbl.rows;
+   } else if (kind === 'data_source') {
+    block.sourceConfig = {
+     sourceType: op.sourceConfig?.sourceType || 'c3_users',
+     label: safeStr(op.sourceConfig?.label || 'C3 Datakälla'),
+     roomId: safeStr(op.sourceConfig?.roomId || ''),
+     lastSyncAt: op.sourceConfig?.lastSyncAt || null
+    };
+    const tbl = normalizeTableData(op.headers, op.rows, ['Namn', 'Detalj'], []);
+    block.headers = tbl.headers;
+    block.rows = tbl.rows;
+   } else if (kind === 'embed') {
+    block.embedTool = op.embedTool || 'pulse';
+    block.embedRoomId = safeStr(op.embedRoomId);
+    block.text = safeStr(op.text);
+   }
+   const idx = typeof op.index === 'number' ? Math.max(0, Math.min(page.blocks.length, op.index)) : page.blocks.length;
+   page.blocks.splice(idx, 0, block);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:update': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block) return doc;
+   if (op.kind && NOTES_BLOCK_KINDS.includes(op.kind)) block.kind = op.kind;
+   if (op.level !== undefined) block.level = op.level === 2 ? 2 : 1;
+   if (op.text !== undefined) block.text = safeStr(op.text);
+   if (op.liveRef !== undefined) block.liveRef = op.liveRef && typeof op.liveRef === 'object' ? {...op.liveRef} : undefined;
+   if (Array.isArray(op.items)) {
+    block.items = normalizeChecklistItems(op.items);
+   }
+   if (Array.isArray(op.headers) || Array.isArray(op.rows)) {
+    const tbl = normalizeTableData(Array.isArray(op.headers) ? op.headers : block.headers, Array.isArray(op.rows) ? op.rows : block.rows);
+    block.headers = tbl.headers;
+    block.rows = tbl.rows;
+   }
+   if (block.kind === 'table' && (!Array.isArray(block.headers) || block.headers.length === 0)) {
+    const tbl = normalizeTableData(block.headers, block.rows);
+    block.headers = tbl.headers;
+    block.rows = tbl.rows;
+   }
+   if (block.kind === 'checklist' && !Array.isArray(block.items)) {
+    block.items = normalizeChecklistItems([], safeStr(block.text) || '');
+   }
+   if (op.sourceConfig) block.sourceConfig = {...(block.sourceConfig || {}), ...op.sourceConfig};
+   if (op.embedTool !== undefined) block.embedTool = safeStr(op.embedTool);
+   if (op.embedRoomId !== undefined) block.embedRoomId = safeStr(op.embedRoomId);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:delete': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   page.blocks = page.blocks.filter(b => b.id !== op.blockId);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:move': {
+   const fromPage = next.pages?.[op.pageId];
+   const toPage = next.pages?.[op.targetPageId || op.pageId];
+   if (!fromPage || !toPage || !canEditNotes(next, actor, fromPage) || !canEditNotes(next, actor, toPage)) return doc;
+   const oldIdx = fromPage.blocks.findIndex(b => b.id === op.blockId);
+   if (oldIdx < 0) return doc;
+   const [moved] = fromPage.blocks.splice(oldIdx, 1);
+   const targetIdx = typeof op.targetIndex === 'number' ? Math.max(0, Math.min(toPage.blocks.length, op.targetIndex)) : toPage.blocks.length;
+   toPage.blocks.splice(targetIdx, 0, moved);
+   fromPage.updatedAt = now;
+   toPage.updatedAt = now;
+   return next;
+  }
+  case 'block:toggleCheck': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   const item = block?.items?.find(i => i.id === op.itemId);
+   if (!item) return doc;
+   item.done = !item.done;
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:addCheckItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || block.kind !== 'checklist') return doc;
+   block.items = block.items || [];
+   const newItem = {
+    id: op.itemId || nextId('chk'),
+    text: safeStr(op.text),
+    done: false,
+    owner: safeStr(op.owner),
+    deadline: safeStr(op.deadline)
+   };
+   const afterIdx = op.afterItemId ? block.items.findIndex(i => i.id === op.afterItemId) : -1;
+   if (afterIdx >= 0) block.items.splice(afterIdx + 1, 0, newItem);
+   else block.items.push(newItem);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:updateCheckItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   const item = block?.items?.find(i => i.id === op.itemId);
+   if (!item) return doc;
+   if (op.text !== undefined) item.text = safeStr(op.text);
+   if (op.done !== undefined) item.done = Boolean(op.done);
+   if (op.owner !== undefined) item.owner = safeStr(op.owner);
+   if (op.deadline !== undefined) item.deadline = safeStr(op.deadline);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:deleteCheckItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block?.items) return doc;
+   block.items = block.items.filter(i => i.id !== op.itemId);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:addTableCol': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || (block.kind !== 'table' && block.kind !== 'data_source')) return doc;
+   const headers = [...(block.headers || []).map(safeStr), safeStr(op.header ?? `Kol ${(block.headers || []).length + 1}`)];
+   const rows = (block.rows || []).map(r => [...(Array.isArray(r) ? r.map(safeStr) : []), '']);
+   const tbl = normalizeTableData(headers, rows);
+   block.headers = tbl.headers;
+   block.rows = tbl.rows;
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:syncDataSource': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || block.kind !== 'data_source') return doc;
+   const tbl = normalizeTableData(
+    Array.isArray(op.headers) ? op.headers : block.headers,
+    Array.isArray(op.rows) ? op.rows : block.rows,
+    ['Namn', 'Detalj'],
+    []
+   );
+   block.headers = tbl.headers;
+   block.rows = tbl.rows;
+   block.sourceConfig = {
+    ...(block.sourceConfig || {}),
+    lastSyncAt: now
+   };
+   page.updatedAt = now;
+   return next;
+  }
+
+  default:
+   return doc;
+ }
+}
+
+export function applyNotesPatch(doc, patch) {
+ if (!patch || typeof patch !== 'object') return doc;
+ return {...doc, ...patch};
+}
+
+export function getChecklistProgress(page) {
+ let total = 0;
+ let done = 0;
+ for (const b of page?.blocks || []) {
+  if (b.kind === 'checklist') {
+   for (const it of b.items || []) {
+    total += 1;
+    if (it.done) done += 1;
+   }
+  }
+ }
+ return {total, done};
+}
