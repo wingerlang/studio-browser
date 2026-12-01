@@ -101,7 +101,13 @@ export async function searchEntityProviders(query = '', ctx = {}) {
  for (const p of providers.values()) {
   const results = await p.search(q, ctx);
   for (const r of Array.isArray(results) ? results : []) {
-   hits.push({provider: p.type, providerLabel: p.label, icon: p.icon, visibility: p.visibility, ...r});
+   hits.push({
+    provider: p.type,
+    providerLabel: p.label,
+    icon: p.icon,
+    visibility: p.visibility,
+    ...r
+   });
   }
  }
  return hits;
@@ -135,4 +141,77 @@ export function compositeToMarkdown(report) {
   else if (child.summary) sections.push(`### ${child.title}\n\n${child.summary}`);
  }
  return sections.join('\n\n');
+}
+
+export const SOURCE_BINDING_MODES = ['live', 'snapshot'];
+export const SOURCE_BINDING_LAYOUTS = ['gallery', 'cards', 'list'];
+
+/** Komprimerar ett Source-objekt för säker inbäddning i Deck/Board-snapshots. */
+export function compactSourceBindingItem(obj = {}) {
+ return {
+  id: String(obj.id || '').slice(0, 64),
+  kind: String(obj.kind || 'card').slice(0, 32),
+  title: String(obj.title || '').slice(0, 180),
+  summary: String(obj.summary || '').slice(0, 280),
+  category: String(obj.category || '').slice(0, 60),
+  tags: Array.isArray(obj.tags) ? obj.tags.slice(0, 12).map(t => String(t).slice(0, 40)) : [],
+  fields: obj.fields && typeof obj.fields === 'object' ? clone(obj.fields) : {},
+  media: Array.isArray(obj.media)
+   ? obj.media.slice(0, 4).map(m => ({
+      blobId: String(m.blobId || '').slice(0, 80),
+      url: String(m.url || '').slice(0, 500),
+      mime: String(m.mime || '').slice(0, 80),
+      filename: String(m.filename || '').slice(0, 120),
+      width: Number(m.width) || null,
+      height: Number(m.height) || null
+     }))
+   : [],
+  updatedAt: Number(obj.updatedAt) || null
+ };
+}
+
+/** Skapa eller normalisera en SourceBinding (Live eller 1-klicks Snapshot) för inbäddning i Deck/Board. */
+export function createSourceBinding(input = {}) {
+ const sourceId = String(input.sourceId || '').slice(0, 80);
+ if (!sourceId) return null;
+ const mode = SOURCE_BINDING_MODES.includes(input.mode) ? input.mode : 'live';
+ const layout = SOURCE_BINDING_LAYOUTS.includes(input.layout) ? input.layout : 'gallery';
+ const snapshotItems = Array.isArray(input.snapshotItems) ? input.snapshotItems.slice(0, 40).map(compactSourceBindingItem) : [];
+ return {
+  sourceId,
+  viewId: String(input.viewId || 'v_approved').slice(0, 64),
+  mode,
+  layout,
+  limit: Math.max(1, Math.min(40, Math.round(Number(input.limit) || 12))),
+  filter: input.filter && typeof input.filter === 'object' ? clone(input.filter) : null,
+  frozenAt: mode === 'snapshot' ? Number(input.frozenAt) || Date.now() : null,
+  frozenBy: mode === 'snapshot' && input.frozenBy ? String(input.frozenBy).slice(0, 60) : null,
+  snapshotItems
+ };
+}
+
+/** 1-klicks frysning av en levande SourceBinding till en statisk ögonblicksbild. */
+export function freezeSourceBinding(binding, items = null, actor = null, at = Date.now()) {
+ const norm = createSourceBinding(binding);
+ if (!norm) return null;
+ const list = Array.isArray(items) ? items : norm.snapshotItems;
+ return {
+  ...norm,
+  mode: 'snapshot',
+  frozenAt: at,
+  frozenBy: String(actor?.name ?? 'Facilitator').slice(0, 60),
+  snapshotItems: list.slice(0, norm.limit).map(compactSourceBindingItem)
+ };
+}
+
+/** Lossa en fryst SourceBinding tillbaka till live-uppdatering från källan. */
+export function unfreezeSourceBinding(binding) {
+ const norm = createSourceBinding(binding);
+ if (!norm) return null;
+ return {
+  ...norm,
+  mode: 'live',
+  frozenAt: null,
+  frozenBy: null
+ };
 }

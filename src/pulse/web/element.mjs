@@ -1,13 +1,37 @@
-// Webbkomponent <emergens-pulse>: Studio | Pulse — Korsord, Tight Klump, Ordkaos, Konstellation, Fritt läge med box-markering, delade färger/rubriker & Konvertera till Board.
+// Webbkomponent <emergens-pulse>: Concept | Pulse — Korsord, Tight Klump, Ordkaos, Konstellation, Fritt läge med box-markering, delade färger/rubriker & Konvertera till Board.
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
-import {docToTransferItems, pulseToBoardState} from '../../suite/convert.mjs';
+import {docToTransferItems, pulseToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {createDocumentBarController} from '../../suite/docBar.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
-import {formatTimerMs, renderSurfaceBackdrop, renderWatermarkMarkup, SUITE_PALETTE, SUITE_THEMES} from '../../suite/tokens.mjs';
+import {
+ applyStudioTheme,
+ bindHistoryShortcuts,
+ bindRemoteBatchUndo,
+ createHistoryStack,
+ createSuiteSearchController,
+ describeSaveState,
+ formatTimerMs,
+ getStudioTheme,
+ getThemePalette,
+ getThemePaletteHexes,
+ matchesSearchFilter,
+ normalizeStudioThemeId,
+ openMagicFinder,
+ renderBulkBarHtml,
+ renderSurfaceBackdrop,
+ renderThemeBackdrop,
+ renderThemePickerOptions,
+ renderWatermarkMarkup,
+ suiteName,
+ toggleSelection,
+ toolFullName
+} from '../../suite/tokens.mjs';
 import {
  applyPulseOp,
  applyPulsePatch,
+ buildConstellationLayout,
  buildCrosswordLayout,
  buildPackedPosterLayout,
  computeChoiceStats,
@@ -66,6 +90,7 @@ export class EmergensPulse extends HTMLElement {
   this.view = 'participant';
   this.localViz = 'crossword';
   this.localTheme = null;
+  this.themePopOpen = false;
   this.soundOn = true;
   this.dupWarning = '';
   this.lastReactions = {};
@@ -77,6 +102,39 @@ export class EmergensPulse extends HTMLElement {
   this.highlightTimer = null;
   this.cwPicker = null;
   this.freeAddKind = null;
+  this._searchCtrl = null;
+  this._searchCursor = 0;
+  this.history = createHistoryStack(40);
+  this.saveState = 'saved';
+  this.docAccess = null;
+  this.docBar = null;
+  this.docBarEl = null;
+  this._lastSurfaceTheme = null;
+  this._barHtml = '';
+  this._bodyHtml = '';
+  this._footHtml = '';
+  this._onKeyDown = e => {
+   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (composed.includes(this) || this.root.contains(active)) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.openSearch();
+    }
+   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (composed.includes(this) || this.root.contains(active)) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.openFinder();
+    }
+   } else if (e.key === 'Escape' && this.selectedWords.size && !this._searchCtrl?.isOpen()) {
+    this.selectedWords = new Set();
+    this.render();
+   }
+  };
  }
 
  static get observedAttributes() {
@@ -85,6 +143,7 @@ export class EmergensPulse extends HTMLElement {
 
  attributeChangedCallback(name, _old, val) {
   if (name === 'view' && (val === 'participant' || val === 'screen' || val === 'duel')) this.view = val;
+  if (name === 'theme' && val) this.localTheme = null;
   if (name === 'studio-sound' && (val === 'false' || val === '0')) this.soundOn = false;
   if (name === 'surface' && this.root) {
    const host = this.root.querySelector('.pulse-surface-host');
@@ -116,11 +175,12 @@ export class EmergensPulse extends HTMLElement {
   if (this.getAttribute('studio-sound') === 'false') this.soundOn = false;
   this.root.innerHTML = `<link rel="stylesheet" href="${new URL('../../suite/suite.css', import.meta.url)}">
 <link rel="stylesheet" href="${new URL('./pulse.css', import.meta.url)}">
-<div class="pulse" data-mode="${esc(this.mode)}">
+<div class="pulse has-docbar" data-mode="${esc(this.mode)}">
  <div class="pulse-backdrop" aria-hidden="true"><div class="pulse-orb a"></div><div class="pulse-orb b"></div></div>
- <div class="pulse-surface-host">${renderSurfaceBackdrop(this.getAttribute('surface') || 'nebula')}</div>
+ <div class="pulse-surface-host">${this.getAttribute('surface') ? renderSurfaceBackdrop(this.getAttribute('surface')) : renderThemeBackdrop(this.localTheme || this.getAttribute('theme') || 'space')}</div>
  <div class="suite-watermark" aria-hidden="true" hidden></div>
  <div class="pulse-floats" aria-hidden="true"></div>
+ <div class="suite-docbar"></div>
  <header class="pulse-bar"></header>
  <main class="pulse-body"></main>
  <svg class="pulse-waveform" viewBox="0 0 800 60" preserveAspectRatio="none" aria-hidden="true">
@@ -128,13 +188,39 @@ export class EmergensPulse extends HTMLElement {
   <defs><linearGradient id="pulseWaveGrad" x1="0" x2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#a855f7"/><stop offset="100%" stop-color="#34d399"/></linearGradient></defs>
  </svg>
  <footer class="pulse-foot"></footer>
+ <div class="p-bulk-wrap" hidden></div>
  <div class="pulse-layer"></div>
 </div>`;
   this.wrapEl = this.root.querySelector('.pulse');
   this.layerEl = this.root.querySelector('.pulse-layer');
+  this.bulkEl = this.root.querySelector('.p-bulk-wrap');
   this.wmEl = this.root.querySelector('.suite-watermark');
   this.floatsEl = this.root.querySelector('.pulse-floats');
+  this.docBarEl = this.root.querySelector('.suite-docbar');
   this.barEl = this.root.querySelector('.pulse-bar');
+  this.docBar = createDocumentBarController({
+   mountEl: this.docBarEl,
+   popoverHostEl: this.root,
+   tool: 'pulse',
+   getRoomId: () => this.roomId,
+   getServer: () => this.server,
+   getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
+   getTicket: () => this.getAttribute('ticket') || '',
+   getTitle: () => this.doc?.title || 'Concept | Pulse',
+   getAccess: () => this.docAccess,
+   getSaveState: () => this.saveState || 'saved',
+   getShareUrl: () => this.getAttribute('share-url') || '',
+   isAdmin: () => this.me?.role === 'admin',
+   onRename: title => {
+    if (title && title !== this.doc?.title) void this.op({type: 'pulse.title', title});
+   },
+   onExport: () => this.openPulseReport(),
+   onAccessChanged: access => {
+    this.docAccess = access;
+    this.docBar?.sync();
+   },
+   onToast: msg => this.spawnFloat(msg)
+  });
   this.bodyEl = this.root.querySelector('.pulse-body');
   this.footEl = this.root.querySelector('.pulse-foot');
   this.wrapEl.addEventListener('dblclick', e => e.stopPropagation());
@@ -142,6 +228,27 @@ export class EmergensPulse extends HTMLElement {
    if (this.mode === 'card' || e.target?.closest?.('input, textarea, select')) {
     e.stopPropagation();
    }
+  });
+  this._searchCtrl = createSuiteSearchController({
+   mountEl: this.root,
+   placeholder: 'Sök ord, bidrag och personer…',
+   types: [
+    {id: 'all', label: 'Alla'},
+    {id: 'word', label: 'Ord'}
+   ],
+   getPeople: () => this.getSearchPeople(),
+   onChange: () => {
+    this._searchCursor = 0;
+    this.applySearchState();
+   },
+   onStepMatch: idx => this.focusSearchMatch(idx),
+   onClose: () => this.applySearchState()
+  });
+  globalThis.addEventListener('keydown', this._onKeyDown, true);
+  bindHistoryShortcuts(this.wrapEl, {
+   onUndo: () => this.undo(),
+   onRedo: () => this.redo(),
+   onSave: () => this.saveNow()
   });
 
   this.timerInterval = globalThis.setInterval(() => {
@@ -156,9 +263,139 @@ export class EmergensPulse extends HTMLElement {
  }
 
  disconnectedCallback() {
+  globalThis.removeEventListener('keydown', this._onKeyDown, true);
+  this.docBar?.destroy?.();
+  this.docBar = null;
   this.rt?.close();
   this.rt = null;
   if (this.timerInterval) globalThis.clearInterval(this.timerInterval);
+ }
+
+ openSearch() {
+  this._searchCtrl?.open();
+ }
+
+ openFinder() {
+  if (!this.root || !this.doc) return;
+  openMagicFinder({
+   mountEl: this.root,
+   targetTool: 'pulse',
+   apiBase: `${this.server}/tools/live-studio`,
+   getSourceDocs: () => {
+    const docs = [{tool: 'pulse', roomId: this.roomId, title: this.doc.title, doc: this.doc}];
+    this.dispatchEvent(new CustomEvent('studio-query-sources', {bubbles: true, composed: true, detail: {docs}}));
+    return docs;
+   },
+   onInsert: async prepared => {
+    const ops = transferItemsToTargetOps('pulse', prepared, {targetDoc: this.doc});
+    for (const op of ops) await this.op(op);
+   }
+  });
+ }
+
+ getSearchPeople() {
+  const map = new Map();
+  for (const r of this.doc?.responses || []) {
+   if (r.userName) map.set(r.userId || r.userName, r.userName);
+  }
+  return [...map.entries()].map(([id, name]) => ({id, name}));
+ }
+
+ applySearchState() {
+  if (!this.wrapEl || !this._searchCtrl || !this.doc) return;
+  const active = this._searchCtrl.isActive();
+  const f = this._searchCtrl.getState();
+  this.wrapEl.dataset.searchActive = active ? 'on' : 'off';
+  this.wrapEl.dataset.searchMode = f.mode || 'dim';
+  const qId = this.doc.activeQuestionId;
+  const qResps = (this.doc.responses ?? []).filter(r => r.questionId === qId);
+  const els = [...(this.bodyEl?.querySelectorAll('[data-word-key]') ?? [])];
+  const matched = [];
+  for (const el of els) {
+   const key = el.dataset.wordKey;
+   el.classList.toggle('p-multi-selected', this.selectedWords.has(key));
+   const matchingResps = qResps.filter(
+    r =>
+     String(r.value || '')
+      .trim()
+      .toLowerCase() === key
+   );
+   const contribs = matchingResps.map(r => r.userId || r.userName).filter(Boolean);
+   const ok = !active || matchesSearchFilter({searchText: el.dataset.wordLabel || el.textContent || key, type: 'word', contributors: contribs}, f);
+   el.dataset.searchMatch = ok ? 'true' : 'false';
+   delete el.dataset.searchCurrent;
+   if (ok) matched.push(el);
+  }
+  this._searchCtrl.setStats(active ? matched.length : 0, els.length, this._searchCursor);
+  if (active && matched.length) {
+   const cur = matched[Math.min(this._searchCursor, matched.length - 1)];
+   cur.dataset.searchCurrent = 'true';
+  }
+ }
+
+ focusSearchMatch(idx) {
+  this._searchCursor = idx;
+  this.applySearchState();
+  this.bodyEl?.querySelector('[data-search-current="true"]')?.scrollIntoView?.({behavior: 'smooth', block: 'center'});
+ }
+
+ renderBulkBar() {
+  if (!this.bulkEl) return;
+  const words = [...this.selectedWords];
+  if (words.length < 2) {
+   this.bulkEl.hidden = true;
+   this.bulkEl.innerHTML = '';
+   return;
+  }
+  const isAdmin = this.me?.role === 'admin';
+  const actions = [
+   {id: 'to-board', label: '-> Board', title: 'Skicka markerade ord till Board'},
+   ...(isAdmin ? [{id: 'delete', label: 'Ta bort', danger: true, title: 'Ta bort markerade ord'}] : [])
+  ];
+  this.bulkEl.hidden = false;
+  this.bulkEl.innerHTML = `<div class="suite-bulk-bar">${renderBulkBarHtml({
+   count: words.length,
+   unitLabel: 'ord markerade',
+   palette: getThemePaletteHexes(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space'),
+   actions
+  })}</div>`;
+  this.bulkEl.onclick = e => {
+   e.stopPropagation();
+   const color = e.target.closest('[data-bulk-color]')?.dataset.bulkColor;
+   if (color) {
+    this.op({type: 'word.color', words, color});
+    return;
+   }
+   const act = e.target.closest('[data-bulk-act]')?.dataset.bulkAct;
+   if (!act) return;
+   if (act === 'clear') {
+    this.selectedWords = new Set();
+    this.render();
+   } else if (act === 'to-board') {
+    const items = words.map(w => ({kind: 'note', title: w, text: w, sourceTool: 'pulse', sourceRoomId: this.roomId}));
+    this.dispatchEvent(
+     new CustomEvent('studio-transfer', {
+      bubbles: true,
+      composed: true,
+      detail: {sourceTool: 'pulse', sourceRoomId: this.roomId, sourceTitle: this.doc?.title || 'Pulse', targetTool: 'whiteboard', mode: 'copy', items}
+     })
+    );
+   } else if (act === 'delete' && isAdmin) {
+    const qId = this.doc?.activeQuestionId;
+    const toDel = (this.doc?.responses ?? []).filter(
+     r =>
+      r.questionId === qId &&
+      this.selectedWords.has(
+       String(r.value || '')
+        .trim()
+        .toLowerCase()
+      )
+    );
+    this.selectedWords = new Set();
+    for (const r of toDel) this.op({type: 'response.delete', id: r.id});
+    this.render();
+   }
+  };
  }
 
  setState(doc, me = {id: 'local', name: 'Facilitator', role: 'admin'}) {
@@ -189,8 +426,14 @@ export class EmergensPulse extends HTMLElement {
    reducer: {apply: (doc, op, me) => applyPulseOp(doc, op, me), patch: applyPulsePatch}
   });
   this.rt = rt;
+  bindRemoteBatchUndo(rt, this.history, {
+   onBatch: info => {
+    if (info?.label) this.spawnFloat(`✓ ${info.label}`);
+   }
+  });
   rt.on('welcome', (msg, initialDoc) => {
    this.me = msg?.me ?? rt.me;
+   this.docAccess = msg?.meta?.access ?? this.docAccess;
    this.doc = initialDoc ?? msg?.doc ?? this.doc;
    this.lastReactions = {...(this.doc?.reactions ?? {})};
    this.render();
@@ -206,14 +449,120 @@ export class EmergensPulse extends HTMLElement {
    this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'pulse', room: this.roomId}}));
    this.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {tool: 'pulse', roomId: this.roomId, doc: this.doc}}));
   });
+  rt.on('signal', (kind, data) => {
+   if (kind === 'access-changed' && data?.access) {
+    this.docAccess = data.access;
+    this.docBar?.sync();
+   }
+  });
+  rt.on('saveState', st => {
+   this.saveState = st || 'saved';
+   this.updateSaveUi();
+  });
  }
 
- async op(operation) {
+ updateSaveUi() {
+  this.docBar?.sync();
+  const btn = this.barEl?.querySelector('[data-pact="save"]');
+  if (!btn) return;
+  const ui = describeSaveState(this.saveState);
+  btn.dataset.saveState = this.saveState || 'saved';
+  btn.title = ui.title;
+  const span = btn.querySelector('span');
+  if (span) span.textContent = ui.label;
+ }
+
+ async saveNow() {
+  if (!this.rt) {
+   this.saveState = 'saved';
+   this.updateSaveUi();
+   this.spawnFloat('Sparat!');
+   return true;
+  }
+  if (typeof this.rt.flushNow === 'function') {
+   this.saveState = 'saving';
+   this.updateSaveUi();
+   try {
+    await this.rt.flushNow();
+    this.saveState = 'saved';
+    this.updateSaveUi();
+    this.spawnFloat('Sparat!');
+    return true;
+   } catch {
+    this.saveState = 'dirty';
+    this.updateSaveUi();
+    return false;
+   }
+  }
+  this.saveState = 'saved';
+  this.updateSaveUi();
+  return true;
+ }
+
+ buildUndoEntry(operation) {
+  if (!this.doc || !operation?.type) return null;
+  const run = o => this.op(o, {skipHistory: true});
+  if (operation.type === 'response.update' && operation.id) {
+   const prev = (this.doc.responses ?? []).find(r => r.id === operation.id);
+   if (!prev) return null;
+   return {undo: () => run({type: 'response.update', id: operation.id, value: prev.value}), redo: () => run(operation)};
+  }
+  if (operation.type === 'word.color' && Array.isArray(operation.words)) {
+   const prevColors = {...(this.doc.wordColors ?? {})};
+   return {
+    undo: async () => {
+     for (const w of operation.words) {
+      const k = String(w).toLowerCase();
+      await run({type: 'word.color', words: [w], color: prevColors[k] ?? null});
+     }
+     return true;
+    },
+    redo: () => run(operation)
+   };
+  }
+  if (operation.type === 'layout.set' && operation.vizMode) {
+   const prevViz = this.doc.vizMode || 'crossword';
+   return {undo: () => run({type: 'layout.set', vizMode: prevViz}), redo: () => run(operation)};
+  }
+  if (operation.type === 'preview.set' && operation.mode) {
+   const prevMode = this.doc.answerPreview || 'all';
+   return {undo: () => run({type: 'preview.set', mode: prevMode}), redo: () => run(operation)};
+  }
+  if (operation.type === 'votes.limit.set' && Number.isFinite(operation.maxVotesPerWord)) {
+   const prevLimit = Number.isFinite(this.doc.maxVotesPerWord) ? this.doc.maxVotesPerWord : 1;
+   return {undo: () => run({type: 'votes.limit.set', maxVotesPerWord: prevLimit}), redo: () => run(operation)};
+  }
+  return null;
+ }
+
+ async undo() {
+  if (!this.history.canUndo()) return false;
+  return this.history.undo();
+ }
+
+ async redo() {
+  if (!this.history.canRedo()) return false;
+  return this.history.redo();
+ }
+
+ async op(operation, {skipHistory = false} = {}) {
+  const undoEntry = skipHistory ? null : this.buildUndoEntry(operation);
   this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'pulse', room: this.roomId, op: operation?.type}}));
-  if (this.rt) return this.rt.op(operation);
+  if (this.rt) {
+   const res = await this.rt.op(operation);
+   if (res?.ok !== false) {
+    if (undoEntry) this.history.push(undoEntry);
+    if (!this.rt?.flushNow && this.saveState === 'saved') {
+     this.saveState = 'dirty';
+     this.updateSaveUi();
+    }
+   }
+   return res;
+  }
   const res = applyPulseOp(this.doc, operation, this.me);
   if (res.ok) {
    this.doc = res.state;
+   if (undoEntry) this.history.push(undoEntry);
    this.render();
    this.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {tool: 'pulse', roomId: this.roomId, doc: this.doc}}));
   }
@@ -400,7 +749,7 @@ export class EmergensPulse extends HTMLElement {
   if (!this.doc) return;
   const wm = this.doc.watermark ?? {preset: 'none', text: '', style: 'center', opacity: 0.08};
   const {el, close} = this.openPulseModal(
-   'Facilitera · Studio | Pulse',
+   `Facilitera · ${toolFullName('pulse')}`,
    `<div class="p-fac-sec">
  <h4>Vattenmärke</h4>
  <div class="p-fac-grid">
@@ -509,7 +858,7 @@ export class EmergensPulse extends HTMLElement {
   });
   const joinUrl = baseUrl.includes('view=') ? baseUrl : `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}view=participant`;
   openShareQrModal(this.layerEl, {
-   title: 'Dela & QR · Studio | Pulse',
+   title: `Dela & QR · ${toolFullName('pulse')}`,
    joinUrl,
    code,
    extraHtml:
@@ -557,7 +906,8 @@ export class EmergensPulse extends HTMLElement {
 
  wordColor(word, idx) {
   const custom = this.doc?.wordColors?.[String(word).toLowerCase()];
-  return custom || STAGE_PALETTE[idx % STAGE_PALETTE.length];
+  const pal = getThemePaletteHexes(this.localTheme || this.getAttribute('theme') || 'space');
+  return custom || pal[idx % pal.length];
  }
 
  renderWordStage(words, vizMode, compact) {
@@ -619,55 +969,58 @@ export class EmergensPulse extends HTMLElement {
    return `<div class="pulse-stage" style="overflow:auto"><div class="viz-packed" style="width:${poster.width}px;height:${poster.height}px">${itemsHtml}</div></div>`;
   }
   if (vizMode === 'constellation') {
-   const top = words.slice(0, 14);
-   const pts = top.map((w, i) => {
-    if (i === 0) return {x: 50, y: 50, w};
-    const angle = i * 2.39996;
-    const radius = 22 + Math.min(24, i * 2.1);
-    return {x: Math.round(50 + Math.cos(angle) * radius * 1.45), y: Math.round(50 + Math.sin(angle) * radius), w};
-   });
-   const lines = pts
+   const cLayout = buildConstellationLayout(words, compact);
+   const center = cLayout.items[0];
+   const lines = cLayout.items
     .slice(1)
-    .map((p, i) => `<line class="const-line" x1="${pts[0].x}%" y1="${pts[0].y}%" x2="${p.x}%" y2="${p.y}%" style="animation-delay:${-i * 0.4}s"/>`)
+    .map((p, i) => `<line class="const-line" x1="${center.x}" y1="${center.y}" x2="${p.x}" y2="${p.y}" style="animation-delay:${-i * 0.4}s"/>`)
     .join('');
-   const nodes = pts
+   const nodes = cLayout.items
     .map((p, i) => {
-     const size = Math.round(14 + p.w.weight * (compact ? 14 : 20));
-     const col = this.wordColor(p.w.word, i);
-     const key = p.w.word.toLowerCase();
-     return `<button type="button" class="const-node${this.highlightWordKey === key ? ' is-dup-match' : ''}" data-word-key="${esc(key)}" data-echo="${esc(p.w.word)}" style="left:${p.x}%;top:${p.y}%;font-size:${size}px;--wc:${col}" title="Gyllene vinkel-spiral (137,5°) · Klicka för +1 Eko">${esc(p.w.word)} <small style="opacity:.7">${p.w.count}</small></button>`;
+     const col = this.wordColor(p.word, i);
+     const key = p.word.toLowerCase();
+     return `<button type="button" class="const-node${this.highlightWordKey === key ? ' is-dup-match' : ''}" data-word-key="${esc(key)}" data-echo="${esc(p.word)}" style="left:${p.x}px;top:${p.y}px;font-size:${p.fontSize}px;--wc:${col}" title="Gyllene vinkel-spiral (137,5°) · Klicka för +1 Eko">${esc(p.word)} <small style="opacity:.7">${p.count}</small></button>`;
     })
     .join('');
-   return `<div class="pulse-stage"><div class="viz-constellation"><svg aria-hidden="true">${lines}</svg>${nodes}</div></div>`;
+   return `<div class="pulse-stage"><div class="viz-constellation" style="width:${cLayout.width}px;height:${cLayout.height}px"><svg viewBox="0 0 ${cLayout.width} ${cLayout.height}" width="${cLayout.width}" height="${cLayout.height}" aria-hidden="true">${lines}</svg>${nodes}</div></div>`;
   }
   if (vizMode === 'free') {
    const posMap = this.doc?.wordPositions ?? {};
+   let maxX = 360;
+   let maxY = 220;
    const wordsHtml = words
     .map((w, i) => {
      const key = w.word.toLowerCase();
      const pos = posMap[key] || {x: 40 + (i % 4) * 165, y: 40 + Math.floor(i / 4) * 72};
+     maxX = Math.max(maxX, Number(pos.x) || 0);
+     maxY = Math.max(maxY, Number(pos.y) || 0);
      const size = Math.round(15 + w.weight * (compact ? 14 : 20));
      const sel = this.selectedWords.has(key);
      return `<button type="button" class="free-word${sel ? ' selected' : ''}${this.highlightWordKey === key ? ' is-dup-match' : ''}" data-word-key="${esc(key)}" data-free-word="${esc(key)}" data-word-label="${esc(w.word)}" style="left:${pos.x}px;top:${pos.y}px;font-size:${size}px;--wc:${this.wordColor(w.word, i)}">${esc(w.word)} <small style="opacity:.75">${w.count}</small></button>`;
     })
     .join('');
    const annsHtml = Object.values(this.doc?.annotations ?? {})
-    .map(
-     a =>
-      `<div class="free-ann ${esc(a.kind)}" data-ann-id="${esc(a.id)}" style="left:${a.x}px;top:${a.y}px;color:${esc(a.color || '#f8fafc')}">${esc(a.text)}</div>`
-    )
+    .map(a => {
+     maxX = Math.max(maxX, Number(a.x) || 0);
+     maxY = Math.max(maxY, Number(a.y) || 0);
+     return `<div class="free-ann ${esc(a.kind)}" data-ann-id="${esc(a.id)}" style="left:${a.x}px;top:${a.y}px;color:${esc(a.color || '#f8fafc')}">${esc(a.text)}</div>`;
+    })
     .join('');
+   const freeW = Math.max(480, Math.round(maxX + 220));
+   const freeH = Math.max(300, Math.round(maxY + 90));
    const freeAddForm = this.freeAddKind
     ? `<form class="p-free-inline-form" data-free-add-form><input type="text" name="freeAnnText" maxlength="80" placeholder="${this.freeAddKind === 'heading' ? 'Skriv rubrik…' : 'Skriv anteckning…'}" required autocomplete="off"><button type="submit" class="p-btn primary">Lägg till</button><button type="button" class="p-btn" data-free-cancel>✕</button></form>`
     : '';
    return `<div class="free-toolbar">
- <span class="suite-swatches" title="Färga markerade ord">${SUITE_PALETTE.map(p => `<button type="button" class="suite-swatch" data-swatch="${p.hex}" style="background:${p.hex}" aria-label="${p.label}"></button>`).join('')}</span>
+ <span class="suite-swatches" title="Färga markerade ord">${getThemePalette(this.localTheme || this.getAttribute('theme') || 'space')
+  .map(p => `<button type="button" class="suite-swatch" data-swatch="${p.hex}" style="background:${p.hex}" aria-label="${p.label}"></button>`)
+  .join('')}</span>
  <button type="button" class="p-btn" data-free-act="heading">+ Rubrik</button>
  <button type="button" class="p-btn" data-free-act="text">+ Text</button>
  ${freeAddForm}
  <span style="font-size:11.5px;opacity:.72">Dra ord, eller dra en ruta över flera ord för att flytta/färga hela gruppen</span>
 </div>
-<div class="pulse-stage" style="padding:0"><div class="viz-free-stage">${wordsHtml}${annsHtml}</div></div>`;
+<div class="pulse-stage" style="padding:0"><div class="viz-free-stage" style="min-width:100%;min-height:100%;width:${freeW}px;height:${freeH}px">${wordsHtml}${annsHtml}</div></div>`;
   }
   // Ordkaos
   return `<div class="pulse-stage"><div class="viz-chaos">${words
@@ -695,12 +1048,20 @@ export class EmergensPulse extends HTMLElement {
   }
   this.layerEl?.querySelector('.p-cw-chooser')?.remove();
   const rect = cellBtn.getBoundingClientRect();
+  const hostEl = this.wrapEl || this;
+  const hostRect = hostEl.getBoundingClientRect();
+  const sx = hostRect.width / (hostEl.offsetWidth || hostRect.width || 1) || 1;
+  const sy = hostRect.height / (hostEl.offsetHeight || hostRect.height || 1) || 1;
+  const hostW = hostEl.offsetWidth || hostRect.width || 900;
+  const hostH = hostEl.offsetHeight || hostRect.height || 700;
+  const localLeft = (rect.left - hostRect.left) / sx;
+  const localTop = (rect.bottom - hostRect.top) / sy + 6;
   const pop = document.createElement('div');
   pop.className = 'p-cw-chooser';
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Välj ord i korsningen att rösta på');
-  pop.style.left = `${Math.max(8, Math.min((globalThis.innerWidth || 900) - 240, rect.left))}px`;
-  pop.style.top = `${Math.max(8, Math.min((globalThis.innerHeight || 700) - 180, rect.bottom + 6))}px`;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(hostW - 240, localLeft)))}px`;
+  pop.style.top = `${Math.round(Math.max(8, Math.min(hostH - 180, localTop)))}px`;
   pop.innerHTML = `<div class="p-cw-chooser-head">Vilket ord vill du rösta på?</div>${choices
    .map(c => {
     const myVotes = getUserWordVoteCount(this.doc, questionId, c.word, this.me?.id);
@@ -740,30 +1101,37 @@ export class EmergensPulse extends HTMLElement {
   const stage = this.bodyEl?.querySelector('.viz-free-stage');
   if (!stage) return;
   stage.onpointerdown = e => {
+   if (e.button !== 0) return;
+   e.stopPropagation();
+   const rect = stage.getBoundingClientRect();
+   const scale = rect.width / (stage.offsetWidth || rect.width || 1) || 1;
    const wordEl = e.target.closest('[data-free-word]');
    const annEl = e.target.closest('[data-ann-id]');
    if (annEl) {
-    e.stopPropagation();
     const id = annEl.dataset.annId;
     const startX = e.clientX;
     const startY = e.clientY;
     const ox = parseInt(annEl.style.left, 10) || 40;
     const oy = parseInt(annEl.style.top, 10) || 40;
     const move = ev => {
-     annEl.style.left = `${Math.max(8, ox + ev.clientX - startX)}px`;
-     annEl.style.top = `${Math.max(8, oy + ev.clientY - startY)}px`;
+     annEl.style.left = `${Math.max(8, Math.round(ox + (ev.clientX - startX) / scale))}px`;
+     annEl.style.top = `${Math.max(8, Math.round(oy + (ev.clientY - startY) / scale))}px`;
     };
     const up = ev => {
      globalThis.removeEventListener('pointermove', move);
      globalThis.removeEventListener('pointerup', up);
-     this.op({type: 'annotation.update', id, x: Math.max(8, ox + ev.clientX - startX), y: Math.max(8, oy + ev.clientY - startY)});
+     this.op({
+      type: 'annotation.update',
+      id,
+      x: Math.max(8, Math.round(ox + (ev.clientX - startX) / scale)),
+      y: Math.max(8, Math.round(oy + (ev.clientY - startY) / scale))
+     });
     };
     globalThis.addEventListener('pointermove', move);
     globalThis.addEventListener('pointerup', up);
     return;
    }
    if (wordEl) {
-    e.stopPropagation();
     const key = wordEl.dataset.freeWord;
     if (!e.shiftKey && !this.selectedWords.has(key)) {
      this.selectedWords = new Set([key]);
@@ -784,24 +1152,24 @@ export class EmergensPulse extends HTMLElement {
     const sy = e.clientY;
     let moved = false;
     const move = ev => {
-     const dx = ev.clientX - sx;
-     const dy = ev.clientY - sy;
-     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+     const dx = (ev.clientX - sx) / scale;
+     const dy = (ev.clientY - sy) / scale;
+     if (Math.abs(ev.clientX - sx) > 3 || Math.abs(ev.clientY - sy) > 3) moved = true;
      for (const [, info] of origins) {
       if (!info.el) continue;
-      info.el.style.left = `${Math.max(8, info.x + dx)}px`;
-      info.el.style.top = `${Math.max(8, info.y + dy)}px`;
+      info.el.style.left = `${Math.max(8, Math.round(info.x + dx))}px`;
+      info.el.style.top = `${Math.max(8, Math.round(info.y + dy))}px`;
      }
     };
     const up = ev => {
      globalThis.removeEventListener('pointermove', move);
      globalThis.removeEventListener('pointerup', up);
      if (!moved) return;
-     const dx = ev.clientX - sx;
-     const dy = ev.clientY - sy;
+     const dx = (ev.clientX - sx) / scale;
+     const dy = (ev.clientY - sy) / scale;
      const moves = {};
      for (const [k, info] of origins) {
-      moves[k] = {x: Math.max(8, info.x + dx), y: Math.max(8, info.y + dy)};
+      moves[k] = {x: Math.max(8, Math.round(info.x + dx)), y: Math.max(8, Math.round(info.y + dy))};
      }
      this.op({type: 'word.move', moves});
     };
@@ -811,15 +1179,14 @@ export class EmergensPulse extends HTMLElement {
    }
 
    // Marquee box selection on empty stage
-   const rect = stage.getBoundingClientRect();
-   const startX = e.clientX - rect.left;
-   const startY = e.clientY - rect.top;
+   const startX = (e.clientX - rect.left) / scale;
+   const startY = (e.clientY - rect.top) / scale;
    const box = document.createElement('div');
    box.className = 'free-marquee';
    stage.append(box);
    const move = ev => {
-    const curX = ev.clientX - rect.left;
-    const curY = ev.clientY - rect.top;
+    const curX = (ev.clientX - rect.left) / scale;
+    const curY = (ev.clientY - rect.top) / scale;
     const left = Math.min(startX, curX);
     const top = Math.min(startY, curY);
     const width = Math.abs(curX - startX);
@@ -832,8 +1199,8 @@ export class EmergensPulse extends HTMLElement {
    const up = ev => {
     globalThis.removeEventListener('pointermove', move);
     globalThis.removeEventListener('pointerup', up);
-    const curX = ev.clientX - rect.left;
-    const curY = ev.clientY - rect.top;
+    const curX = (ev.clientX - rect.left) / scale;
+    const curY = (ev.clientY - rect.top) / scale;
     const minX = Math.min(startX, curX);
     const maxX = Math.max(startX, curX);
     const minY = Math.min(startY, curY);
@@ -863,8 +1230,15 @@ export class EmergensPulse extends HTMLElement {
   if (!this.wrapEl || !this.doc) return;
   this.wrapEl.dataset.mode = this.mode;
   this.wrapEl.classList.toggle('is-frameless', this.hasAttribute('frameless'));
-  const themeAttr = this.localTheme || this.getAttribute('theme') || 'aurora';
-  this.wrapEl.dataset.theme = themeAttr;
+  const themeId = normalizeStudioThemeId(this.localTheme || this.getAttribute('theme') || 'space');
+  const themeDef = getStudioTheme(themeId);
+  applyStudioTheme(this.wrapEl, themeId);
+  this.docBar?.sync();
+  if (!this.getAttribute('surface') && this._lastSurfaceTheme !== themeId) {
+   const sHost = this.root.querySelector('.pulse-surface-host');
+   if (sHost) sHost.innerHTML = renderThemeBackdrop(themeId);
+   this._lastSurfaceTheme = themeId;
+  }
 
   // Shared suite watermark
   if (this.wmEl) {
@@ -899,30 +1273,43 @@ export class EmergensPulse extends HTMLElement {
   const hasDuel = Boolean(q && this.duelCandidates(q));
   if (this.view === 'duel' && !hasDuel) this.view = 'screen';
 
-  this.barEl.innerHTML = `<span class="pulse-suite">Studio | Pulse</span>
+  const saveUi = describeSaveState(this.saveState);
+  const barHtml = `<span class="pulse-suite">${esc(toolFullName('pulse'))}</span>
 <h2>${esc(this.doc.title)}</h2>
 ${this.doc.timer ? `<span class="suite-timer">${timerLeft > 0 ? `⏱ ${formatTimerMs(timerLeft)}` : '⏱ Klar!'}</span>` : ''}
+<span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-pact="undo" ${this.history.canUndo() ? '' : 'disabled'} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="suite-history-btn" data-pact="redo" ${this.history.canRedo() ? '' : 'disabled'} title="Gör om (Ctrl+Y)">↷</button></span>
+<button type="button" class="suite-save-btn" data-pact="save" data-save-state="${esc(this.saveState || 'saved')}" title="${esc(saveUi.title)}">💾 <span>${esc(saveUi.label)}</span></button>
 <div class="pulse-seg" role="tablist">
  <button type="button" class="${this.view === 'screen' ? 'on' : ''}" data-pview="screen">Scen</button>
  <button type="button" class="${this.view === 'participant' ? 'on' : ''}" data-pview="participant">Svara</button>
  ${hasDuel ? `<button type="button" class="${this.view === 'duel' ? 'on' : ''}" data-pview="duel">Duell ⚡</button>` : ''}
 </div>
+<button type="button" class="p-btn" data-pact="finder" title="Infoga ord eller data (Ctrl+K)">+ Infoga</button>
+<button type="button" class="p-btn" data-pact="search" title="Sök och filtrera (Ctrl+F)">🔍</button>
 <button type="button" class="p-btn" data-pact="qr" title="QR-kod och deltagarlänk">QR</button>
 ${!compact ? `<button type="button" class="p-btn" data-pact="send" title="Skicka till annan flik eller app">Skicka ↗</button>` : ''}
-<select class="p-btn" data-pact="theme" aria-label="Tema" style="padding:5px 8px;font-size:12px">
- ${SUITE_THEMES.map(t => `<option value="${t.id}"${themeAttr === t.id ? ' selected' : ''}>${t.label}</option>`).join('')}
-</select>
+<div class="suite-theme-wrap">
+ <button type="button" class="p-btn${this.themePopOpen ? ' primary' : ''}" data-pact="theme-pop" aria-haspopup="menu" aria-expanded="${this.themePopOpen ? 'true' : 'false'}" title="Byt tema i ett klick">🎨 ${esc(themeDef.shortLabel)}</button>
+ ${this.themePopOpen ? `<div class="suite-theme-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(themeId, {attrName: 'data-pulse-theme-opt'})}</div>` : ''}
+</div>
 ${isAdmin && !compact ? `<button type="button" class="p-btn" data-pact="report">Rapport</button><button type="button" class="p-btn" data-pact="facilitate">Facilitera</button>` : ''}
 <button type="button" class="p-btn" data-pact="sound" aria-label="Växla ljud">${this.soundOn ? '🔊' : '🔇'}</button>
-${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" title="Konvertera och öppna som Studio | Board">Konvertera till Board →</button>` : ''}`;
+${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" title="Konvertera och öppna som ${esc(toolFullName('whiteboard'))}">Konvertera till Board →</button>` : ''}`;
+  if (this._barHtml !== barHtml) {
+   this._barHtml = barHtml;
+   this.barEl.innerHTML = barHtml;
+  }
 
-  this.barEl.onchange = e => {
-   if (e.target.dataset.pact === 'theme') {
-    this.localTheme = e.target.value;
-    this.render();
-   }
-  };
   this.barEl.onclick = e => {
+   const pickedTheme = e.target.closest('[data-pulse-theme-opt]')?.dataset.pulseThemeOpt;
+   if (pickedTheme) {
+    e.stopPropagation();
+    this.localTheme = normalizeStudioThemeId(pickedTheme);
+    this.themePopOpen = false;
+    this.dispatchEvent(new CustomEvent('studio-theme-change', {bubbles: true, composed: true, detail: {theme: this.localTheme}}));
+    this.render();
+    return;
+   }
    const pv = e.target.closest('[data-pview]')?.dataset.pview;
    if (pv) {
     this.view = pv;
@@ -931,10 +1318,21 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
    }
    const actBtn = e.target.closest('[data-pact]');
    const act = actBtn?.dataset.pact;
+   if (act === 'undo') return void this.undo();
+   if (act === 'redo') return void this.redo();
+   if (act === 'save') return void this.saveNow();
+   if (act === 'theme-pop') {
+    e.stopPropagation();
+    this.themePopOpen = !this.themePopOpen;
+    this.render();
+    return;
+   }
    if (act === 'sound') {
     this.soundOn = !this.soundOn;
     this.render();
    }
+   if (act === 'finder') this.openFinder();
+   if (act === 'search') this.openSearch();
    if (act === 'qr') this.openPulseQrModal();
    if (act === 'send' && actBtn) {
     const r = actBtn.getBoundingClientRect();
@@ -1093,159 +1491,172 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
    }
   }
 
-  this.bodyEl.innerHTML = bodyHtml;
-
-  if (vizMode === 'free' && this.view === 'screen') {
-   this.wireFreeCanvas();
-  }
-
-  const inlineEditForm = this.bodyEl.querySelector('[data-inline-edit]');
-  if (inlineEditForm) {
-   const editInput = inlineEditForm.querySelector('input[name="editVal"]');
-   if (editInput) {
-    if (typingInline) {
-     editInput.value = typingInline.val;
-     editInput.focus();
-     if (typingInline.start !== null) editInput.setSelectionRange(typingInline.start, typingInline.end);
-    } else {
-     editInput.focus();
-     editInput.select();
-    }
-    editInput.oninput = () => {
-     this.editingDraft = editInput.value;
-    };
-    editInput.onkeydown = ev => {
-     if (ev.key === 'Escape') {
-      ev.preventDefault();
-      ev.stopPropagation();
-      this.editingRespId = null;
-      this.editingDraft = '';
-      this.render();
-     }
-    };
+  const prevStage = this.bodyEl.querySelector('.pulse-stage');
+  const savedBodyScroll = {top: this.bodyEl.scrollTop, left: this.bodyEl.scrollLeft};
+  const savedStageScroll = prevStage ? {top: prevStage.scrollTop, left: prevStage.scrollLeft} : null;
+  if (this._bodyHtml !== bodyHtml) {
+   this._bodyHtml = bodyHtml;
+   this.bodyEl.innerHTML = bodyHtml;
+   this.bodyEl.scrollTop = savedBodyScroll.top;
+   this.bodyEl.scrollLeft = savedBodyScroll.left;
+   const nextStage = this.bodyEl.querySelector('.pulse-stage');
+   if (nextStage && savedStageScroll) {
+    nextStage.scrollTop = savedStageScroll.top;
+    nextStage.scrollLeft = savedStageScroll.left;
    }
-   inlineEditForm.onsubmit = async ev => {
-    ev.preventDefault();
-    const id = inlineEditForm.dataset.inlineEdit;
-    const nextVal = (editInput ? editInput.value : '').trim().replace(/\s+/g, ' ');
-    if (!nextVal) return;
-    const res = await this.op({type: 'response.update', id, value: nextVal});
-    if (res && res.ok === false) {
-     this.dupWarning = res.error || `”${nextVal}” finns redan i dina bidrag.`;
-     this.highlightMatchingWord(nextVal.toLowerCase());
-     return;
-    }
-    this.dupWarning = '';
-    this.editingRespId = null;
-    this.editingDraft = '';
-    this.render();
-   };
-  }
 
-  const freeAddForm = this.bodyEl.querySelector('[data-free-add-form]');
-  if (freeAddForm) {
-   const freeInp = freeAddForm.querySelector('input[name="freeAnnText"]');
-   if (freeInp) {
-    if (typingFree) {
-     freeInp.value = typingFree.val;
-     freeInp.focus();
-     if (typingFree.start !== null) freeInp.setSelectionRange(typingFree.start, typingFree.end);
-    } else {
-     freeInp.focus();
-    }
+   if (vizMode === 'free' && this.view === 'screen') {
+    this.wireFreeCanvas();
    }
-   freeAddForm.onsubmit = ev => {
-    ev.preventDefault();
-    const txt = (freeInp ? freeInp.value : '').trim();
-    const kind = this.freeAddKind || 'heading';
-    this.freeAddKind = null;
-    if (txt) void this.op({type: 'annotation.create', kind, text: txt, x: 60, y: 60});
-    else this.render();
-   };
-  }
 
-  const wordForm = this.bodyEl.querySelector('[data-pform=word]');
-  if (wordForm) {
-   const input = wordForm.querySelector('input[name="word"]');
-   if (typingWord && input) {
-    input.value = typingWord.val;
-    input.focus();
-    if (typingWord.start !== null) input.setSelectionRange(typingWord.start, typingWord.end);
-   }
-   const existingSet = new Set(
-    qResps
-     .map(r =>
-      String(r.value || '')
-       .trim()
-       .replace(/\s+/g, ' ')
-       .toLowerCase()
-     )
-     .filter(Boolean)
-   );
-   if (input) {
-    input.oninput = () => {
-     const norm = input.value.trim().replace(/\s+/g, ' ').toLowerCase();
-     input.classList.remove('is-duplicate');
-     const lastToken = norm.split(',').pop()?.trim() || '';
-     if (lastToken && existingSet.has(lastToken)) {
-      this.syncWordHighlights(lastToken);
+   const inlineEditForm = this.bodyEl.querySelector('[data-inline-edit]');
+   if (inlineEditForm) {
+    const editInput = inlineEditForm.querySelector('input[name="editVal"]');
+    if (editInput) {
+     if (typingInline) {
+      editInput.value = typingInline.val;
+      editInput.focus();
+      if (typingInline.start !== null) editInput.setSelectionRange(typingInline.start, typingInline.end);
      } else {
-      this.syncWordHighlights(this.highlightWordKey);
-      if (this.dupWarning) {
-       this.dupWarning = '';
-       const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
-       if (msgEl) msgEl.hidden = true;
-      }
+      editInput.focus();
+      editInput.select();
      }
+     editInput.oninput = () => {
+      this.editingDraft = editInput.value;
+     };
+     editInput.onkeydown = ev => {
+      if (ev.key === 'Escape') {
+       ev.preventDefault();
+       ev.stopPropagation();
+       this.editingRespId = null;
+       this.editingDraft = '';
+       this.render();
+      }
+     };
+    }
+    inlineEditForm.onsubmit = async ev => {
+     ev.preventDefault();
+     const id = inlineEditForm.dataset.inlineEdit;
+     const nextVal = (editInput ? editInput.value : '').trim().replace(/\s+/g, ' ');
+     if (!nextVal) return;
+     const res = await this.op({type: 'response.update', id, value: nextVal});
+     if (res && res.ok === false) {
+      this.dupWarning = res.error || `”${nextVal}” finns redan i dina bidrag.`;
+      this.highlightMatchingWord(nextVal.toLowerCase());
+      return;
+     }
+     this.dupWarning = '';
+     this.editingRespId = null;
+     this.editingDraft = '';
+     this.render();
     };
    }
-   wordForm.onsubmit = async e => {
-    e.preventDefault();
-    const rawVal = input ? input.value : wordForm.word.value;
-    const val = rawVal.trim().replace(/\s+/g, ' ');
-    if (!val) return;
-    const enteredParts = val
-     .split(',')
-     .map(s => s.trim().replace(/\s+/g, ' '))
-     .filter(Boolean);
-    const dupWord = enteredParts.find(w => existingSet.has(w.toLowerCase()));
-    if (dupWord) {
-     this.dupWarning = `”${dupWord}” finns redan i molnet — rösta upp den markerade taggen nedan i stället!`;
-     const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
-     if (msgEl) {
-      msgEl.textContent = this.dupWarning;
-      msgEl.hidden = false;
+
+   const freeAddForm = this.bodyEl.querySelector('[data-free-add-form]');
+   if (freeAddForm) {
+    const freeInp = freeAddForm.querySelector('input[name="freeAnnText"]');
+    if (freeInp) {
+     if (typingFree) {
+      freeInp.value = typingFree.val;
+      freeInp.focus();
+      if (typingFree.start !== null) freeInp.setSelectionRange(typingFree.start, typingFree.end);
+     } else {
+      freeInp.focus();
      }
+    }
+    freeAddForm.onsubmit = ev => {
+     ev.preventDefault();
+     const txt = (freeInp ? freeInp.value : '').trim();
+     const kind = this.freeAddKind || 'heading';
+     this.freeAddKind = null;
+     if (txt) void this.op({type: 'annotation.create', kind, text: txt, x: 60, y: 60});
+     else this.render();
+    };
+   }
+
+   const wordForm = this.bodyEl.querySelector('[data-pform=word]');
+   if (wordForm) {
+    const input = wordForm.querySelector('input[name="word"]');
+    if (typingWord && input) {
+     input.value = typingWord.val;
+     input.focus();
+     if (typingWord.start !== null) input.setSelectionRange(typingWord.start, typingWord.end);
+    }
+    const existingSet = new Set(
+     qResps
+      .map(r =>
+       String(r.value || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase()
+      )
+      .filter(Boolean)
+    );
+    if (input) {
+     input.oninput = () => {
+      const norm = input.value.trim().replace(/\s+/g, ' ').toLowerCase();
+      input.classList.remove('is-duplicate');
+      const lastToken = norm.split(',').pop()?.trim() || '';
+      if (lastToken && existingSet.has(lastToken)) {
+       this.syncWordHighlights(lastToken);
+      } else {
+       this.syncWordHighlights(this.highlightWordKey);
+       if (this.dupWarning) {
+        this.dupWarning = '';
+        const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
+        if (msgEl) msgEl.hidden = true;
+       }
+      }
+     };
+    }
+    wordForm.onsubmit = async e => {
+     e.preventDefault();
+     const rawVal = input ? input.value : wordForm.word.value;
+     const val = rawVal.trim().replace(/\s+/g, ' ');
+     if (!val) return;
+     const enteredParts = val
+      .split(',')
+      .map(s => s.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+     const dupWord = enteredParts.find(w => existingSet.has(w.toLowerCase()));
+     if (dupWord) {
+      this.dupWarning = `”${dupWord}” finns redan i molnet — rösta upp den markerade taggen nedan i stället!`;
+      const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
+      if (msgEl) {
+       msgEl.textContent = this.dupWarning;
+       msgEl.hidden = false;
+      }
+      if (input) {
+       input.classList.remove('is-duplicate');
+       void input.offsetWidth;
+       input.classList.add('is-duplicate');
+       input.focus();
+       input.select();
+      }
+      this.highlightMatchingWord(dupWord.toLowerCase());
+      return;
+     }
+     this.dupWarning = '';
      if (input) {
       input.classList.remove('is-duplicate');
-      void input.offsetWidth;
-      input.classList.add('is-duplicate');
+      input.value = '';
       input.focus();
-      input.select();
      }
-     this.highlightMatchingWord(dupWord.toLowerCase());
-     return;
-    }
-    this.dupWarning = '';
-    if (input) {
-     input.classList.remove('is-duplicate');
-     input.value = '';
-     input.focus();
-    }
-    const res = await this.op({type: 'response.submit', questionId: q.id, value: val});
-    if (res && res.ok === false) {
-     const matched = res.duplicateWord || val;
-     this.dupWarning = res.error || `”${matched}” finns redan — rösta upp i stället!`;
-     const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
-     if (msgEl) {
-      msgEl.textContent = this.dupWarning;
-      msgEl.hidden = false;
+     const res = await this.op({type: 'response.submit', questionId: q.id, value: val});
+     if (res && res.ok === false) {
+      const matched = res.duplicateWord || val;
+      this.dupWarning = res.error || `”${matched}” finns redan — rösta upp i stället!`;
+      const msgEl = this.bodyEl.querySelector('[data-dup-msg]');
+      if (msgEl) {
+       msgEl.textContent = this.dupWarning;
+       msgEl.hidden = false;
+      }
+      this.highlightMatchingWord(matched.toLowerCase());
+      return;
      }
-     this.highlightMatchingWord(matched.toLowerCase());
-     return;
-    }
-    if (this.soundOn) playPulseTone('pop');
-   };
+     if (this.soundOn) playPulseTone('pop');
+    };
+   }
   }
 
   this.bodyEl.oncontextmenu = e => {
@@ -1258,6 +1669,14 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
   };
 
   this.bodyEl.onclick = e => {
+   const shiftWord = e.shiftKey ? e.target.closest('[data-word-key]')?.dataset.wordKey : null;
+   if (shiftWord) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.selectedWords = toggleSelection(this.selectedWords, shiftWord, {additive: true});
+    this.render();
+    return;
+   }
    if (e.target.closest('[data-goto-answer]')) {
     this.view = 'participant';
     this.render();
@@ -1271,8 +1690,12 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
    const vizBtn = e.target.closest('[data-viz]')?.dataset.viz;
    if (vizBtn) {
     this.localViz = vizBtn;
-    this.op({type: 'layout.set', vizMode: vizBtn});
-    this.render();
+    const opRes = this.op({type: 'layout.set', vizMode: vizBtn});
+    if (!this.rt) {
+     void opRes;
+     return;
+    }
+    if (this.me?.role !== 'admin') this.render();
     return;
    }
    const swatch = e.target.closest('[data-swatch]')?.dataset.swatch;
@@ -1344,7 +1767,11 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
   };
 
   const rx = this.doc.reactions ?? {};
-  this.footEl.innerHTML = `<div class="pulse-wave">${WAVE_EMOJIS.map(em => `<button type="button" class="wave-btn" data-wave="${em}">${em}<span>${Number(rx[em]) || 0}</span></button>`).join('')}</div><span>${respCount} svar · ${this.doc.resultsVisible ? 'Scen live' : 'Dolt'}</span>`;
+  const footHtml = `<div class="pulse-wave">${WAVE_EMOJIS.map(em => `<button type="button" class="wave-btn" data-wave="${em}">${em}<span>${Number(rx[em]) || 0}</span></button>`).join('')}</div><span>${respCount} svar · ${this.doc.resultsVisible ? 'Scen live' : 'Dolt'}</span>`;
+  if (this._footHtml !== footHtml) {
+   this._footHtml = footHtml;
+   this.footEl.innerHTML = footHtml;
+  }
   this.footEl.onclick = e => {
    const em = e.target.closest('[data-wave]')?.dataset.wave;
    if (!em) return;
@@ -1352,6 +1779,9 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
    if (this.soundOn) playPulseTone('wave');
    this.op({type: 'reaction.bump', emoji: em});
   };
+  this.renderBulkBar();
+  this.applySearchState();
+  if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
  }
 }
 

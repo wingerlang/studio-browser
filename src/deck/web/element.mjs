@@ -1,18 +1,36 @@
 // Webbkomponent <emergens-deck>: Studio | Deck — instant inline-redigering, stegvis avslöjande, live-förflyttningar, effekter & granulär behörighetsstyrning.
 
 import {connectRealtime} from '../../realtime/client.mjs';
+import {createCrdtText} from '../../realtime/textCrdt.mjs';
 import {qrSvg} from '../../qr/qr.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
+import {transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {
+ applyStudioTheme,
+ createSuiteSearchController,
+ describeSaveState,
  formatTimerMs,
+ getStudioTheme,
+ getThemePalette,
  loadViewState,
+ matchesSearchFilter,
+ normalizeStudioThemeId,
+ openMagicFinder,
+ renderBulkBarHtml,
  renderSurfaceBackdrop,
+ renderThemeBackdrop,
+ renderThemePickerOptions,
  renderWatermarkMarkup,
  saveViewState,
  SUITE_PALETTE,
  SUITE_SURFACES,
- SUITE_THEMES
+ SUITE_THEMES,
+ suiteName,
+ toggleSelection,
+ toolFullName
 } from '../../suite/tokens.mjs';
 import {
  applyDeckOp,
@@ -20,6 +38,7 @@ import {
  canAddSlides,
  canEditSlides,
  computeAutoToc,
+ createDeckState,
  DECK_FONTS,
  DECK_LAYOUTS,
  DECK_REVEAL_MODES,
@@ -31,6 +50,7 @@ import {
  toIsoDateStockholm
 } from '../model.mjs';
 import {deckToHtml, deckToMarkdown} from '../report.mjs';
+import {DECK_CONNECT_TIMEOUT_MS, describeDeckPendingView, resolveInitialDeckPresenting} from './connectionState.mjs';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 const LAYOUT_LABELS = {
@@ -38,12 +58,13 @@ const LAYOUT_LABELS = {
  bullets: 'Punktlista / Text',
  split: 'Två kolumner',
  quote: 'Citat / Highlight',
- embed: 'Inbäddat Studio-rum',
+ embed: 'Inbäddat Concept-rum',
  toc: 'Agenda (Auto-TOC)',
  upcoming: 'Kommande aktiviteter',
  spotlight: 'Event-spotlight',
  'qa-live': 'Frågor? (Live Q&A)',
- 'kpi-digest': 'Siffror & KPI-kort'
+ 'kpi-digest': 'Siffror & KPI-kort',
+ 'source-view': 'Live Source (Galleri / Kort)'
 };
 const EVENT_SOURCE_LABELS = {
  c3_activity: 'C3',
@@ -71,7 +92,12 @@ const REVEAL_LABELS = {
  'zoom-in': 'Zooma in',
  typewriter: 'Skriv in'
 };
-const FONT_LABELS = {consid: 'Consid Sans', sans: 'Modern Sans', serif: 'Klassisk Serif', mono: 'Monospace'};
+const FONT_LABELS = {
+ consid: 'Consid Sans',
+ sans: 'Modern Sans',
+ serif: 'Klassisk Serif',
+ mono: 'Monospace'
+};
 const RX_EMOJIS = ['👏', '🔥', '💡', '❤️', '🚀'];
 
 export class EmergensDeck extends HTMLElement {
@@ -96,8 +122,145 @@ export class EmergensDeck extends HTMLElement {
   this.showEffectsBar = false;
   this.undoStack = [];
   this.redoStack = [];
+  this.saveState = 'saved';
+  this.docAccess = null;
+  this.docBar = null;
+  this.docBarEl = null;
   this.timerInterval = null;
+  this.localTheme = null;
+  this.themePopOpen = false;
+  this.connectTimedOut = false;
+  this.connectError = '';
+  this.rescueCreating = false;
+  this._connectTimer = null;
+  this.selectedIds = new Set();
+  this._searchCtrl = null;
+  this._searchCursor = 0;
+  this.sourceViewCache = new Map();
+  this.sourceViewFetching = new Set();
+  this.availableSources = null;
+  this.availableSourcesLoading = false;
+  this.graphResolved = new Map();
+  this._graphPending = new Set();
+  this._crdtMap = new Map();
   this._onKeyDown = e => this.handleKeyDown(e);
+ }
+
+ graphHeaders() {
+  const h = {'content-type': 'application/json'};
+  const tkt = this.getAttribute('ticket') || '';
+  const adm = this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '';
+  if (tkt) h.authorization = `Bearer ${tkt}`;
+  if (adm) h['x-admin-key'] = adm;
+  return h;
+ }
+
+ async resolveGraphTokensAsync(tokens = []) {
+  const missing = tokens.filter(t => !this.graphResolved.has(t) && !this._graphPending.has(t));
+  if (!missing.length) return;
+  for (const t of missing) this._graphPending.add(t);
+  try {
+   let changed = false;
+   for (const raw of missing) {
+    const isMustache = raw.startsWith('{{') && raw.endsWith('}}');
+    const expr = isMustache ? raw.slice(2, -2) : raw;
+    const res = await fetch(`${this.server}/api/graph/eval`, {
+     method: 'POST',
+     headers: this.graphHeaders(),
+     body: JSON.stringify({expr})
+    });
+    const data = await res.json().catch(() => null);
+    if (data?.matched) {
+     this.graphResolved.set(raw, data.display ?? '');
+     changed = true;
+    } else {
+     this.graphResolved.set(raw, raw);
+    }
+   }
+   if (changed) this.render();
+  } catch {
+   // Ignorera offline-fel tills nästa push/render
+  } finally {
+   for (const t of missing) this._graphPending.delete(t);
+  }
+ }
+
+ async fetchLiveSourceView(binding, {force = false} = {}) {
+  if (!binding?.sourceId || binding.mode === 'snapshot') return;
+  const viewId = binding.viewId || 'v_approved';
+  const cacheKey = `${binding.sourceId}:${viewId}:${binding.limit || 12}`;
+  if (!force && (this.sourceViewFetching.has(cacheKey) || this.sourceViewCache.has(cacheKey))) return;
+  this.sourceViewFetching.add(cacheKey);
+  try {
+   const headers = {};
+   const tkt = this.getAttribute('ticket') || '';
+   const adm = localStorage.getItem(`emergens.board.admin.${binding.sourceId}`) || '';
+   if (tkt) headers.authorization = `Bearer ${tkt}`;
+   if (adm) headers['x-admin-key'] = adm;
+   const limitParam = binding.limit ? `?limit=${encodeURIComponent(binding.limit)}` : '';
+   const res = await fetch(`${this.server}/api/sources/${encodeURIComponent(binding.sourceId)}/views/${encodeURIComponent(viewId)}${limitParam}`, {
+    headers
+   });
+   const data = await res.json().catch(() => ({}));
+   this.sourceViewCache.set(cacheKey, {
+    ok: res.ok,
+    items: Array.isArray(data.items) ? data.items : [],
+    title: data.title || '',
+    error: res.ok ? '' : data.error || 'Kunde inte hämta Source-vy.',
+    fetchedAt: Date.now()
+   });
+  } catch (err) {
+   this.sourceViewCache.set(cacheKey, {
+    ok: false,
+    items: [],
+    error: err?.message || 'Nätverksfel.',
+    fetchedAt: Date.now()
+   });
+  } finally {
+   this.sourceViewFetching.delete(cacheKey);
+   this.render();
+  }
+ }
+
+ async loadAvailableSources({force = false} = {}) {
+  if (!force && (this.availableSourcesLoading || Array.isArray(this.availableSources))) return;
+  this.availableSourcesLoading = true;
+  try {
+   const headers = {};
+   const tkt = this.getAttribute('ticket') || '';
+   if (tkt) headers.authorization = `Bearer ${tkt}`;
+   const res = await fetch(`${this.server}/api/sources`, {
+    headers,
+    credentials: 'same-origin'
+   });
+   const list = res.ok ? await res.json().catch(() => []) : [];
+   this.availableSources = Array.isArray(list) ? list : [];
+  } catch {
+   this.availableSources = [];
+  } finally {
+   this.availableSourcesLoading = false;
+   if (this.modalKind === 'edit') this.render();
+  }
+ }
+
+ activeThemeId() {
+  return normalizeStudioThemeId(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
+ }
+
+ setThemeInstant(id) {
+  const normalized = normalizeStudioThemeId(id);
+  this.localTheme = normalized;
+  this.themePopOpen = false;
+  if (this.shell) applyStudioTheme(this.shell, normalized);
+  this.dispatchEvent(
+   new CustomEvent('studio-theme-change', {
+    bubbles: true,
+    composed: true,
+    detail: {theme: normalized}
+   })
+  );
+  if (this.isAdmin && this.doc) void this.op({type: 'deck.theme', theme: normalized});
+  this.render();
  }
 
  static get observedAttributes() {
@@ -146,54 +309,343 @@ export class EmergensDeck extends HTMLElement {
    suiteLink.rel = 'stylesheet';
    suiteLink.href = new URL('../../suite/suite.css', import.meta.url).href;
    this.root.append(suiteLink, link);
+   this.docBarEl = document.createElement('div');
+   this.docBarEl.className = 'suite-docbar';
    this.shell = document.createElement('div');
-   this.shell.className = 'deck';
-   this.root.append(this.shell);
+   this.shell.className = 'deck has-docbar';
+   this.root.append(this.docBarEl, this.shell);
+   this.docBar = createDocumentBarController({
+    mountEl: this.docBarEl,
+    popoverHostEl: this.root,
+    tool: 'deck',
+    getRoomId: () => this.roomId,
+    getServer: () => this.server,
+    getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
+    getTicket: () => this.getAttribute('ticket') || '',
+    getTitle: () => this.doc?.title || 'Concept | Deck',
+    getAccess: () => this.docAccess,
+    getSaveState: () => this.saveState || 'saved',
+    getShareUrl: () => this.getAttribute('share-url') || '',
+    isAdmin: () => Boolean(this.isAdmin),
+    onRename: title => {
+     if (title && title !== this.doc?.title) void this.op({type: 'deck.title', title});
+    },
+    onExport: () => {
+     this.modalKind = 'report';
+     this.render();
+    },
+    onAccessChanged: access => {
+     this.docAccess = access;
+     this.docBar?.sync();
+    }
+   });
+   this._searchCtrl = createSuiteSearchController({
+    mountEl: this.root,
+    placeholder: 'Sök slides, rubriker, punkter, talaranteckningar…',
+    types: [
+     {id: 'all', label: 'Alla'},
+     {id: 'title', label: 'Titel'},
+     {id: 'bullets', label: 'Punktlista'},
+     {id: 'split', label: 'Kolumner'},
+     {id: 'quote', label: 'Citat'},
+     {id: 'embed', label: 'Inbäddat'}
+    ],
+    getPeople: () => this.getSearchPeople(),
+    onChange: () => {
+     this._searchCursor = 0;
+     this.applySearchState();
+    },
+    onStepMatch: idx => this.focusSearchMatch(idx),
+    onClose: () => this.applySearchState()
+   });
   }
   globalThis.addEventListener('keydown', this._onKeyDown, true);
   this.timerInterval = setInterval(() => this.updateTimerChip(), 1000);
   if (this.roomId && !this.rt) this.connect();
+  else if (!this.doc) this.initLocalDoc();
+  else this.render();
+ }
+
+ openSearch() {
+  this._searchCtrl?.open();
+ }
+
+ openFinder() {
+  if (!this.shell || !this.doc) return;
+  openMagicFinder({
+   mountEl: this.root,
+   targetTool: 'deck',
+   apiBase: `${this.server}/tools/live-studio`,
+   getSourceDocs: () => {
+    const docs = [
+     {
+      tool: 'deck',
+      roomId: this.roomId,
+      title: this.doc.title,
+      doc: this.doc
+     }
+    ];
+    this.dispatchEvent(
+     new CustomEvent('studio-query-sources', {
+      bubbles: true,
+      composed: true,
+      detail: {docs}
+     })
+    );
+    return docs;
+   },
+   onInsert: async (prepared, mode) => {
+    const ops = transferItemsToTargetOps('deck', prepared, {
+     targetDoc: this.doc,
+     liveLink: mode === 'live'
+    });
+    for (const op of ops) await this.op(op);
+   }
+  });
+ }
+
+ getSearchPeople() {
+  const map = new Map();
+  for (const s of this.doc?.slides || []) {
+   if (s.authorName) map.set(s.authorId || s.authorName, s.authorName);
+  }
+  return [...map.entries()].map(([id, name]) => ({id, name}));
+ }
+
+ applySearchState() {
+  if (!this.shell || !this._searchCtrl || !this.doc) return;
+  const active = this._searchCtrl.isActive();
+  const f = this._searchCtrl.getState();
+  this.shell.dataset.searchActive = active ? 'on' : 'off';
+  this.shell.dataset.searchMode = f.mode || 'dim';
+  const slides = this.doc.slides || [];
+  const thumbs = [...this.shell.querySelectorAll('.deck-thumb[data-goto]')];
+  const matched = [];
+  for (const el of thumbs) {
+   const s = slides.find(x => x.id === el.dataset.goto);
+   if (!s) continue;
+   const searchText = [s.title, s.subtitle, s.body, ...(s.bullets || []), s.notes].filter(Boolean).join(' ');
+   const ok =
+    !active ||
+    matchesSearchFilter(
+     {
+      searchText,
+      type: s.layout || 'bullets',
+      authorId: s.authorId || s.authorName,
+      authorName: s.authorName
+     },
+     f
+    );
+   el.dataset.searchMatch = ok ? 'true' : 'false';
+   delete el.dataset.searchCurrent;
+   if (ok) matched.push({id: s.id, el});
+  }
+  this._searchCtrl.setStats(active ? matched.length : 0, slides.length, this._searchCursor);
+  if (active && matched.length) {
+   const cur = matched[Math.min(this._searchCursor, matched.length - 1)];
+   cur.el.dataset.searchCurrent = 'true';
+  }
+ }
+
+ focusSearchMatch(idx) {
+  this._searchCursor = idx;
+  this.applySearchState();
+  const cur = this.shell?.querySelector('[data-search-current="true"]');
+  const id = cur?.dataset?.goto;
+  if (id) {
+   if (this.isAdmin) void this.op({type: 'slide.goto', slideId: id});
+   else {
+    this.localSlideId = id;
+    this.render();
+   }
+  }
+ }
+
+ renderBulkBar() {
+  const wrap = this.shell?.querySelector('.deck-bulk-wrap');
+  if (!wrap || !this.doc) return;
+  const slides = this.doc.slides || [];
+  const ids = [...this.selectedIds].filter(id => slides.some(s => s.id === id));
+  if (ids.length < 2) {
+   wrap.hidden = true;
+   wrap.innerHTML = '';
+   return;
+  }
+  const actions = [
+   ...(this.canInteractiveEdit
+    ? [
+       {
+        id: 'dup',
+        label: 'Duplicera',
+        title: 'Duplicera markerade slides'
+       }
+      ]
+    : []),
+   {
+    id: 'to-board',
+    label: '-> Board',
+    title: 'Skicka markerade slides till Board'
+   },
+   ...(this.isAdmin && slides.length - ids.length >= 1
+    ? [
+       {
+        id: 'delete',
+        label: 'Ta bort',
+        danger: true,
+        title: 'Ta bort markerade slides'
+       }
+      ]
+    : [])
+  ];
+  wrap.hidden = false;
+  wrap.innerHTML = `<div class="suite-bulk-bar">${renderBulkBarHtml({count: ids.length, unitLabel: 'slides markerade', actions})}</div>`;
+  wrap.onclick = e => {
+   e.stopPropagation();
+   const act = e.target.closest('[data-bulk-act]')?.dataset.bulkAct;
+   if (!act) return;
+   const selectedSlides = ids.map(id => slides.find(s => s.id === id)).filter(Boolean);
+   if (act === 'clear') {
+    this.selectedIds = new Set();
+    this.render();
+   } else if (act === 'dup' && this.canInteractiveEdit) {
+    for (const s of selectedSlides) {
+     this.op({
+      type: 'slide.add',
+      afterId: s.id,
+      slide: {
+       ...structuredClone(s),
+       id: undefined,
+       liveRef: undefined,
+       title: `${s.title} (kopia)`
+      }
+     });
+    }
+    this.selectedIds = new Set();
+   } else if (act === 'to-board') {
+    this.sendSlidesTo('whiteboard', selectedSlides);
+   } else if (act === 'delete' && this.isAdmin) {
+    this.selectedIds = new Set();
+    for (const id of ids) {
+     if ((this.doc?.slides?.length ?? 0) > 1) this.op({type: 'slide.delete', slideId: id});
+    }
+   }
+  };
  }
 
  disconnectedCallback() {
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
   clearInterval(this.timerInterval);
+  this.clearConnectTimer();
+  this.docBar?.destroy?.();
+  this.docBar = null;
   this.rt?.close?.();
   this.rt = null;
  }
 
- attributeChangedCallback(name) {
-  if (name === 'room' && this.isConnected) this.connect();
-  else this.render();
+ clearConnectTimer() {
+  if (this._connectTimer) {
+   clearTimeout(this._connectTimer);
+   this._connectTimer = null;
+  }
+ }
+
+ initLocalDoc() {
+  this.clearConnectTimer();
+  this.rt?.close?.();
+  this.rt = null;
+  this.connectTimedOut = false;
+  this.connectError = '';
+  this.rescueCreating = false;
+  this.me = {id: 'local', name: this.getAttribute('name') || 'Jag', role: 'admin', color: '#38bdf8'};
+  this.doc = createDeckState({
+   id: this.roomId || 'deck_local',
+   title: this.getAttribute('title') || 'Concept | Deck',
+   template: this.getAttribute('template') || 'blank',
+   officeName: this.officeFallback
+  });
+  this.localSlideId = this.doc.activeSlideId || this.doc.slides?.[0]?.id || null;
+  this.saveState = 'local';
+  this.render();
+ }
+
+ attributeChangedCallback(name, oldVal, newVal) {
+  if (name === 'room') {
+   if (oldVal !== newVal && this.isConnected) {
+    if (newVal) this.connect();
+    else this.initLocalDoc();
+   }
+  } else {
+   if (name === 'theme' && newVal) this.localTheme = null;
+   if (this.doc || this.connectTimedOut || this.connectError) this.render();
+  }
  }
 
  connect() {
   this.rt?.close?.();
-  if (!this.roomId) return;
+  this.clearConnectTimer();
+  this.connectTimedOut = false;
+  this.connectError = '';
+  this.rescueCreating = false;
+  this.presenting = resolveInitialDeckPresenting({
+   inStudio: this.hasAttribute('in-studio'),
+   search: globalThis.location?.search || ''
+  });
+  if (!this.roomId) {
+   this.initLocalDoc();
+   return;
+  }
+  this._connectTimer = setTimeout(() => {
+   this._connectTimer = null;
+   if (!this.doc && !this.connectError) {
+    this.connectTimedOut = true;
+    this.render();
+   }
+  }, DECK_CONNECT_TIMEOUT_MS);
+  this._connectTimer.unref?.();
+  if (!this.doc) this.render();
+
   const wsBase = this.server.replace(/^http/, 'ws');
   const ticket = this.getAttribute('ticket') || undefined;
   const adminKey = this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || undefined;
   const name = this.getAttribute('name') || localStorage.getItem('emergens.board.name') || 'Deltagare';
-  const rt = connectRealtime({
-   url: `${wsBase}/ws`,
-   room: this.roomId,
-   hello: {ticket, adminKey, name},
-   reducer: {apply: (doc, op, me) => applyDeckOp(doc, op, me), patch: applyDeckPatch}
-  });
+  let rt;
+  try {
+   rt = connectRealtime({
+    url: `${wsBase}/ws`,
+    room: this.roomId,
+    hello: {tool: 'deck', ticket, adminKey, name},
+    reducer: {
+     apply: (doc, op, me) => applyDeckOp(doc, op, me),
+     patch: applyDeckPatch
+    }
+   });
+  } catch (err) {
+   this.clearConnectTimer();
+   this.connectError = String(err?.message || 'Kunde inte öppna realtidsanslutning.');
+   this.connectTimedOut = true;
+   this.render();
+   return;
+  }
   this.rt = rt;
   rt.on('welcome', (msg, initialDoc) => {
+   this.clearConnectTimer();
+   this.connectTimedOut = false;
+   this.connectError = '';
    const doc = initialDoc ?? msg?.doc ?? null;
    this.me = rt.me || msg?.you || null;
+   this.docAccess = msg?.meta?.access ?? this.docAccess;
    this.doc = doc;
    const saved = loadViewState(this.roomId);
    const validSavedSlide = saved.localSlideId && doc?.slides?.some(s => s.id === saved.localSlideId) ? saved.localSlideId : null;
    this.localSlideId = validSavedSlide || this.doc?.activeSlideId || this.doc?.slides?.[0]?.id || null;
    if (saved.resizeMode === 'slide' || saved.resizeMode === 'global') this.resizeMode = saved.resizeMode;
-   if (typeof saved.presenting === 'boolean') this.presenting = saved.presenting;
    for (const r of this.doc?.reactions ?? []) this.lastRxIds.add(r.id);
    this.render();
   });
   rt.on('doc', doc => {
+   this.clearConnectTimer();
+   this.connectTimedOut = false;
+   this.connectError = '';
    // Avoid wiping active inline typing if user is editing inside shadow DOM
    const activeInline = this.root.activeElement?.dataset?.inlineField;
    this.doc = doc;
@@ -201,13 +653,145 @@ export class EmergensDeck extends HTMLElement {
     this.localSlideId = this.doc?.activeSlideId || this.doc?.slides?.[0]?.id || null;
    }
    this.checkNewReactions();
-   this.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {sourceTool: 'deck', sourceRoomId: this.roomId, doc}}));
+   this.dispatchEvent(
+    new CustomEvent('studio-source-updated', {
+     bubbles: true,
+     composed: true,
+     detail: {sourceTool: 'deck', sourceRoomId: this.roomId, doc}
+    })
+   );
    if (!activeInline) this.render();
+  });
+  rt.on('error', message => {
+   if (this.doc) return;
+   this.clearConnectTimer();
+   this.connectError = String(message || 'Kunde inte ansluta till presentationen.');
+   this.render();
+  });
+  rt.on('status', st => {
+   if (this.doc) return;
+   if (st === 'rejected') {
+    this.clearConnectTimer();
+    if (!this.connectError) this.connectError = 'Åtkomst nekad eller ogiltig biljett.';
+    this.render();
+   } else if (st === 'closed' && !this.connectError) {
+    this.clearConnectTimer();
+    this.connectError = 'Anslutningen avbröts.';
+    this.render();
+   } else if (st === 'reconnecting' && !this.connectError && !this.connectTimedOut) {
+    this.clearConnectTimer();
+    this._connectTimer = setTimeout(() => {
+     this._connectTimer = null;
+     if (!this.doc && !this.connectError) {
+      this.connectError = 'Kunde inte nå realtidsservern lokalt. Kontrollera anslutningen eller fortsätt lokalt.';
+      this.connectTimedOut = true;
+      this.render();
+     }
+    }, 900);
+    this._connectTimer.unref?.();
+   }
+  });
+  rt.on('signal', (kind, data) => {
+   if (kind === 'access-changed' && data?.access) {
+    this.docAccess = data.access;
+    this.docBar?.sync();
+   } else if (kind === 'source-updated' && data?.sourceId) {
+    for (const k of [...this.sourceViewCache.keys()]) {
+     if (k.startsWith(`${data.sourceId}:`)) this.sourceViewCache.delete(k);
+    }
+    for (const s of this.doc?.slides || []) {
+     if (s.sourceBinding?.sourceId === data.sourceId && s.sourceBinding?.mode !== 'snapshot') {
+      void this.fetchLiveSourceView(s.sourceBinding, {force: true});
+     }
+    }
+   }
+  });
+  rt.on('ref-update', msg => {
+   if (Array.isArray(msg?.updates) && msg.updates.length) {
+    for (const u of msg.updates) {
+     if (u?.raw) this.graphResolved.set(u.raw, u.display ?? '');
+    }
+    this.render();
+   }
+  });
+  rt.on('crdt', msg => {
+   const sep = String(msg?.key || '').indexOf(':');
+   if (sep <= 0 || !this.doc?.slides) return;
+   const slideId = msg.key.slice(0, sep);
+   const field = msg.key.slice(sep + 1);
+   const slide = this.doc.slides.find(s => s.id === slideId);
+   if (!slide) return;
+   let crdt = this._crdtMap.get(msg.key);
+   if (!crdt) {
+    crdt = createCrdtText({clientId: this.me?.id || `dk_${Math.random().toString(36).slice(2, 7)}`, initialText: slide[field] ?? ''});
+    this._crdtMap.set(msg.key, crdt);
+   }
+   const res = crdt.applyUpdate(msg.ops || []);
+   if (res.changed || (msg.op === 'sync' && typeof msg.text === 'string' && crdt.toString() !== slide[field])) {
+    slide[field] = crdt.toString();
+    const activeEl = this.root?.activeElement;
+    if (activeEl?.dataset?.inlineField === field && this.activeSlide()?.id === slideId) {
+     activeEl.textContent = slide[field];
+    } else {
+     this.render();
+    }
+   }
+  });
+  rt.on('batch', info => {
+   if (!info?.batchId) return;
+   this.undoStack.push({
+    kind: 'batch',
+    batchId: info.batchId,
+    label: info.label || 'Batch'
+   });
+   this.redoStack = [];
+   this.render();
+  });
+  rt.on('saveState', st => {
+   this.saveState = st || 'saved';
+   this.updateSaveUi();
   });
  }
 
+ async createNewDeckFromRescue() {
+  if (this.rescueCreating) return;
+  this.rescueCreating = true;
+  this.connectError = '';
+  this.render();
+  try {
+   const res = await fetch(`${this.server}/api/decks`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({title: 'Ny presentation'})
+   });
+   const data = await res.json().catch(() => ({}));
+   if (!res.ok || !data?.id) throw new Error(data?.error || 'Kunde inte skapa ny Deck.');
+   if (data.adminKey) localStorage.setItem(`emergens.board.admin.${data.id}`, data.adminKey);
+   this.doc = null;
+   this.connectTimedOut = false;
+   this.connectError = '';
+   this.rescueCreating = false;
+   if (!this.hasAttribute('in-studio') && globalThis.history?.replaceState) {
+    const base = document.querySelector('meta[name=emergens-base]')?.content ?? '';
+    globalThis.history.replaceState(null, '', `${base}/d/${data.id}`);
+   }
+   this.setAttribute('room', data.id);
+  } catch (err) {
+   this.rescueCreating = false;
+   this.connectTimedOut = true;
+   this.connectError = String(err?.message || 'Kunde inte nå servern för att skapa en ny Deck.');
+   this.render();
+  }
+ }
+
  emitActivity() {
-  this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {sourceTool: 'deck', sourceRoomId: this.roomId}}));
+  this.dispatchEvent(
+   new CustomEvent('studio-activity', {
+    bubbles: true,
+    composed: true,
+    detail: {sourceTool: 'deck', sourceRoomId: this.roomId}
+   })
+  );
  }
 
  get officeFallback() {
@@ -220,12 +804,30 @@ export class EmergensDeck extends HTMLElement {
 
  tok(val, slide = null, idx = 0) {
   const total = (this.doc?.slides ?? []).length || 1;
-  return resolveDeckTokens(val, this.doc, {
+  let out = resolveDeckTokens(val, this.doc, {
    fallbackOfficeName: this.officeFallback,
    slideNumber: idx + 1,
    slideTotal: total,
    sectionName: slide?.sectionGroup || ''
   });
+  if (typeof out === 'string' && (out.includes('{{') || out.includes('[[ref:') || out.includes('@konst.'))) {
+   const uncached = [];
+   out = out.replace(/\{\{[\s\S]*?\}\}|\[\[ref:(?:ark|konst):[^\]]+\]\]|@konst\.[a-zA-ZåäöÅÄÖ_][a-zA-Z0-9åäöÅÄÖ_.-]*/gi, match => {
+    if (this.graphResolved.has(match)) return this.graphResolved.get(match);
+    if (
+     match.startsWith('[[ref:') ||
+     match.startsWith('@konst.') ||
+     /\[\[ref:|ref:(?:ark|konst):|Ark@|@?konst\.|\b(?:count|antal|filter|filtrera|sum|summa|avg|average|medel|min|max|first|första|join|sammanfoga|round|avrunda)\s*\(/i.test(
+      match
+     )
+    ) {
+     uncached.push(match);
+    }
+    return match;
+   });
+   if (uncached.length) void this.resolveGraphTokensAsync(uncached);
+  }
+  return out;
  }
 
  resolveUpcomingDisplay(slide) {
@@ -267,20 +869,76 @@ export class EmergensDeck extends HTMLElement {
   if (nextOp.type === 'slide.goto' || nextOp.type === 'slide.add' || nextOp.type === 'slide.delete') {
    this.localSlideId = nextOp.slideId ?? nextOp.slide?.id ?? this.doc.activeSlideId;
   }
+  if (!this.rt) {
+   const res = applyDeckOp(this.doc, nextOp, this.me || {id: 'local', role: 'admin'});
+   if (res.ok) {
+    this.doc = res.state;
+    this.render();
+   }
+   return;
+  }
   await this.rt?.op?.(nextOp);
+  if (!this.rt?.flushNow && this.saveState === 'saved') {
+   this.saveState = 'dirty';
+   this.updateSaveUi();
+  }
+ }
+
+ updateSaveUi() {
+  this.docBar?.sync();
+  const btn = this.shell?.querySelector('[data-act="save"]');
+  if (!btn) return;
+  const ui = describeSaveState(this.saveState);
+  btn.dataset.saveState = this.saveState || 'saved';
+  btn.title = ui.title;
+  const span = btn.querySelector('span');
+  if (span) span.textContent = ui.label;
+ }
+
+ async saveNow() {
+  if (!this.rt) return false;
+  if (typeof this.rt.flushNow === 'function') {
+   this.saveState = 'saving';
+   this.updateSaveUi();
+   try {
+    await this.rt.flushNow();
+    this.saveState = 'saved';
+    this.updateSaveUi();
+    return true;
+   } catch {
+    this.saveState = 'dirty';
+    this.updateSaveUi();
+    return false;
+   }
+  }
+  this.saveState = 'saved';
+  this.updateSaveUi();
+  return true;
  }
 
  async undo() {
   if (!this.canInteractiveEdit || this.undoStack.length === 0) return;
-  this.redoStack.push(this.makeSnapshot());
   const prev = this.undoStack.pop();
+  if (prev?.kind === 'batch') {
+   const res = await this.rt?.undoBatch?.(prev.batchId);
+   if (res?.ok !== false) this.redoStack.push(prev);
+   else this.undoStack.push(prev);
+   return;
+  }
+  this.redoStack.push(this.makeSnapshot());
   await this.op({type: 'deck.restore', snapshot: prev}, {skipHistory: true});
  }
 
  async redo() {
   if (!this.canInteractiveEdit || this.redoStack.length === 0) return;
-  this.undoStack.push(this.makeSnapshot());
   const next = this.redoStack.pop();
+  if (next?.kind === 'batch') {
+   const res = await this.rt?.redoBatch?.(next.batchId);
+   if (res?.ok !== false) this.undoStack.push(next);
+   else this.redoStack.push(next);
+   return;
+  }
+  this.undoStack.push(this.makeSnapshot());
   await this.op({type: 'deck.restore', snapshot: next}, {skipHistory: true});
  }
 
@@ -299,7 +957,10 @@ export class EmergensDeck extends HTMLElement {
     .filter(l => l.trim()).length;
   }
   if (slide.layout === 'toc') {
-   return computeAutoToc(this.doc, {tocSlideId: slide.id, fallbackOfficeName: this.officeFallback}).items.length;
+   return computeAutoToc(this.doc, {
+    tocSlideId: slide.id,
+    fallbackOfficeName: this.officeFallback
+   }).items.length;
   }
   if (slide.layout === 'upcoming') return this.resolveUpcomingDisplay(slide).length;
   if (slide.layout === 'kpi-digest') {
@@ -348,8 +1009,26 @@ export class EmergensDeck extends HTMLElement {
  handleKeyDown(e) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
    e.preventDefault();
-   void this.rt?.flushNow?.();
+   void this.saveNow();
    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+   const path = e.composedPath?.() ?? [];
+   if (path.includes(this) || this.presenting || !this.hasAttribute('in-studio')) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openSearch();
+    return;
+   }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+   const path = e.composedPath?.() ?? [];
+   if (path.includes(this) || this.presenting || !this.hasAttribute('in-studio')) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openFinder();
+    return;
+   }
   }
   if (e.key === 'Escape') {
    if (this.modalKind) {
@@ -363,6 +1042,11 @@ export class EmergensDeck extends HTMLElement {
     e.preventDefault();
     e.stopPropagation();
     this.presenting = false;
+    this.render();
+    return;
+   }
+   if (this.selectedIds.size) {
+    this.selectedIds = new Set();
     this.render();
     return;
    }
@@ -471,7 +1155,10 @@ export class EmergensDeck extends HTMLElement {
   this.upcomingStatus = null;
   this.render();
   try {
-   const res = await fetch(url, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+   const res = await fetch(url, {
+    headers: {Accept: 'application/json'},
+    credentials: 'same-origin'
+   });
    if (!res.ok) throw new Error(`HTTP ${res.status}`);
    const data = await res.json();
    const items = Array.isArray(data?.items) ? data.items : [];
@@ -577,7 +1264,10 @@ export class EmergensDeck extends HTMLElement {
    return `${titleHtml}${subHtml}`;
   }
   if (slide.layout === 'toc') {
-   const toc = computeAutoToc(this.doc, {tocSlideId: slide.id, fallbackOfficeName: this.officeFallback});
+   const toc = computeAutoToc(this.doc, {
+    tocSlideId: slide.id,
+    fallbackOfficeName: this.officeFallback
+   });
    return `${titleHtml}${slide.subtitle ? subHtml : ''}
     <div ${this.blockAttrs(slide, 'body')}>
      ${this.gripHtml('body')}${this.objFxBtn(slide, 'body')}
@@ -729,6 +1419,73 @@ export class EmergensDeck extends HTMLElement {
   if (slide.layout === 'embed') {
    return `${titleHtml}<div class="deck-embed-frame" data-embed-mount="${esc(slide.id)}"></div>`;
   }
+  if (slide.layout === 'source-view') {
+   const b = slide.sourceBinding;
+   if (!b?.sourceId) {
+    return `${titleHtml}${slide.subtitle ? subHtml : ''}<div class="deck-empty-hint">Klicka på Redigera för att koppla denna slide till en vy i Concept | Source.</div>`;
+   }
+   const isSnapshot = b.mode === 'snapshot';
+   const viewId = b.viewId || 'v_approved';
+   const cacheKey = `${b.sourceId}:${viewId}:${b.limit || 12}`;
+   const cached = isSnapshot ? null : this.sourceViewCache.get(cacheKey);
+   if (!isSnapshot && !cached) void this.fetchLiveSourceView(b);
+   const items = isSnapshot ? b.snapshotItems || [] : cached?.items || [];
+   const style = b.layout || 'gallery';
+   const frozenDate = b.frozenAt ? new Date(b.frozenAt).toLocaleDateString('sv-SE') : '';
+   const statusLabel = isSnapshot ? `❄ Fryst${frozenDate ? ` · ${frozenDate}` : ''}` : '🟢 Live från Source';
+   const controls = this.canInteractiveEdit
+    ? `<div class="deck-row">
+       ${isSnapshot ? `<button type="button" class="deck-btn sm primary" data-source-unfreeze="${esc(slide.id)}">↻ Återgå till live</button>` : `<button type="button" class="deck-btn sm" data-source-freeze="${esc(slide.id)}">❄ Frys snapshot</button><button type="button" class="deck-btn sm" data-source-refresh="${esc(slide.id)}" title="Uppdatera nu">↻</button>`}
+      </div>`
+    : '';
+   const bodyMarkup =
+    !isSnapshot && !cached
+     ? `<div class="deck-loading"><span class="deck-spinner"></span><span>Hämtar live-flöde från Source…</span></div>`
+     : !isSnapshot && cached && !cached.ok
+       ? `<div class="deck-empty-hint">${esc(cached.error || 'Kunde inte läsa Source-vyn.')}</div>`
+       : !items.length
+         ? `<div class="deck-empty-hint">Inga godkända objekt i denna Source-vy ännu.</div>`
+         : style === 'list'
+           ? `<div class="deck-source-list">${items
+              .map((it, idx) => {
+               const f = it.fields || {};
+               const meta =
+                it.kind === 'kpi'
+                 ? [f.value !== undefined && f.value !== '' ? `${f.value}${f.unit ? ` ${f.unit}` : ''}` : '', f.trend].filter(Boolean).join(' · ')
+                 : it.kind === 'event'
+                   ? [f.date, f.location].filter(Boolean).join(' · ')
+                   : it.kind === 'person'
+                     ? [f.role, f.office].filter(Boolean).join(' · ')
+                     : it.summary;
+               return `<div class="deck-source-row ${this.revealClass(slide, idx + 1, 'body')}"><div><strong>${esc(it.title)}</strong>${meta ? `<div style="font-size:12px;color:var(--stage-muted)">${esc(meta)}</div>` : ''}</div>${it.category ? `<span class="deck-pill">${esc(it.category)}</span>` : ''}</div>`;
+              })
+              .join('')}</div>`
+           : `<div class="deck-source-gallery">${items
+              .map((it, idx) => {
+               const f = it.fields || {};
+               const imgUrl = it.media?.[0]?.url || '';
+               const sub =
+                it.kind === 'kpi'
+                 ? [f.value !== undefined && f.value !== '' ? `${f.value}${f.unit ? ` ${f.unit}` : ''}` : '', f.trend, f.target ? `Mål: ${f.target}` : '']
+                    .filter(Boolean)
+                    .join(' · ')
+                 : it.kind === 'event'
+                   ? [f.date, f.location].filter(Boolean).join(' · ')
+                   : it.kind === 'person'
+                     ? [f.role, f.office].filter(Boolean).join(' · ')
+                     : it.summary || it.category;
+               return `<article class="deck-source-card ${this.revealClass(slide, idx + 1, 'body')}">${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(it.title)}">` : ''}<div class="deck-source-card-body"><strong>${esc(it.title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}</div></article>`;
+              })
+              .join('')}</div>`;
+   return `${titleHtml}${slide.subtitle ? subHtml : ''}
+    <div ${this.blockAttrs(slide, 'body')}>
+     <div class="deck-source-head">
+      <span class="deck-source-status ${isSnapshot ? 'is-snapshot' : ''}">${esc(statusLabel)}</span>
+      ${controls}
+     </div>
+     ${bodyMarkup}
+    </div>`;
+  }
   const lines = String(slide.body || '')
    .split('\n')
    .map(l => l.replace(/^\s*[-*•]\s*/, '').trim())
@@ -770,7 +1527,7 @@ export class EmergensDeck extends HTMLElement {
       ? `<div class="deck-row"><label class="deck-field" style="flex:1">Vänster rubrik<input type="text" data-ed="leftTitle" value="${esc(slide.leftTitle)}"></label><label class="deck-field" style="flex:1">Höger rubrik<input type="text" data-ed="rightTitle" value="${esc(slide.rightTitle)}"></label></div>
          <div class="deck-row"><label class="deck-field" style="flex:1">Vänster text<textarea rows="3" data-ed="leftBody">${esc(slide.leftBody)}</textarea></label><label class="deck-field" style="flex:1">Höger text<textarea rows="3" data-ed="rightBody">${esc(slide.rightBody)}</textarea></label></div>`
       : slide.layout === 'embed'
-        ? `<div class="deck-row"><label class="deck-field" style="flex:1">Verktyg<select data-ed="embedTool"><option value="pulse" ${slide.embedTool === 'pulse' ? 'selected' : ''}>Studio | Pulse</option><option value="mindmap" ${slide.embedTool === 'mindmap' ? 'selected' : ''}>Studio | Mind</option><option value="whiteboard" ${slide.embedTool === 'whiteboard' ? 'selected' : ''}>Live Board</option></select></label><label class="deck-field" style="flex:2">Rums-ID (t.ex. p_... eller m_...)<input type="text" data-ed="embedRoomId" value="${esc(slide.embedRoomId)}" placeholder="p_..."></label></div>`
+        ? `<div class="deck-row"><label class="deck-field" style="flex:1">Verktyg<select data-ed="embedTool"><option value="pulse" ${slide.embedTool === 'pulse' ? 'selected' : ''}>${esc(toolFullName('pulse'))}</option><option value="mindmap" ${slide.embedTool === 'mindmap' ? 'selected' : ''}>${esc(toolFullName('mindmap'))}</option><option value="whiteboard" ${slide.embedTool === 'whiteboard' ? 'selected' : ''}>${esc(toolFullName('whiteboard'))}</option><option value="ark" ${slide.embedTool === 'ark' ? 'selected' : ''}>${esc(toolFullName('ark'))} (Reglage & Scenarier)</option></select></label><label class="deck-field" style="flex:2">Rums-ID (t.ex. p_... eller m_...)<input type="text" data-ed="embedRoomId" value="${esc(slide.embedRoomId)}" placeholder="p_..."></label></div>`
         : slide.layout === 'kpi-digest'
           ? `<label class="deck-field">KPI-kort (ett per rad: Värde | Etikett | Delta | Källa)<textarea rows="3" data-ed="kpiLines" placeholder="304 MSEK | Consid omsättning | Rekord | Fredagsmejlet">${esc(kpiText)}</textarea></label>
              <label class="deck-field">Punkter under KPI-korten<textarea rows="3" data-ed="body">${esc(slide.body)}</textarea></label>`
@@ -781,7 +1538,27 @@ export class EmergensDeck extends HTMLElement {
               ? `<label class="deck-field">Undertext på scen<input type="text" data-ed="qaSubprompt" value="${esc(slide.qaConfig?.subprompt || '')}"></label>`
               : slide.layout === 'toc'
                 ? `<label class="deck-row" style="align-items:center;gap:8px;font-size:12px"><input type="checkbox" data-ed="showTocProgress" ${slide.showTocProgress ? 'checked' : ''}> Visa diskret kapitel-indikator i sidfoten på övriga slides</label>`
-                : `<label class="deck-field">${slide.layout === 'quote' ? 'Citat' : 'Punkter / text (en per rad)'}<textarea rows="4" data-ed="body">${esc(slide.body)}</textarea></label>
+                : slide.layout === 'source-view'
+                  ? (() => {
+                     if (!Array.isArray(this.availableSources) && !this.availableSourcesLoading) void this.loadAvailableSources();
+                     const srcOpts = Array.isArray(this.availableSources) ? this.availableSources : [];
+                     const curId = slide.sourceBinding?.sourceId || '';
+                     const curView = slide.sourceBinding?.viewId || 'v_approved';
+                     const matched = srcOpts.find(s => s.id === curId);
+                     const viewList =
+                      Array.isArray(matched?.views) && matched.views.length
+                       ? matched.views
+                       : [
+                          {id: 'v_all', name: 'Alla objekt'},
+                          {id: 'v_approved', name: 'Godkända'},
+                          {id: 'v_starred', name: '★ Stjärnmärkta'},
+                          {id: 'v_public', name: 'Publikt godkända'}
+                         ];
+                     return `${srcOpts.length ? `<label class="deck-field">Välj Source-källa<select data-ed="sourcePicker"><option value="">– Välj en befintlig källa –</option>${srcOpts.map(s => `<option value="${esc(s.id)}" ${curId === s.id ? 'selected' : ''}>${s.starred ? '★ ' : ''}${esc(s.title || s.id)} (${Number(s.objectCount || 0)})</option>`).join('')}</select></label>` : ''}
+                      <div class="deck-row"><label class="deck-field" style="flex:2">Source Rums-ID<input type="text" data-ed="sourceId" value="${esc(curId)}" placeholder="src_..."></label><label class="deck-field" style="flex:1">Vy<select data-ed="sourceViewId">${viewList.map(v => `<option value="${esc(v.id)}" ${curView === v.id ? 'selected' : ''}>${esc(v.name || v.id)}</option>`).join('')}</select></label></div>
+                      <div class="deck-row"><label class="deck-field" style="flex:1">Visning<select data-ed="sourceLayout"><option value="gallery" ${slide.sourceBinding?.layout === 'gallery' ? 'selected' : ''}>Galleri</option><option value="cards" ${slide.sourceBinding?.layout === 'cards' ? 'selected' : ''}>Kort</option><option value="list" ${slide.sourceBinding?.layout === 'list' ? 'selected' : ''}>Lista</option></select></label><label class="deck-field" style="width:110px">Max antal<input type="number" min="1" max="40" data-ed="sourceLimit" value="${slide.sourceBinding?.limit || 12}"></label></div>`;
+                    })()
+                  : `<label class="deck-field">${slide.layout === 'quote' ? 'Citat' : 'Punkter / text (en per rad)'}<textarea rows="4" data-ed="body">${esc(slide.body)}</textarea></label>
                    ${slide.layout === 'quote' ? `<label class="deck-field">Avsändare<input type="text" data-ed="quoteAuthor" value="${esc(slide.quoteAuthor)}"></label>` : ''}`
     }
     <div class="deck-row">
@@ -792,8 +1569,13 @@ export class EmergensDeck extends HTMLElement {
      <label class="deck-field" style="width:90px">Tid (min)<input type="number" min="0" max="240" data-ed="estimatedMinutes" value="${slide.estimatedMinutes ?? ''}"></label>
      <label class="deck-field" style="flex:1">Sektionsgrupp<input type="text" data-ed="sectionGroup" value="${esc(slide.sectionGroup || '')}" placeholder="Valfri grupprubrik"></label>
     </div>
-    <div class="deck-field">Accentfärg
-     <div class="deck-row">${SUITE_PALETTE.map(c => `<button type="button" class="deck-btn sm" data-ed-color="${c.hex}" style="background:${c.hex};color:#0f172a;border:${slide.accent === c.hex ? '2px solid #fff' : '1px solid transparent'}">${esc(c.label)}</button>`).join('')}</div>
+    <div class="deck-field">Accentfärg (${esc(getStudioTheme(this.activeThemeId()).label)})
+     <div class="deck-row">${getThemePalette(this.activeThemeId())
+      .map(
+       c =>
+        `<button type="button" class="deck-btn sm" data-ed-color="${c.hex}" style="background:${c.hex};color:#0f172a;border:${slide.accent === c.hex ? '2px solid #fff' : '1px solid transparent'}">${esc(c.label)}</button>`
+      )
+      .join('')}</div>
     </div>
     ${this.isAdmin ? `<label class="deck-field">Talaranteckningar (syns bara för facilitator)<textarea rows="2" data-ed="notes">${esc(slide.notes)}</textarea></label>` : ''}
     <div class="deck-row" style="justify-content:flex-end"><button type="button" class="deck-btn primary" data-ed-save>Spara slide</button></div>
@@ -888,15 +1670,51 @@ export class EmergensDeck extends HTMLElement {
   if (this.modalKind === 'slash' && this.canAdd) {
    const q = (this.slashQuery || '').trim().toLowerCase();
    const commands = [
-    {id: 'upcoming', title: 'Kommande aktiviteter (C3 + Outlook)', hint: 'Levande eventlista med Tidslinje / Kort'},
-    {id: 'toc', title: 'Agenda (Auto-TOC)', hint: 'Uppdateras automatiskt från presentationens slides'},
-    {id: 'kpi-digest', title: 'Siffror & KPI-kort', hint: 'Stora nyckeltal + källor (t.ex. Fredagsmejlet)'},
-    {id: 'spotlight', title: 'Event-spotlight + QR', hint: 'Fakta-rutor (När/Var/Anmälan) + QR-kod'},
-    {id: 'qa-live', title: 'Frågor? (Live Q&A + QR)', hint: 'Publik QR-kod + live frågekö'},
-    {id: 'bullets', title: 'Punktlista / Text', hint: 'Klassisk innehållsslide'},
-    {id: 'split', title: 'Två kolumner', hint: 'Jämförelse eller delat innehåll'},
-    {id: 'quote', title: 'Citat / Highlight', hint: 'Stort citat eller huvudfråga'},
-    {id: 'embed', title: 'Inbäddat Studio-rum', hint: 'Live Pulse, Mindmap eller Board på sliden'}
+    {
+     id: 'upcoming',
+     title: 'Kommande aktiviteter (C3 + Outlook)',
+     hint: 'Levande eventlista med Tidslinje / Kort'
+    },
+    {
+     id: 'toc',
+     title: 'Agenda (Auto-TOC)',
+     hint: 'Uppdateras automatiskt från presentationens slides'
+    },
+    {
+     id: 'kpi-digest',
+     title: 'Siffror & KPI-kort',
+     hint: 'Stora nyckeltal + källor (t.ex. Fredagsmejlet)'
+    },
+    {
+     id: 'spotlight',
+     title: 'Event-spotlight + QR',
+     hint: 'Fakta-rutor (När/Var/Anmälan) + QR-kod'
+    },
+    {
+     id: 'qa-live',
+     title: 'Frågor? (Live Q&A + QR)',
+     hint: 'Publik QR-kod + live frågekö'
+    },
+    {
+     id: 'bullets',
+     title: 'Punktlista / Text',
+     hint: 'Klassisk innehållsslide'
+    },
+    {
+     id: 'split',
+     title: 'Två kolumner',
+     hint: 'Jämförelse eller delat innehåll'
+    },
+    {
+     id: 'quote',
+     title: 'Citat / Highlight',
+     hint: 'Stort citat eller huvudfråga'
+    },
+    {
+     id: 'embed',
+     title: `Inbäddat ${suiteName()}-rum`,
+     hint: 'Live Pulse, Mindmap eller Board på sliden'
+    }
    ].filter(c => !q || c.title.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || c.id.includes(q));
    return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Lägg till smart slide" style="width:min(540px,100%)">
     <div class="deck-modal-head"><strong>/ Lägg till smart slide</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
@@ -925,8 +1743,8 @@ export class EmergensDeck extends HTMLElement {
   if (this.modalKind === 'facilitate' && this.isAdmin) {
    const wm = this.doc?.watermark ?? {preset: 'none', text: ''};
    const p = this.perms;
-   return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Facilitera · Studio | Deck">
-    <div class="deck-modal-head"><strong>Facilitera · Studio | Deck</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
+   return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Facilitera · ${esc(toolFullName('deck'))}">
+    <div class="deck-modal-head"><strong>Facilitera · ${esc(toolFullName('deck'))}</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-field">Behörigheter &amp; Live-bygge (vem får göra vad?)
      <div class="deck-row">
       <button type="button" class="deck-btn sm ${p.editMode === 'admin' ? 'primary' : ''}" data-perm-edit="admin">Endast facilitator</button>
@@ -943,7 +1761,7 @@ export class EmergensDeck extends HTMLElement {
      </div>
     </div>
     <div class="deck-field">Tema
-     <div class="deck-row">${SUITE_THEMES.map(t => `<button type="button" class="deck-btn sm ${this.doc.theme === t.id ? 'primary' : ''}" data-fac-theme="${t.id}">${esc(t.label)}</button>`).join('')}</div>
+     <div class="deck-row">${SUITE_THEMES.map(t => `<button type="button" class="deck-btn sm ${this.activeThemeId() === t.id ? 'primary' : ''}" data-fac-theme="${t.id}">${esc(t.label)}</button>`).join('')}</div>
     </div>
     <div class="deck-field">Timer
      <div class="deck-row"><button type="button" class="deck-btn sm" data-fac-timer="60000">⏱ 1 min</button><button type="button" class="deck-btn sm" data-fac-timer="180000">⏱ 3 min</button><button type="button" class="deck-btn sm" data-fac-timer="300000">⏱ 5 min</button><button type="button" class="deck-btn sm" data-fac-timer="0">Stoppa</button></div>
@@ -985,12 +1803,61 @@ export class EmergensDeck extends HTMLElement {
  render() {
   if (!this.shell) return;
   if (!this.doc) {
-   this.shell.innerHTML = `<div class="deck-stage-wrap"><p>Ansluter till Studio | Deck…</p></div>`;
+   const theme = this.activeThemeId();
+   applyStudioTheme(this.shell, theme);
+   const pending = describeDeckPendingView({
+    timedOut: this.connectTimedOut,
+    error: this.connectError,
+    roomId: this.roomId,
+    creating: this.rescueCreating
+   });
+   if (pending.mode === 'loading') {
+    this.shell.innerHTML = `<div class="deck-stage-wrap"><div class="deck-loading" role="status" aria-live="polite"><span class="deck-spinner" aria-hidden="true"></span><span>${esc(pending.title)}</span></div></div>`;
+    return;
+   }
+   this.shell.innerHTML = `
+    <div class="deck-stage-wrap">
+     <section class="deck-rescue" role="alert">
+      <h2>${esc(pending.title)}</h2>
+      <p>${esc(pending.detail)}</p>
+      <div class="deck-rescue-actions">
+       <button type="button" class="deck-btn primary" data-rescue="retry">Försök igen</button>
+       <button type="button" class="deck-btn" data-rescue="open">Öppna annat dokument</button>
+       <button type="button" class="deck-btn" data-rescue="create" ${pending.creating ? 'disabled' : ''}>${pending.creating ? 'Skapar…' : 'Skapa ny Deck'}</button>
+       <button type="button" class="deck-btn" data-rescue="local">Fortsätt lokalt</button>
+      </div>
+     </section>
+    </div>
+   `;
+   this.shell.querySelector('[data-rescue="retry"]')?.addEventListener('click', () => this.connect());
+   this.shell.querySelector('[data-rescue="local"]')?.addEventListener('click', () => this.initLocalDoc());
+   this.shell.querySelector('[data-rescue="open"]')?.addEventListener('click', () => {
+    const ev = new CustomEvent('studio-open-picker', {
+     bubbles: true,
+     composed: true,
+     cancelable: true,
+     detail: {tool: 'deck'}
+    });
+    this.dispatchEvent(ev);
+    if (!ev.defaultPrevented && !this.hasAttribute('in-studio') && globalThis.location) {
+     globalThis.location.href = this.getAttribute('home-url') || '/';
+    }
+   });
+   this.shell.querySelector('[data-rescue="create"]')?.addEventListener('click', () => {
+    void this.createNewDeckFromRescue();
+   });
    return;
   }
-  const theme = this.getAttribute('theme') || this.doc.theme || 'aurora';
-  const surface = this.getAttribute('surface') || this.doc.surface || 'nebula';
-  this.shell.setAttribute('data-theme', theme);
+  const theme = this.activeThemeId();
+  const themeDef = getStudioTheme(theme);
+  const surface = this.getAttribute('surface') || this.doc.surface || themeDef.surface || 'nebula';
+  const useCustomSurface = Boolean(this.getAttribute('surface') || this.doc.surface);
+  applyStudioTheme(this.shell, theme);
+  if (this.docBarEl) {
+   applyStudioTheme(this.docBarEl, theme);
+   this.docBarEl.hidden = Boolean(this.presenting);
+  }
+  this.docBar?.sync();
   this.shell.setAttribute('data-surface', surface);
   this.shell.setAttribute('data-font', this.master.font || 'consid');
   this.shell.classList.toggle('presenting', this.presenting);
@@ -1017,22 +1884,30 @@ export class EmergensDeck extends HTMLElement {
   const effectiveSize = slide?.stageSize || m.stageSize || {w: 960, h: 540};
   const showChapterBar = slides.some(s => s.layout === 'toc' && s.showTocProgress) && slide?.layout !== 'toc' && slide?.layout !== 'title';
   const tocProgress = showChapterBar ? computeAutoToc(this.doc, {fallbackOfficeName: this.officeFallback}) : null;
+  const saveUi = describeSaveState(this.saveState);
 
   this.shell.innerHTML = `
    <div class="deck-backdrop"><div class="deck-orb a"></div><div class="deck-orb b"></div></div>
-   ${renderSurfaceBackdrop(surface)}
+   ${useCustomSurface ? renderSurfaceBackdrop(surface) : renderThemeBackdrop(theme)}
    <div class="suite-watermark" aria-hidden="true" ${wmHtml ? '' : 'hidden'}>${wmHtml}</div>
    <div class="deck-floats" aria-hidden="true"></div>
    <header class="deck-bar">
-    <span class="deck-badge">Studio | Deck</span>
+    <span class="deck-badge">${esc(toolFullName('deck'))}</span>
     <span class="deck-title">${esc(this.tok(this.doc.title, slide, curIdx))}</span>
     <span class="deck-pill">${curIdx + 1} / ${slides.length}</span>
     ${ctx.frozenAt ? `<span class="deck-pill deck-frozen-pill" title="Fryst ögonblicksbild (${esc(ctx.frozenAt.slice(0, 10))})">🔒 Arkivkopia</span>` : ''}
     <span class="deck-pill" data-deck-timer ${this.doc.timer?.endsAt ? '' : 'hidden'}></span>
     ${followingOther ? `<button type="button" class="deck-btn sm primary" data-act="sync">Hoppa till ledare</button>` : ''}
-    ${this.canInteractiveEdit ? `<select class="deck-btn sm" data-surface-select aria-label="Ambiance-yta">${SUITE_SURFACES.map(sf => `<option value="${sf.id}" ${surface === sf.id ? 'selected' : ''}>🌌 ${esc(sf.label)}</option>`).join('')}</select>` : ''}
-    ${this.canInteractiveEdit ? `<button type="button" class="deck-btn sm" data-act="undo" ${this.undoStack.length === 0 ? 'disabled' : ''} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="deck-btn sm" data-act="redo" ${this.redoStack.length === 0 ? 'disabled' : ''} title="Gör om (Ctrl+Y)">↷</button>` : ''}
+    <div class="suite-theme-wrap">
+     <button type="button" class="deck-btn sm ${this.themePopOpen ? 'primary' : ''}" data-act="theme-pop" aria-haspopup="menu" aria-expanded="${this.themePopOpen ? 'true' : 'false'}" title="Byt tema i ett klick">🎨 ${esc(themeDef.shortLabel)}</button>
+     ${this.themePopOpen ? `<div class="suite-theme-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(theme, {attrName: 'data-deck-theme-opt'})}</div>` : ''}
+    </div>
+    ${this.canInteractiveEdit ? `<select class="deck-btn sm" data-surface-select aria-label="Bakgrundsyta">${SUITE_SURFACES.map(sf => `<option value="${sf.id}" ${surface === sf.id ? 'selected' : ''}>🌌 ${esc(sf.label)}</option>`).join('')}</select>` : ''}
+    <span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-act="undo" ${!this.canInteractiveEdit || this.undoStack.length === 0 ? 'disabled' : ''} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="suite-history-btn" data-act="redo" ${!this.canInteractiveEdit || this.redoStack.length === 0 ? 'disabled' : ''} title="Gör om (Ctrl+Y)">↷</button></span>
+    <button type="button" class="suite-save-btn" data-act="save" data-save-state="${esc(this.saveState || 'saved')}" title="${esc(saveUi.title)}">💾 <span>${esc(saveUi.label)}</span></button>
     ${this.canInteractiveEdit ? `<button type="button" class="deck-btn sm" data-act="edit">Redigera</button><button type="button" class="deck-btn sm" data-act="context" title="Möteskontext, datum, tokens &amp; ögonblicksbild">📅 Kontext</button><button type="button" class="deck-btn sm ${this.showEffectsBar ? 'primary' : ''}" data-act="toggle-fx" title="Visa/dölj animationskontroller">✨ Effekter</button><button type="button" class="deck-btn sm" data-act="master">🎨 Master</button>` : ''}
+    <button type="button" class="deck-btn sm" data-act="finder" title="Infoga från andra flikar, filer, bilder eller datakällor (Ctrl+K)">+ Infoga</button>
+    <button type="button" class="deck-btn sm" data-act="search" title="Sök och filtrera (Ctrl+F)">🔍</button>
     <button type="button" class="deck-btn sm" data-act="qa">Q&amp;A (${slideQaCount})</button>
     <button type="button" class="deck-btn sm" data-act="send-slide" title="Skicka denna slide till Notes, Board, Mind eller Pulse">Skicka ↗</button>
     <button type="button" class="deck-btn sm" data-act="qr" title="QR-kod &amp; länk till denna presentation">QR</button>
@@ -1085,10 +1960,11 @@ export class EmergensDeck extends HTMLElement {
     ${this.isAdmin && slide?.notes && !this.presenting ? `<aside class="deck-notes"><strong>Talaranteckningar:</strong> ${esc(slide.notes)}</aside>` : ''}
    </main>
    <footer class="deck-strip">
-    ${slides.map((s, i) => `<button type="button" class="deck-thumb ${s.id === slide?.id ? 'on' : ''} ${s.hidden ? 'is-hidden-slide' : ''}" ${this.canInteractiveEdit ? 'draggable="true"' : ''} data-goto="${esc(s.id)}"><small>${i + 1} · ${esc(LAYOUT_LABELS[s.layout] ?? s.layout)}</small><b>${esc(this.tok(s.title, s, i))}</b></button>`).join('')}
+    ${slides.map((s, i) => `<button type="button" class="deck-thumb ${s.id === slide?.id ? 'on' : ''} ${this.selectedIds.has(s.id) ? 'multi-selected' : ''} ${s.hidden ? 'is-hidden-slide' : ''}" ${this.canInteractiveEdit ? 'draggable="true"' : ''} data-goto="${esc(s.id)}"><small>${i + 1} · ${esc(LAYOUT_LABELS[s.layout] ?? s.layout)}</small><b>${esc(this.tok(s.title, s, i))}</b></button>`).join('')}
     ${this.canAdd && !this.presenting ? `<button type="button" class="deck-btn sm primary" data-act="slash-open" title="Öppna snabbmeny för smarta slides (/)">+ Smart slide (/)</button><button type="button" class="deck-btn sm" data-act="add-slide">+ Ny slide</button>` : ''}
     ${this.isAdmin && slides.length > 1 && !this.presenting ? `<button type="button" class="deck-btn sm" data-act="del-slide">Ta bort aktiv</button>` : ''}
    </footer>
+   <div class="deck-bulk-wrap" hidden></div>
    ${this.renderModal(slide)}
   `;
 
@@ -1096,15 +1972,15 @@ export class EmergensDeck extends HTMLElement {
 
   const embedHost = this.shell.querySelector('[data-embed-mount]');
   if (embedHost && slide?.embedRoomId) {
-   const tool = slide.embedTool === 'mindmap' ? 'mindmap' : slide.embedTool === 'whiteboard' ? 'whiteboard' : 'pulse';
+   const tool = slide.embedTool === 'mindmap' ? 'mindmap' : slide.embedTool === 'whiteboard' ? 'whiteboard' : slide.embedTool === 'ark' ? 'ark' : 'pulse';
    const cacheKey = `${slide.id}:${tool}:${slide.embedRoomId}`;
    let el = this._embedCache?.key === cacheKey ? this._embedCache.el : null;
    if (!el) {
-    const tag = tool === 'mindmap' ? 'emergens-mindmap' : tool === 'whiteboard' ? 'emergens-whiteboard' : 'emergens-pulse';
+    const tag = tool === 'mindmap' ? 'emergens-mindmap' : tool === 'whiteboard' ? 'emergens-whiteboard' : tool === 'ark' ? 'emergens-ark' : 'emergens-pulse';
     el = document.createElement(tag);
     el.setAttribute(tool === 'whiteboard' ? 'board' : 'room', slide.embedRoomId);
     el.setAttribute('server', this.server);
-    el.setAttribute('mode', 'card');
+    el.setAttribute('mode', tool === 'ark' ? 'widget' : 'card');
     if (tool === 'whiteboard') el.setAttribute('no-qr', '');
     if (this.getAttribute('ticket')) el.setAttribute('ticket', this.getAttribute('ticket'));
     if (this.getAttribute('admin-key')) el.setAttribute('admin-key', this.getAttribute('admin-key'));
@@ -1130,9 +2006,25 @@ export class EmergensDeck extends HTMLElement {
   }
 
   this.wireEvents(slide, revealTotal);
+  this.renderBulkBar();
+  this.applySearchState();
+  if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
  }
 
  wireEvents(slide, revealTotal) {
+  this.shell.querySelector('[data-act="finder"]')?.addEventListener('click', () => this.openFinder());
+  this.shell.querySelector('[data-act="search"]')?.addEventListener('click', () => this.openSearch());
+  this.shell.querySelector('[data-act="theme-pop"]')?.addEventListener('click', e => {
+   e.stopPropagation();
+   this.themePopOpen = !this.themePopOpen;
+   this.render();
+  });
+  this.shell.querySelectorAll('[data-deck-theme-opt]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.setThemeInstant(btn.dataset.deckThemeOpt);
+   });
+  });
   this.shell.querySelector('[data-surface-select]')?.addEventListener('change', e => {
    this.op({type: 'deck.surface', surface: e.target.value});
   });
@@ -1142,24 +2034,22 @@ export class EmergensDeck extends HTMLElement {
   this.shell.querySelector('[data-act="rev-next"]')?.addEventListener('click', () => this.stepReveal(1));
   this.shell.querySelector('[data-act="undo"]')?.addEventListener('click', () => this.undo());
   this.shell.querySelector('[data-act="redo"]')?.addEventListener('click', () => this.redo());
+  this.shell.querySelector('[data-act="save"]')?.addEventListener('click', () => void this.saveNow());
   this.shell.querySelector('[data-act="sync"]')?.addEventListener('click', () => {
    this.localSlideId = this.doc.activeSlideId;
    this.render();
   });
   this.shell.querySelector('[data-act="preview-mode"]')?.addEventListener('click', () => {
    this.presenting = false;
-   saveViewState(this.roomId, {presenting: false});
    this.render();
   });
   this.shell.querySelector('[data-act="present"]')?.addEventListener('click', () => {
    this.presenting = true;
    this.modalKind = null;
-   saveViewState(this.roomId, {presenting: true});
    this.render();
   });
   this.shell.querySelector('[data-act="exit-present"]')?.addEventListener('click', () => {
    this.presenting = false;
-   saveViewState(this.roomId, {presenting: false});
    this.render();
   });
   this.shell.querySelector('[data-act="edit"]')?.addEventListener('click', () => {
@@ -1192,6 +2082,42 @@ export class EmergensDeck extends HTMLElement {
    this.render();
   });
   this.shell.querySelector('[data-act="sync-upcoming"]')?.addEventListener('click', () => this.syncUpcomingEvents(slide));
+  this.shell.querySelectorAll('[data-source-freeze]').forEach(b =>
+   b.addEventListener('click', () => {
+    const sid = b.dataset.sourceFreeze;
+    const targetSlide = this.doc?.slides?.find(s => s.id === sid);
+    const bind = targetSlide?.sourceBinding;
+    if (!bind) return;
+    const cacheKey = `${bind.sourceId}:${bind.viewId || 'v_approved'}:${bind.limit || 12}`;
+    const cached = this.sourceViewCache.get(cacheKey);
+    this.op({
+     type: 'slide.freezeSource',
+     slideId: sid,
+     action: 'freeze',
+     snapshotItems: cached?.items || bind.snapshotItems || []
+    });
+   })
+  );
+  this.shell.querySelectorAll('[data-source-unfreeze]').forEach(b =>
+   b.addEventListener('click', () => {
+    const sid = b.dataset.sourceUnfreeze;
+    this.op({
+     type: 'slide.freezeSource',
+     slideId: sid,
+     action: 'unfreeze'
+    });
+   })
+  );
+  this.shell.querySelectorAll('[data-source-refresh]').forEach(b =>
+   b.addEventListener('click', () => {
+    const sid = b.dataset.sourceRefresh;
+    const targetSlide = this.doc?.slides?.find(s => s.id === sid);
+    if (targetSlide?.sourceBinding)
+     void this.fetchLiveSourceView(targetSlide.sourceBinding, {
+      force: true
+     });
+   })
+  );
   this.shell.querySelectorAll('[data-toc-jump]').forEach(b =>
    b.addEventListener('click', () => {
     const id = b.dataset.tocJump;
@@ -1207,7 +2133,12 @@ export class EmergensDeck extends HTMLElement {
    b.addEventListener('click', e => {
     e.stopPropagation();
     const id = b.dataset.tocHide;
-    if (id) this.op({type: 'slide.update', slideId: id, patch: {includeInToc: false}});
+    if (id)
+     this.op({
+      type: 'slide.update',
+      slideId: id,
+      patch: {includeInToc: false}
+     });
    })
   );
   this.shell.querySelectorAll('[data-lift-uid]').forEach(b =>
@@ -1217,12 +2148,22 @@ export class EmergensDeck extends HTMLElement {
     const pool = [...(slide?.dataBinding?.cachedItems ?? []), ...(slide?.dataBinding?.manualItems ?? [])];
     const item = pool.find(it => it.uid === uid);
     if (!item) return;
-    await this.op({type: 'slide.createFromEvent', afterId: slide.id, event: item});
+    await this.op({
+     type: 'slide.createFromEvent',
+     afterId: slide.id,
+     event: item
+    });
    })
   );
-  this.shell
-   .querySelectorAll('[data-qa-resolve-inline]')
-   .forEach(b => b.addEventListener('click', () => this.op({type: 'qa.resolve', qaId: b.dataset.qaResolveInline, resolved: true})));
+  this.shell.querySelectorAll('[data-qa-resolve-inline]').forEach(b =>
+   b.addEventListener('click', () =>
+    this.op({
+     type: 'qa.resolve',
+     qaId: b.dataset.qaResolveInline,
+     resolved: true
+    })
+   )
+  );
   this.shell.querySelector('[data-act="qa-to-notes"]')?.addEventListener('click', () => {
    const openQa = (this.doc?.qa ?? []).filter(q => !q.resolved);
    if (!openQa.length) return;
@@ -1268,7 +2209,11 @@ export class EmergensDeck extends HTMLElement {
     const nextMap = {...(slide.blockEffects || {})};
     if (nextFx) nextMap[key] = nextFx;
     else delete nextMap[key];
-    this.op({type: 'slide.update', slideId: slide.id, patch: {blockEffects: nextMap, replaceBlockEffects: true}});
+    this.op({
+     type: 'slide.update',
+     slideId: slide.id,
+     patch: {blockEffects: nextMap, replaceBlockEffects: true}
+    });
    });
   });
 
@@ -1280,7 +2225,10 @@ export class EmergensDeck extends HTMLElement {
     shareUrl: this.getAttribute('share-url') || '',
     code: this.getAttribute('room-code') || ''
    });
-   openShareQrModal(this.root, {title: `Dela: ${this.doc?.title || 'Studio | Deck'}`, ...info});
+   openShareQrModal(this.root, {
+    title: `Dela: ${this.doc?.title || toolFullName('deck')}`,
+    ...info
+   });
   });
 
   this.shell.querySelector('[data-act="send-slide"]')?.addEventListener('click', () => {
@@ -1312,18 +2260,38 @@ export class EmergensDeck extends HTMLElement {
            this.op({
             type: 'slide.add',
             afterId: slide.id,
-            slide: {...structuredClone(slide), id: undefined, liveRef: undefined, title: `${slide.title} (kopia)`}
+            slide: {
+             ...structuredClone(slide),
+             id: undefined,
+             liveRef: undefined,
+             title: `${slide.title} (kopia)`
+            }
            })
          },
          {divider: true}
         ]
       : []),
      {header: 'Skicka slide till…'},
-     {label: '📝 Skicka till Notes', onSelect: () => this.sendSlidesTo('notes', [slide])},
-     {label: '📋 Skicka till Live Board', onSelect: () => this.sendSlidesTo('whiteboard', [slide])},
-     {label: '🧠 Skicka till Mindmap', onSelect: () => this.sendSlidesTo('mindmap', [slide])},
-     {label: '📊 Skicka ord till Pulse', onSelect: () => this.sendSlidesTo('pulse', [slide])},
-     {label: '✨ Välj flik eller ny flik…', onSelect: () => this.sendSlidesTo(null, [slide])}
+     {
+      label: '📝 Skicka till Notes',
+      onSelect: () => this.sendSlidesTo('notes', [slide])
+     },
+     {
+      label: '📋 Skicka till Live Board',
+      onSelect: () => this.sendSlidesTo('whiteboard', [slide])
+     },
+     {
+      label: '🧠 Skicka till Mindmap',
+      onSelect: () => this.sendSlidesTo('mindmap', [slide])
+     },
+     {
+      label: '📊 Skicka ord till Pulse',
+      onSelect: () => this.sendSlidesTo('pulse', [slide])
+     },
+     {
+      label: '✨ Välj flik eller ny flik…',
+      onSelect: () => this.sendSlidesTo(null, [slide])
+     }
     ]
    });
   });
@@ -1354,7 +2322,11 @@ export class EmergensDeck extends HTMLElement {
      globalThis.removeEventListener('pointerup', onUp);
      const size = {w: curW, h: curH};
      if (this.resizeMode === 'slide') {
-      this.op({type: 'slide.update', slideId: slide.id, patch: {stageSize: size}});
+      this.op({
+       type: 'slide.update',
+       slideId: slide.id,
+       patch: {stageSize: size}
+      });
      } else {
       this.op({type: 'deck.master', stageSize: size});
      }
@@ -1375,19 +2347,32 @@ export class EmergensDeck extends HTMLElement {
    this.modalKind = 'facilitate';
    this.render();
   });
-  this.shell
-   .querySelector('[data-act="add-slide"]')
-   ?.addEventListener('click', () =>
-    this.op({type: 'slide.add', afterId: slide?.id, slide: {layout: 'bullets', title: 'Ny slide', body: '- Punkt 1\n- Punkt 2'}})
-   );
+  this.shell.querySelector('[data-act="add-slide"]')?.addEventListener('click', () =>
+   this.op({
+    type: 'slide.add',
+    afterId: slide?.id,
+    slide: {
+     layout: 'bullets',
+     title: 'Ny slide',
+     body: '- Punkt 1\n- Punkt 2'
+    }
+   })
+  );
   this.shell.querySelector('[data-act="del-slide"]')?.addEventListener('click', () => slide && this.op({type: 'slide.delete', slideId: slide.id}));
 
   // Quick reveal / transition / reset position controls
-  this.shell
-   .querySelectorAll('[data-q-reveal]')
-   .forEach(b =>
-    b.addEventListener('click', () => slide && this.op({type: 'slide.update', slideId: slide.id, patch: {revealMode: b.dataset.qReveal, revealStep: 0}}))
-   );
+  this.shell.querySelectorAll('[data-q-reveal]').forEach(b =>
+   b.addEventListener(
+    'click',
+    () =>
+     slide &&
+     this.op({
+      type: 'slide.update',
+      slideId: slide.id,
+      patch: {revealMode: b.dataset.qReveal, revealStep: 0}
+     })
+   )
+  );
   this.shell.querySelectorAll('[data-q-step]').forEach(b =>
    b.addEventListener('click', () => {
     if (!slide) return;
@@ -1396,26 +2381,77 @@ export class EmergensDeck extends HTMLElement {
     this.op({type: 'slide.step', slideId: slide.id, step});
    })
   );
-  this.shell
-   .querySelectorAll('[data-q-tx]')
-   .forEach(b => b.addEventListener('click', () => slide && this.op({type: 'slide.update', slideId: slide.id, patch: {transition: b.dataset.qTx}})));
-  this.shell
-   .querySelector('[data-q-reset-pos]')
-   ?.addEventListener('click', () => slide && this.op({type: 'slide.update', slideId: slide.id, patch: {offsets: null}}));
+  this.shell.querySelectorAll('[data-q-tx]').forEach(b =>
+   b.addEventListener(
+    'click',
+    () =>
+     slide &&
+     this.op({
+      type: 'slide.update',
+      slideId: slide.id,
+      patch: {transition: b.dataset.qTx}
+     })
+   )
+  );
+  this.shell.querySelector('[data-q-reset-pos]')?.addEventListener(
+   'click',
+   () =>
+    slide &&
+    this.op({
+     type: 'slide.update',
+     slideId: slide.id,
+     patch: {offsets: null}
+    })
+  );
 
   // Instant inline text editing (contenteditable)
   if (this.canEdit && slide) {
    this.shell.querySelectorAll('[data-inline-field]').forEach(el => {
+    attachRefPicker(el, {
+     server: this.server,
+     getHeaders: () => this.graphHeaders(),
+     shadowRoot: this.root
+    });
     el.addEventListener('focus', () => {
      if (el.dataset.rawValue !== undefined && el.textContent !== el.dataset.rawValue) {
       el.textContent = el.dataset.rawValue;
+     }
+     const field = el.dataset.inlineField;
+     if (field && this.rt?.crdt && slide?.id) {
+      const crdtKey = `${slide.id}:${field}`;
+      let crdt = this._crdtMap.get(crdtKey);
+      if (!crdt) {
+       crdt = createCrdtText({clientId: this.me?.id || `dk_${Math.random().toString(36).slice(2, 7)}`, initialText: slide[field] ?? ''});
+       this._crdtMap.set(crdtKey, crdt);
+      }
+      this.rt.crdt(crdtKey, {op: 'sync', vector: crdt.getStateVector(), baseText: slide[field] ?? ''});
+     }
+    });
+    el.addEventListener('input', () => {
+     const field = el.dataset.inlineField;
+     if (!field || !this.rt?.crdt || !slide?.id) return;
+     const crdtKey = `${slide.id}:${field}`;
+     let crdt = this._crdtMap.get(crdtKey);
+     if (!crdt) {
+      crdt = createCrdtText({clientId: this.me?.id || `dk_${Math.random().toString(36).slice(2, 7)}`, initialText: slide[field] ?? ''});
+      this._crdtMap.set(crdtKey, crdt);
+     }
+     const nextVal = el.textContent;
+     const {changed, ops} = crdt.applyDiff(nextVal);
+     if (changed && ops.length) {
+      slide[field] = crdt.toString();
+      this.rt.crdt(crdtKey, {op: 'update', ops});
      }
     });
     el.addEventListener('blur', () => {
      const field = el.dataset.inlineField;
      const val = el.textContent.trim();
      if (val !== (slide[field] ?? '')) {
-      this.op({type: 'slide.update', slideId: slide.id, patch: {[field]: val}});
+      this.op({
+       type: 'slide.update',
+       slideId: slide.id,
+       patch: {[field]: val}
+      });
      } else if (el.dataset.rawValue !== undefined) {
       el.textContent = this.tok(val, slide, 0);
      }
@@ -1444,7 +2480,12 @@ export class EmergensDeck extends HTMLElement {
      if (nextVal) lines[idx] = nextVal;
      else lines.splice(idx, 1);
      const nextBody = lines.map(l => `- ${l}`).join('\n');
-     if (nextBody !== slide.body) this.op({type: 'slide.update', slideId: slide.id, patch: {body: nextBody}});
+     if (nextBody !== slide.body)
+      this.op({
+       type: 'slide.update',
+       slideId: slide.id,
+       patch: {body: nextBody}
+      });
     });
     el.addEventListener('keydown', e => {
      if (e.key === 'Enter') {
@@ -1480,7 +2521,11 @@ export class EmergensDeck extends HTMLElement {
       grip.removeEventListener('pointerup', onUp);
       grip.removeEventListener('pointercancel', onUp);
       if (nx !== startOff.x || ny !== startOff.y) {
-       this.op({type: 'slide.update', slideId: slide.id, patch: {offsets: {[key]: {x: nx, y: ny}}}});
+       this.op({
+        type: 'slide.update',
+        slideId: slide.id,
+        patch: {offsets: {[key]: {x: nx, y: ny}}}
+       });
       }
      };
      grip.addEventListener('pointermove', onMove);
@@ -1502,8 +2547,18 @@ export class EmergensDeck extends HTMLElement {
 
   // Slide thumbnails: click + drag-and-drop reorder
   this.shell.querySelectorAll('[data-goto]').forEach(b => {
-   b.addEventListener('click', () => {
+   b.addEventListener('click', e => {
     const id = b.dataset.goto;
+    if (e.shiftKey) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.selectedIds = toggleSelection(this.selectedIds, id, {
+      additive: true
+     });
+     this.render();
+     return;
+    }
+    if (this.selectedIds.size) this.selectedIds = new Set();
     if (this.perms.navMode === 'follow' && !this.isAdmin) return;
     saveViewState(this.roomId, {localSlideId: id});
     if (this.isAdmin) this.op({type: 'slide.goto', slideId: id});
@@ -1533,11 +2588,27 @@ export class EmergensDeck extends HTMLElement {
      title: `Slide: ${targetSlide.title || 'Slide'}`,
      items: [
       {header: 'Skicka slide till'},
-      {label: 'Board (kopia)', onSelect: () => this.dispatchTransfer('whiteboard', [slideItem], 'copy')},
-      {label: 'Board (live-länk)', hint: 'live', onSelect: () => this.dispatchTransfer('whiteboard', [slideItem], 'live')},
-      {label: 'Anteckningar', onSelect: () => this.dispatchTransfer('notes', [slideItem], 'copy')},
-      {label: 'Mindmap', onSelect: () => this.dispatchTransfer('mindmap', [slideItem], 'copy')},
-      {label: 'Pulse', onSelect: () => this.dispatchTransfer('pulse', [slideItem], 'copy')}
+      {
+       label: 'Board (kopia)',
+       onSelect: () => this.dispatchTransfer('whiteboard', [slideItem], 'copy')
+      },
+      {
+       label: 'Board (live-länk)',
+       hint: 'live',
+       onSelect: () => this.dispatchTransfer('whiteboard', [slideItem], 'live')
+      },
+      {
+       label: 'Anteckningar',
+       onSelect: () => this.dispatchTransfer('notes', [slideItem], 'copy')
+      },
+      {
+       label: 'Mindmap',
+       onSelect: () => this.dispatchTransfer('mindmap', [slideItem], 'copy')
+      },
+      {
+       label: 'Pulse',
+       onSelect: () => this.dispatchTransfer('pulse', [slideItem], 'copy')
+      }
      ]
     });
    });
@@ -1556,15 +2627,26 @@ export class EmergensDeck extends HTMLElement {
      const targetId = b.dataset.goto;
      if (!this.dragThumbId || this.dragThumbId === targetId) return;
      const targetIdx = (this.doc?.slides ?? []).findIndex(s => s.id === targetId);
-     if (targetIdx >= 0) this.op({type: 'slide.move', slideId: this.dragThumbId, index: targetIdx});
+     if (targetIdx >= 0)
+      this.op({
+       type: 'slide.move',
+       slideId: this.dragThumbId,
+       index: targetIdx
+      });
      this.dragThumbId = null;
     });
    }
   });
 
-  this.shell
-   .querySelectorAll('[data-rx]')
-   .forEach(b => b.addEventListener('click', () => this.op({type: 'reaction.send', slideId: slide?.id, emoji: b.dataset.rx})));
+  this.shell.querySelectorAll('[data-rx]').forEach(b =>
+   b.addEventListener('click', () =>
+    this.op({
+     type: 'reaction.send',
+     slideId: slide?.id,
+     emoji: b.dataset.rx
+    })
+   )
+  );
   this.shell.querySelector('[data-modal-close]')?.addEventListener('click', () => {
    this.modalKind = null;
    this.render();
@@ -1575,11 +2657,24 @@ export class EmergensDeck extends HTMLElement {
    this.shell.querySelectorAll('[data-ed-color]').forEach(b =>
     b.addEventListener('click', () => {
      selectedColor = b.dataset.edColor;
-     this.op({type: 'slide.update', slideId: slide.id, patch: {accent: selectedColor}});
+     this.op({
+      type: 'slide.update',
+      slideId: slide.id,
+      patch: {accent: selectedColor}
+     });
     })
    );
    this.shell.querySelector('[data-ed="layout"]')?.addEventListener('change', e => {
-    this.op({type: 'slide.update', slideId: slide.id, patch: {layout: e.target.value}});
+    this.op({
+     type: 'slide.update',
+     slideId: slide.id,
+     patch: {layout: e.target.value}
+    });
+   });
+   this.shell.querySelector('[data-ed="sourcePicker"]')?.addEventListener('change', e => {
+    const chosenId = e.target.value;
+    const idInput = this.shell.querySelector('[data-ed="sourceId"]');
+    if (idInput && chosenId) idInput.value = chosenId;
    });
    this.shell.querySelector('[data-ed-save]')?.addEventListener('click', () => {
     const val = key => this.shell.querySelector(`[data-ed="${key}"]`)?.value;
@@ -1637,10 +2732,27 @@ export class EmergensDeck extends HTMLElement {
      };
     }
     if (val('qaSubprompt') !== undefined) {
-     patch.qaConfig = {...(slide.qaConfig || {}), subprompt: val('qaSubprompt')};
+     patch.qaConfig = {
+      ...(slide.qaConfig || {}),
+      subprompt: val('qaSubprompt')
+     };
     }
     const progEl = this.shell.querySelector('[data-ed="showTocProgress"]');
     if (progEl) patch.showTocProgress = progEl.checked;
+    const srcId = val('sourceId');
+    if (srcId !== undefined && srcId.trim()) {
+     patch.sourceBinding = {
+      ...(slide.sourceBinding || {}),
+      sourceId: srcId.trim(),
+      viewId: (val('sourceViewId') || 'v_approved').trim(),
+      layout: val('sourceLayout') || 'gallery',
+      limit: Number(val('sourceLimit')) || 12,
+      mode: slide.sourceBinding?.mode || 'live'
+     };
+     for (const k of [...this.sourceViewCache.keys()]) {
+      if (k.startsWith(`${patch.sourceBinding.sourceId}:`)) this.sourceViewCache.delete(k);
+     }
+    }
     this.modalKind = null;
     this.op({type: 'slide.update', slideId: slide.id, patch});
    });
@@ -1711,7 +2823,11 @@ export class EmergensDeck extends HTMLElement {
     };
    };
    this.shell.querySelector('[data-up-sync]')?.addEventListener('click', async () => {
-    await this.op({type: 'slide.update', slideId: slide.id, patch: {dataBinding: gatherUpcomingPatch()}});
+    await this.op({
+     type: 'slide.update',
+     slideId: slide.id,
+     patch: {dataBinding: gatherUpcomingPatch()}
+    });
     const updatedSlide = this.doc?.slides?.find(s => s.id === slide.id) ?? slide;
     await this.syncUpcomingEvents(updatedSlide);
    });
@@ -1727,7 +2843,13 @@ export class EmergensDeck extends HTMLElement {
     await this.op({
      type: 'slide.update',
      slideId: slide.id,
-     patch: {dataBinding: {...cur, manualItems: nextManual, selectedUids: [...cur.selectedUids, uid]}}
+     patch: {
+      dataBinding: {
+       ...cur,
+       manualItems: nextManual,
+       selectedUids: [...cur.selectedUids, uid]
+      }
+     }
     });
    });
    this.shell.querySelectorAll('[data-up-lift]').forEach(btn =>
@@ -1737,13 +2859,21 @@ export class EmergensDeck extends HTMLElement {
      const item = pool.find(it => it.uid === uid);
      if (!item) return;
      this.modalKind = null;
-     await this.op({type: 'slide.createFromEvent', afterId: slide.id, event: item});
+     await this.op({
+      type: 'slide.createFromEvent',
+      afterId: slide.id,
+      event: item
+     });
     })
    );
    this.shell.querySelector('[data-up-save]')?.addEventListener('click', async () => {
     const nextBinding = gatherUpcomingPatch();
     this.modalKind = null;
-    await this.op({type: 'slide.update', slideId: slide.id, patch: {dataBinding: nextBinding}});
+    await this.op({
+     type: 'slide.update',
+     slideId: slide.id,
+     patch: {dataBinding: nextBinding}
+    });
    });
   }
 
@@ -1760,12 +2890,27 @@ export class EmergensDeck extends HTMLElement {
     }
    });
    const presetMap = {
-    upcoming: {layout: 'upcoming', title: 'Planerade aktiviteter', subtitle: 'Levande aggregat från C3 & Outlook'},
-    toc: {layout: 'toc', title: 'Agenda', subtitle: 'Uppdateras automatiskt'},
+    upcoming: {
+     layout: 'upcoming',
+     title: 'Planerade aktiviteter',
+     subtitle: 'Levande aggregat från C3 & Outlook'
+    },
+    toc: {
+     layout: 'toc',
+     title: 'Agenda',
+     subtitle: 'Uppdateras automatiskt'
+    },
     'kpi-digest': {
      layout: 'kpi-digest',
      title: 'Siffror och annat kul',
-     kpis: [{value: '304 MSEK', label: 'Omsättning', delta: 'Rekord', source: 'Fredagsmejlet'}],
+     kpis: [
+      {
+       value: '304 MSEK',
+       label: 'Omsättning',
+       delta: 'Rekord',
+       source: 'Fredagsmejlet'
+      }
+     ],
      body: '- Viktiga höjdpunkter'
     },
     spotlight: {
@@ -1779,15 +2924,43 @@ export class EmergensDeck extends HTMLElement {
       ]
      }
     },
-    'qa-live': {layout: 'qa-live', title: 'Frågor? Eller har jag missat något?', subtitle: 'Scanna QR-koden eller skicka i Q&A'},
-    bullets: {layout: 'bullets', title: 'Ny slide', body: '- Punkt 1\n- Punkt 2'},
-    split: {layout: 'split', title: 'Två kolumner', leftTitle: 'Spår A', leftBody: '…', rightTitle: 'Spår B', rightBody: '…'},
-    quote: {layout: 'quote', title: 'Citat', body: 'Vad är viktigast härnäst?', quoteAuthor: 'Facilitator'},
-    embed: {layout: 'embed', title: 'Live-verktyg', embedTool: 'pulse', embedRoomId: ''}
+    'qa-live': {
+     layout: 'qa-live',
+     title: 'Frågor? Eller har jag missat något?',
+     subtitle: 'Scanna QR-koden eller skicka i Q&A'
+    },
+    bullets: {
+     layout: 'bullets',
+     title: 'Ny slide',
+     body: '- Punkt 1\n- Punkt 2'
+    },
+    split: {
+     layout: 'split',
+     title: 'Två kolumner',
+     leftTitle: 'Spår A',
+     leftBody: '…',
+     rightTitle: 'Spår B',
+     rightBody: '…'
+    },
+    quote: {
+     layout: 'quote',
+     title: 'Citat',
+     body: 'Vad är viktigast härnäst?',
+     quoteAuthor: 'Facilitator'
+    },
+    embed: {
+     layout: 'embed',
+     title: 'Live-verktyg',
+     embedTool: 'pulse',
+     embedRoomId: ''
+    }
    };
    this.shell.querySelectorAll('[data-slash-add]').forEach(btn =>
     btn.addEventListener('click', async () => {
-     const def = presetMap[btn.dataset.slashAdd] || {layout: 'bullets', title: 'Ny slide'};
+     const def = presetMap[btn.dataset.slashAdd] || {
+      layout: 'bullets',
+      title: 'Ny slide'
+     };
      this.modalKind = null;
      await this.op({type: 'slide.add', afterId: slide?.id, slide: def});
     })
@@ -1818,7 +2991,9 @@ export class EmergensDeck extends HTMLElement {
     navigator.clipboard?.writeText?.(deckToMarkdown(this.doc));
    });
    this.shell.querySelector('[data-rep-dl]')?.addEventListener('click', () => {
-    const blob = new Blob([deckToHtml(this.doc)], {type: 'text/html;charset=utf-8'});
+    const blob = new Blob([deckToHtml(this.doc)], {
+     type: 'text/html;charset=utf-8'
+    });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${this.doc.title || 'studio-deck'}.html`;
@@ -1834,32 +3009,61 @@ export class EmergensDeck extends HTMLElement {
    this.shell
     .querySelectorAll('[data-perm-nav]')
     .forEach(b => b.addEventListener('click', () => this.op({type: 'deck.permissions', navMode: b.dataset.permNav})));
-   this.shell
-    .querySelector('[data-perm-qa]')
-    ?.addEventListener('click', e => this.op({type: 'deck.permissions', allowQa: e.currentTarget.dataset.permQa === '1'}));
-   this.shell
-    .querySelector('[data-perm-rx]')
-    ?.addEventListener('click', e => this.op({type: 'deck.permissions', allowReactions: e.currentTarget.dataset.permRx === '1'}));
-   this.shell.querySelectorAll('[data-fac-theme]').forEach(b => b.addEventListener('click', () => this.op({type: 'deck.theme', theme: b.dataset.facTheme})));
+   this.shell.querySelector('[data-perm-qa]')?.addEventListener('click', e =>
+    this.op({
+     type: 'deck.permissions',
+     allowQa: e.currentTarget.dataset.permQa === '1'
+    })
+   );
+   this.shell.querySelector('[data-perm-rx]')?.addEventListener('click', e =>
+    this.op({
+     type: 'deck.permissions',
+     allowReactions: e.currentTarget.dataset.permRx === '1'
+    })
+   );
+   this.shell.querySelectorAll('[data-fac-theme]').forEach(b => b.addEventListener('click', () => this.setThemeInstant(b.dataset.facTheme)));
    this.shell.querySelectorAll('[data-fac-timer]').forEach(b =>
     b.addEventListener('click', () => {
      const ms = Number(b.dataset.facTimer);
-     this.op({type: 'deck.timer', timer: ms > 0 ? {endsAt: Date.now() + ms, durationMs: ms} : null});
+     this.op({
+      type: 'deck.timer',
+      timer: ms > 0 ? {endsAt: Date.now() + ms, durationMs: ms} : null
+     });
     })
    );
    this.shell.querySelectorAll('[data-fac-wm]').forEach(b =>
     b.addEventListener('click', () => {
      const act = b.dataset.facWm;
      if (act === 'none') return this.op({type: 'deck.watermark', watermark: null});
-     if (act === 'consid') return this.op({type: 'deck.watermark', watermark: {preset: 'consid', text: '', style: 'center', opacity: 0.08}});
+     if (act === 'consid')
+      return this.op({
+       type: 'deck.watermark',
+       watermark: {
+        preset: 'consid',
+        text: '',
+        style: 'center',
+        opacity: 0.08
+       }
+      });
      const text = this.shell.querySelector('[data-fac-wm-text]')?.value?.trim() || '';
-     this.op({type: 'deck.watermark', watermark: text ? {preset: 'custom', text, style: 'center', opacity: 0.08} : null});
+     this.op({
+      type: 'deck.watermark',
+      watermark: text ? {preset: 'custom', text, style: 'center', opacity: 0.08} : null
+     });
     })
    );
    this.shell.querySelector('[data-fac-save-close]')?.addEventListener('click', async () => {
     const text = this.shell.querySelector('[data-fac-wm-text]')?.value?.trim() || '';
     if (text) {
-     await this.op({type: 'deck.watermark', watermark: {preset: 'custom', text, style: 'center', opacity: 0.08}});
+     await this.op({
+      type: 'deck.watermark',
+      watermark: {
+       preset: 'custom',
+       text,
+       style: 'center',
+       opacity: 0.08
+      }
+     });
     }
     this.modalKind = null;
     this.render();
@@ -1869,7 +3073,12 @@ export class EmergensDeck extends HTMLElement {
   if (this.modalKind === 'master') {
    const val = k => this.shell.querySelector(`[data-m="${k}"]`)?.value ?? '';
    this.shell.querySelector('[data-m-reset-slide]')?.addEventListener('click', async () => {
-    if (slide) await this.op({type: 'slide.update', slideId: slide.id, patch: {stageSize: null}});
+    if (slide)
+     await this.op({
+      type: 'slide.update',
+      slideId: slide.id,
+      patch: {stageSize: null}
+     });
     this.modalKind = null;
     this.render();
    });
@@ -1881,7 +3090,10 @@ export class EmergensDeck extends HTMLElement {
      leftZone: val('leftZone'),
      rightZone: val('rightZone'),
      font: val('font'),
-     stageSize: {w: Number(val('stageW')) || 960, h: Number(val('stageH')) || 540}
+     stageSize: {
+      w: Number(val('stageW')) || 960,
+      h: Number(val('stageH')) || 540
+     }
     });
     this.modalKind = null;
     this.render();

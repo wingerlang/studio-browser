@@ -12,6 +12,8 @@
     "./src/mindmap/web/element.mjs",
     "./src/deck/web/element.mjs",
     "./src/notes/web/element.mjs",
+    "./src/ark/web/element.mjs",
+    "./src/source/web/element.mjs",
     "./src/studio/web/element.mjs"
   ],
   "exports": {
@@ -20,7 +22,10 @@
     "./mindmap/element": "./src/mindmap/web/element.mjs",
     "./deck/element": "./src/deck/web/element.mjs",
     "./notes/element": "./src/notes/web/element.mjs",
+    "./ark/element": "./src/ark/web/element.mjs",
+    "./source/element": "./src/source/web/element.mjs",
     "./studio/element": "./src/studio/web/element.mjs",
-    "./realtime/client": "./src/realtime/client.mjs"
+    "./realtime/client": "./src/realtime/client.mjs",
+    "./suite/brand": "./src/suite/brand.mjs"
   }
 }

@@ -7,11 +7,11 @@
 }
 
 .studio {
- --bg: #0c0d14;
- --bar: #11131d;
- --border: rgba(255, 255, 255, 0.08);
- --text: #f4f4f6;
- --muted: #8b91a5;
+ --bg: #0b1224;
+ --bar: rgba(12, 20, 40, 0.94);
+ --border: rgba(186, 230, 253, 0.14);
+ --text: #f0f7ff;
+ --muted: #9db4d8;
  --accent: #38bdf8;
  --accent-2: #818cf8;
  position: relative;
@@ -20,7 +20,9 @@
  width: 100%;
  height: 100%;
  min-height: 640px;
- background: var(--bg);
+ background-color: var(--bg);
+ background-image: var(--bg-image, none);
+ font-family: var(--suite-font, 'Consid Sans', system-ui, -apple-system, sans-serif);
  color: var(--text);
  overflow: hidden;
  transition: opacity 0.14s ease;
@@ -54,7 +56,17 @@
  --accent-2: #6366f1;
 }
 
+.s-surface-host {
+ position: absolute;
+ inset: 0;
+ pointer-events: none;
+ z-index: 0;
+ overflow: hidden;
+}
+
 .s-dock {
+ position: relative;
+ z-index: 2;
  display: flex;
  align-items: center;
  justify-content: space-between;
@@ -546,3 +558,60 @@
  white-space: nowrap;
  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
+
+/* Dedicerat overlay-lager utanför .s-dock (overflow-y: hidden klipper aldrig popovers) */
+.s-overlay-layer {
+ position: fixed;
+ inset: 0;
+ pointer-events: none;
+ z-index: 80;
+}
+
+.s-overlay-pop {
+ position: fixed;
+ pointer-events: auto;
+ z-index: 81;
+ min-width: 196px;
+ padding: 6px;
+ border-radius: 10px;
+ background: var(--bar, #0c1428);
+ border: 1px solid var(--border, rgba(186, 230, 253, 0.2));
+ color: var(--text, #f0f7ff);
+ box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+ backdrop-filter: blur(16px);
+}
+
+.studio[data-theme='light'] .s-overlay-pop {
+ background: #ffffff;
+ box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+}
+
+/* När gemensam Dokument-bar visas i Space slipper .s-dock upprepa titel/QR/spara */
+.studio.has-docbar .s-dock-left .s-brand,
+.studio.has-docbar .s-dock-left .s-title,
+.studio.has-docbar [data-action='qr'],
+.studio.has-docbar .suite-save-btn {
+ display: none;
+}
+
+@media (max-width: 640px) {
+ .s-dock {
+  height: 36px;
+  padding: 0 6px;
+  gap: 4px;
+ }
+ .s-title {
+  width: 96px;
+  min-width: 64px;
+  font-size: 12px;
+ }
+ .s-btn {
+  padding: 3px 6px;
+  font-size: 11px;
+ }
+ .s-tab {
+  padding: 0 7px;
+  font-size: 11px;
+ }
+}
+

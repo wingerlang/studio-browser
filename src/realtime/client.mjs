@@ -61,6 +61,21 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
   if (!confirmed) return;
   let doc = confirmed;
   for (const p of pending) {
+   if (p.op?.type === 'op.batch' && Array.isArray(p.op.ops) && !p.op.dryRun) {
+    let staged = doc;
+    let ok = true;
+    for (const sub of p.op.ops) {
+     const r = reducer.apply(staged, sub, me);
+     if (!r.ok) {
+      ok = false;
+      break;
+     }
+     staged = r.state;
+    }
+    if (ok) doc = staged;
+    continue;
+   }
+   if (p.op?.type === 'op.batch' || p.op?.type === 'batch.undo' || p.op?.type === 'batch.redo') continue;
    const r = reducer.apply(doc, p.op, me);
    if (r.ok) doc = r.state;
   }
@@ -119,8 +134,24 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
    }
    case 'patch': {
     confirmed = reducer.patch(confirmed, msg.p);
-    if (msg.ack) settle(msg.ack, {ok: true, seq: msg.seq});
-    else rebuild();
+    if (msg.ack) {
+     settle(msg.ack, {
+      ok: true,
+      seq: msg.seq,
+      ...(msg.batchId ? {batchId: msg.batchId} : {}),
+      ...(msg.batchCount ? {count: msg.batchCount} : {})
+     });
+    } else rebuild();
+    if (msg.op === 'op.batch' && msg.batchId) {
+     emit('batch', {
+      batchId: msg.batchId,
+      label: msg.batchLabel || '',
+      count: msg.batchCount || 0,
+      by: msg.by,
+      via: msg.batchVia || 'ui',
+      seq: msg.seq
+     });
+    }
     emit('patch', msg);
     break;
    }
@@ -141,6 +172,12 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
     break;
    case 'sig':
     emit('signal', msg.kind, msg.data, msg.from);
+    break;
+   case 'ref-update':
+    emit('ref-update', msg);
+    break;
+   case 'crdt':
+    emit('crdt', msg);
     break;
    case 'pong':
     rtt = Date.now() - msg.echo;
@@ -164,10 +201,24 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
  function op(operation) {
   return new Promise(resolve => {
    if (local && me) {
-    const check = reducer.apply(local, operation, me);
-    if (!check.ok) {
-     emit('rejected', check.error);
-     return resolve({ok: false, error: check.error, local: true});
+    if (operation?.type === 'op.batch' && Array.isArray(operation.ops)) {
+     if (!operation.dryRun) {
+      let staged = local;
+      for (let i = 0; i < operation.ops.length; i += 1) {
+       const check = reducer.apply(staged, operation.ops[i], me);
+       if (!check.ok) {
+        emit('rejected', check.error);
+        return resolve({ok: false, error: check.error, failedIndex: i, failedOp: operation.ops[i]?.type, local: true});
+       }
+       staged = check.state;
+      }
+     }
+    } else if (operation?.type !== 'batch.undo' && operation?.type !== 'batch.redo') {
+     const check = reducer.apply(local, operation, me);
+     if (!check.ok) {
+      emit('rejected', check.error);
+      return resolve({ok: false, error: check.error, local: true});
+     }
     }
    }
    const id = `${prefix}${++opCounter}`;
@@ -176,6 +227,10 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
    rawSend({t: 'op', id, op: operation});
   });
  }
+
+ const batch = (ops, opts = {}) => op({type: 'op.batch', ops, label: opts.label, dryRun: Boolean(opts.dryRun), batchId: opts.batchId, via: opts.via});
+ const undoBatch = (batchId = null) => op({type: 'batch.undo', ...(batchId ? {batchId} : {})});
+ const redoBatch = (batchId = null) => op({type: 'batch.redo', ...(batchId ? {batchId} : {})});
 
  /** Muspekare – strypt till cursorMs, sista positionen vinner. */
  function cursor(x, y) {
@@ -198,9 +253,13 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
  return {
   on,
   op,
+  batch,
+  undoBatch,
+  redoBatch,
   cursor,
   signal: (kind, data, {self = false} = {}) => rawSend({t: 'sig', kind, data, self}),
   presence: p => rawSend({t: 'pres', p}),
+  crdt: (key, payload = {}) => rawSend({t: 'crdt', key, ...payload}),
   get doc() {
    return local;
   },

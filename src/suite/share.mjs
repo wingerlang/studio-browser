@@ -10,6 +10,7 @@ const TOOL_PATHS = {
  pulse: 'p',
  deck: 'd',
  notes: 'n',
+ ark: 'a',
  studio: 's'
 };
 

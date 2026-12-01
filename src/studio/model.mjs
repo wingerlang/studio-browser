@@ -2,7 +2,7 @@
 // Flikar, split-screen (1/2/3/2x2/sidopanel), dra-för-att-dela, global docka och workspace-presets.
 
 export const STUDIO_LAYOUTS = ['1', '2-col', '3-col', '2x2', 'sidebar'];
-export const STUDIO_TOOLS = ['notes', 'whiteboard', 'pulse', 'mindmap', 'deck'];
+export const STUDIO_TOOLS = ['notes', 'whiteboard', 'pulse', 'mindmap', 'deck', 'ark', 'source'];
 
 export function getVisiblePaneCount(layout) {
  if (layout === '2-col' || layout === 'sidebar') return 2;
@@ -13,8 +13,8 @@ export function getVisiblePaneCount(layout) {
 
 export function createStudioState({
  id = `s_${Date.now().toString(36)}`,
- title = 'Consid Studio',
- theme = 'aurora',
+ title = 'Concept | Space',
+ theme = 'space',
  watermark = null,
  template = 'blank',
  initialTabs = null
@@ -30,11 +30,37 @@ export function createStudioState({
      }))
    : template === 'workshop_split'
      ? [
-        {tabId: 'tab_notes', tool: 'notes', roomId: `${id}_notes`, title: 'Mötesanteckningar', pinned: true},
-        {tabId: 'tab_deck', tool: 'deck', roomId: `${id}_deck`, title: 'Presentation', pinned: false},
-        {tabId: 'tab_pulse', tool: 'pulse', roomId: `${id}_pulse`, title: 'Live Puls', pinned: false}
+        {
+         tabId: 'tab_notes',
+         tool: 'notes',
+         roomId: `${id}_notes`,
+         title: 'Mötesanteckningar',
+         pinned: true
+        },
+        {
+         tabId: 'tab_deck',
+         tool: 'deck',
+         roomId: `${id}_deck`,
+         title: 'Presentation',
+         pinned: false
+        },
+        {
+         tabId: 'tab_pulse',
+         tool: 'pulse',
+         roomId: `${id}_pulse`,
+         title: 'Live Puls',
+         pinned: false
+        }
        ]
-     : [{tabId: 'tab_1', tool: 'notes', roomId: `${id}_notes`, title: 'Anteckningar', pinned: false}];
+     : [
+        {
+         tabId: 'tab_1',
+         tool: 'notes',
+         roomId: `${id}_notes`,
+         title: 'Anteckningar',
+         pinned: false
+        }
+       ];
 
  const layout = template === 'workshop_split' ? '2-col' : '1';
  const panes = tabs.slice(0, getVisiblePaneCount(layout)).map(t => t.tabId);
@@ -65,7 +91,7 @@ export function applyStudioOp(doc, op) {
 
  switch (op.type) {
   case 'studio:setTitle': {
-   next.title = String(op.title ?? '').trim() || 'Consid Studio';
+   next.title = String(op.title ?? '').trim() || 'Concept | Space';
    return next;
   }
   case 'studio:setTheme': {
@@ -85,7 +111,13 @@ export function applyStudioOp(doc, op) {
    return next;
   }
   case 'studio:setTimer': {
-   next.timer = op.timer?.endsAt ? {endsAt: Number(op.timer.endsAt), durationMs: Number(op.timer.durationMs || 0), label: String(op.timer.label ?? '')} : null;
+   next.timer = op.timer?.endsAt
+    ? {
+       endsAt: Number(op.timer.endsAt),
+       durationMs: Number(op.timer.durationMs || 0),
+       label: String(op.timer.label ?? '')
+      }
+    : null;
    return next;
   }
   case 'studio:setLayout': {
@@ -263,5 +295,6 @@ export function applyStudioOp(doc, op) {
 
 export function applyStudioPatch(doc, patch) {
  if (!patch || typeof patch !== 'object') return doc;
+ if (patch.full) return patch.full;
  return {...doc, ...patch};
 }

@@ -1,5 +1,7 @@
 // Datamodell för Studio | Deck: interaktiv presentation i realtid med instant-redigering, stegvis avslöjande, live-förflyttningar och granulär behörighetsstyrning.
 
+import {createSourceBinding, freezeSourceBinding, unfreezeSourceBinding} from '../protocol/contract.mjs';
+
 const clampText = (s, max = 200) =>
  String(s ?? '')
   .replace(/\s+/g, ' ')
@@ -15,7 +17,7 @@ const clampMultiline = (s, max = 2000) =>
 const isId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
 const fail = error => ({ok: false, error});
 
-export const DECK_LAYOUTS = ['title', 'bullets', 'split', 'quote', 'embed', 'toc', 'upcoming', 'spotlight', 'qa-live', 'kpi-digest'];
+export const DECK_LAYOUTS = ['title', 'bullets', 'split', 'quote', 'embed', 'toc', 'upcoming', 'spotlight', 'qa-live', 'kpi-digest', 'source-view'];
 export const DECK_TRANSITIONS = ['slide', 'fade', 'zoom', 'rotate', 'pixelate', 'flip', 'none'];
 export const DECK_REVEAL_MODES = ['all', 'top-down', 'pop', 'unblur', 'slide-up', 'zoom-in', 'typewriter'];
 export const DECK_FONTS = ['consid', 'sans', 'serif', 'mono'];
@@ -26,7 +28,12 @@ const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 export function toIsoDateStockholm(dateInput = new Date()) {
  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
  if (Number.isNaN(d.getTime())) return '';
- const parts = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(d);
+ const parts = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Stockholm',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+ }).formatToParts(d);
  const get = t => parts.find(p => p.type === t)?.value ?? '';
  return `${get('year')}-${get('month')}-${get('day')}`;
 }
@@ -40,7 +47,10 @@ function parseIsoNoon(iso) {
 function formatSvDate(iso, options) {
  const d = parseIsoNoon(iso);
  if (!d) return iso || '';
- const out = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Europe/Stockholm', ...options}).format(d);
+ const out = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Stockholm',
+  ...options
+ }).format(d);
  return options?.month === 'short' ? out.replace(/\./g, '') : out;
 }
 
@@ -96,10 +106,20 @@ export function resolveDeckTokens(text, stateOrContext = null, opts = {}) {
  return str.replace(/\{\{\s*([a-zA-Z0-9_.:-]+)\s*\}\}/g, (match, rawKey) => {
   const key = String(rawKey);
   if (key === 'today') return todayIso;
-  if (key === 'today.long') return formatSvDate(todayIso, {day: 'numeric', month: 'long', year: 'numeric'});
+  if (key === 'today.long')
+   return formatSvDate(todayIso, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+   });
   if (key === 'today.weekday') return formatSvDate(todayIso, {weekday: 'long'});
   if (key === 'meeting.date') return meetingIso;
-  if (key === 'meeting.date.long') return formatSvDate(meetingIso, {day: 'numeric', month: 'long', year: 'numeric'});
+  if (key === 'meeting.date.long')
+   return formatSvDate(meetingIso, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+   });
   if (key === 'meeting.time') return active.meetingTime || '';
   if (key === 'meeting.month') return capitalize(formatSvDate(meetingIso, {month: 'long', year: 'numeric'}));
   if (key === 'office.name') return office;
@@ -178,7 +198,10 @@ export function computeAutoToc(state, {tocSlideId = null, fallbackOfficeName = '
   });
  }
 
- return {items: items.map(({lastSlideIdx: _ignore, ...rest}) => rest), totalMinutes};
+ return {
+  items: items.map(({lastSlideIdx: _ignore, ...rest}) => rest),
+  totalMinutes
+ };
 }
 
 export function getDeckMaster(state) {
@@ -191,7 +214,10 @@ export function getDeckMaster(state) {
   font: DECK_FONTS.includes(m.font) ? m.font : 'consid',
   stageSize:
    m.stageSize && Number(m.stageSize.w) >= 480 && Number(m.stageSize.h) >= 300
-    ? {w: Math.min(1600, Number(m.stageSize.w)), h: Math.min(1000, Number(m.stageSize.h))}
+    ? {
+       w: Math.min(1600, Number(m.stageSize.w)),
+       h: Math.min(1000, Number(m.stageSize.h))
+      }
     : {w: 960, h: 540}
  };
 }
@@ -213,7 +239,12 @@ export const DECK_TEMPLATES = {
   id: 'kickoff',
   name: 'Workshop-kickoff (4 slides)',
   slides: [
-   {layout: 'title', title: 'Välkommen till workshopen', subtitle: 'Mål, spelregler och dagens agenda', accent: '#38bdf8'},
+   {
+    layout: 'title',
+    title: 'Välkommen till workshopen',
+    subtitle: 'Mål, spelregler och dagens agenda',
+    accent: '#38bdf8'
+   },
    {
     layout: 'bullets',
     title: 'Agenda',
@@ -230,14 +261,25 @@ export const DECK_TEMPLATES = {
     rightBody: 'Spår som inte skapar värde i Q4',
     accent: '#34d399'
    },
-   {layout: 'quote', title: 'Avslutande fråga', body: 'Vad är det viktigaste beslutet vi tar med oss härifrån?', quoteAuthor: 'Facilitator', accent: '#fbbf24'}
+   {
+    layout: 'quote',
+    title: 'Avslutande fråga',
+    body: 'Vad är det viktigaste beslutet vi tar med oss härifrån?',
+    quoteAuthor: 'Facilitator',
+    accent: '#fbbf24'
+   }
   ]
  },
  retro_summary: {
   id: 'retro_summary',
   name: 'Retrospektiv & Beslut (3 slides)',
   slides: [
-   {layout: 'title', title: 'Sprint-återblick', subtitle: 'Lärdomar, firanden och åtgärder', accent: '#f43f5e'},
+   {
+    layout: 'title',
+    title: 'Sprint-återblick',
+    subtitle: 'Lärdomar, firanden och åtgärder',
+    accent: '#f43f5e'
+   },
    {
     layout: 'split',
     title: 'Det gick bra / Kan bli bättre',
@@ -260,7 +302,12 @@ export const DECK_TEMPLATES = {
   id: 'pitch',
   name: 'Demo & Pitch (4 slides)',
   slides: [
-   {layout: 'title', title: 'Produktdemo', subtitle: 'Problem, lösning och nästa steg', accent: '#6366f1'},
+   {
+    layout: 'title',
+    title: 'Produktdemo',
+    subtitle: 'Problem, lösning och nästa steg',
+    accent: '#6366f1'
+   },
    {
     layout: 'bullets',
     title: 'Utmaningen',
@@ -277,7 +324,13 @@ export const DECK_TEMPLATES = {
     rightBody: 'Levande slides med Pulse, Board och Q&A',
     accent: '#34d399'
    },
-   {layout: 'quote', title: 'Feedback', body: 'Vad tycker ni fungerar bäst – och vad saknas?', quoteAuthor: 'Live Q&A', accent: '#fbbf24'}
+   {
+    layout: 'quote',
+    title: 'Feedback',
+    body: 'Vad tycker ni fungerar bäst – och vad saknas?',
+    quoteAuthor: 'Live Q&A',
+    accent: '#fbbf24'
+   }
   ]
  },
  monthly_meeting: {
@@ -307,9 +360,24 @@ export const DECK_TEMPLATES = {
     estimatedMinutes: 5,
     accent: '#34d399',
     kpis: [
-     {value: '304 MSEK', label: 'Consid omsättning', delta: 'Månadsrekord', source: 'Fredagsmejlet'},
-     {value: '12,2 MSEK', label: 'Region C3', delta: 'All-time high', source: 'Månadsrapport'},
-     {value: '{{office.name}}', label: 'Kontorspuls', delta: 'Synkad', source: 'C3'}
+     {
+      value: '304 MSEK',
+      label: 'Consid omsättning',
+      delta: 'Månadsrekord',
+      source: 'Fredagsmejlet'
+     },
+     {
+      value: '12,2 MSEK',
+      label: 'Region C3',
+      delta: 'All-time high',
+      source: 'Månadsrapport'
+     },
+     {
+      value: '{{office.name}}',
+      label: 'Kontorspuls',
+      delta: 'Synkad',
+      source: 'C3'
+     }
     ],
     body: '- Nyckeltal & höjdpunkter från fredagsmejlet och C3\n- Ekonomi- och marknadsläge inför kommande månad',
     revealMode: 'top-down'
@@ -396,7 +464,10 @@ function sanitizeEventItem(raw, fallbackIdx = 0) {
   signupDeadline: ISO_DATE_RE.test(String(raw.signupDeadline || '')) ? raw.signupDeadline : '',
   rsvpSummary:
    raw.rsvpSummary && typeof raw.rsvpSummary === 'object'
-    ? {yes: Math.max(0, Number(raw.rsvpSummary.yes) || 0), maybe: Math.max(0, Number(raw.rsvpSummary.maybe) || 0)}
+    ? {
+       yes: Math.max(0, Number(raw.rsvpSummary.yes) || 0),
+       maybe: Math.max(0, Number(raw.rsvpSummary.maybe) || 0)
+      }
     : null,
   url: typeof raw.url === 'string' ? raw.url.slice(0, 300) : '',
   defaultSelected: raw.defaultSelected !== false
@@ -455,7 +526,10 @@ function sanitizeSpotlight(raw) {
  const facts = Array.isArray(raw.facts)
   ? raw.facts
      .slice(0, 6)
-     .map(f => ({label: clampText(f?.label, 40), value: clampText(f?.value, 220)}))
+     .map(f => ({
+      label: clampText(f?.label, 40),
+      value: clampText(f?.value, 220)
+     }))
      .filter(f => f.label || f.value)
   : [];
  return {
@@ -564,7 +638,7 @@ function makeSlide(raw = {}, fallbackId = 's_1') {
   rightTitle: clampText(raw.rightTitle, 100),
   rightBody: clampMultiline(raw.rightBody, 1000),
   quoteAuthor: clampText(raw.quoteAuthor, 100),
-  embedTool: ['pulse', 'mindmap', 'whiteboard'].includes(raw.embedTool) ? raw.embedTool : 'pulse',
+  embedTool: ['pulse', 'mindmap', 'whiteboard', 'ark'].includes(raw.embedTool) ? raw.embedTool : 'pulse',
   embedRoomId: clampText(raw.embedRoomId, 80),
   accent: /^#[0-9a-fA-F]{6}$/.test(String(raw.accent ?? '')) ? raw.accent : '#38bdf8',
   notes: clampMultiline(raw.notes, 2000),
@@ -579,6 +653,7 @@ function makeSlide(raw = {}, fallbackId = 's_1') {
   ...(raw.spotlight ? {spotlight: sanitizeSpotlight(raw.spotlight)} : layout === 'spotlight' ? {spotlight: sanitizeSpotlight({})} : {}),
   ...(raw.qaConfig ? {qaConfig: sanitizeQaConfig(raw.qaConfig)} : layout === 'qa-live' ? {qaConfig: sanitizeQaConfig({})} : {}),
   ...(Array.isArray(raw.kpis) && raw.kpis.length ? {kpis: sanitizeKpis(raw.kpis)} : layout === 'kpi-digest' ? {kpis: []} : {}),
+  ...(raw.sourceBinding ? {sourceBinding: createSourceBinding(raw.sourceBinding)} : {}),
   ...(raw.liveRef ? {liveRef: sanitizeLiveRef(raw.liveRef)} : {})
  };
 }
@@ -606,7 +681,7 @@ export function canAddSlides(state, actor) {
 
 export function createDeckState({
  id = 'd_1',
- title = 'Studio | Deck',
+ title = 'Concept | Deck',
  template = 'blank',
  createdAt = Date.now(),
  officeName = '',
@@ -618,13 +693,17 @@ export function createDeckState({
  return {
   kind: 'deck',
   id,
-  title: clampText(title, 120) || 'Studio | Deck',
+  title: clampText(title, 120) || 'Concept | Deck',
   createdAt,
   seq: 0,
-  theme: 'aurora',
+  theme: 'space',
   surface: 'nebula',
   followOnly: false,
-  context: getDeckContext({officeName, meetingDate: meetingDate || (template === 'monthly_meeting' ? toIsoDateStockholm(createdAt) : ''), periodStart}),
+  context: getDeckContext({
+   officeName,
+   meetingDate: meetingDate || (template === 'monthly_meeting' ? toIsoDateStockholm(createdAt) : ''),
+   periodStart
+  }),
   permissions: {
    editMode: 'admin',
    navMode: 'free',
@@ -646,7 +725,11 @@ export const DECK_OPS = {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan styra allas aktiva slide.');
   const exists = state.slides.some(s => s.id === op.slideId);
   if (!exists) return fail('Sliden finns inte.');
-  return {ok: true, state: {...state, activeSlideId: op.slideId}, touched: {meta: true}};
+  return {
+   ok: true,
+   state: {...state, activeSlideId: op.slideId},
+   touched: {meta: true}
+  };
  },
 
  'slide.step'(state, op, actor) {
@@ -672,7 +755,11 @@ export const DECK_OPS = {
   else slides.push(slide);
   return {
    ok: true,
-   state: {...state, slides, activeSlideId: op.activate === false ? state.activeSlideId : slide.id},
+   state: {
+    ...state,
+    slides,
+    activeSlideId: op.activate === false ? state.activeSlideId : slide.id
+   },
    touched: {slides: true}
   };
  },
@@ -691,7 +778,16 @@ export const DECK_OPS = {
       : op.patch?.blockEffects
         ? {...(prev.blockEffects ?? {}), ...op.patch.blockEffects}
         : prev.blockEffects;
-  const next = makeSlide({...prev, ...(op.patch ?? {}), offsets: mergedOffsets, blockEffects: mergedBlockEffects, id: prev.id}, prev.id);
+  const next = makeSlide(
+   {
+    ...prev,
+    ...(op.patch ?? {}),
+    offsets: mergedOffsets,
+    blockEffects: mergedBlockEffects,
+    id: prev.id
+   },
+   prev.id
+  );
   const slides = state.slides.map((s, i) => (i === idx ? next : s));
   return {ok: true, state: {...state, slides}, touched: {slides: true}};
  },
@@ -715,7 +811,11 @@ export const DECK_OPS = {
   if (idx < 0) return fail('Sliden finns inte.');
   const slides = state.slides.filter(s => s.id !== op.slideId);
   const activeSlideId = state.activeSlideId === op.slideId ? (slides[Math.min(idx, slides.length - 1)]?.id ?? slides[0].id) : state.activeSlideId;
-  return {ok: true, state: {...state, slides, activeSlideId}, touched: {slides: true}};
+  return {
+   ok: true,
+   state: {...state, slides, activeSlideId},
+   touched: {slides: true}
+  };
  },
 
  'slide.move'(state, op, actor) {
@@ -736,8 +836,15 @@ export const DECK_OPS = {
  'deck.follow'(state, op, actor) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan ändra följ-läge.');
   const followOnly = Boolean(op.followOnly);
-  const permissions = {...getDeckPermissions(state), navMode: followOnly ? 'follow' : 'free'};
-  return {ok: true, state: {...state, followOnly, permissions}, touched: {meta: true}};
+  const permissions = {
+   ...getDeckPermissions(state),
+   navMode: followOnly ? 'follow' : 'free'
+  };
+  return {
+   ok: true,
+   state: {...state, followOnly, permissions},
+   touched: {meta: true}
+  };
  },
 
  'deck.permissions'(state, op, actor) {
@@ -749,12 +856,39 @@ export const DECK_OPS = {
    allowQa: op.allowQa === undefined ? cur.allowQa : Boolean(op.allowQa),
    allowReactions: op.allowReactions === undefined ? cur.allowReactions : Boolean(op.allowReactions)
   };
-  return {ok: true, state: {...state, followOnly: next.navMode === 'follow', permissions: next}, touched: {meta: true}};
+  return {
+   ok: true,
+   state: {
+    ...state,
+    followOnly: next.navMode === 'follow',
+    permissions: next
+   },
+   touched: {meta: true}
+  };
+ },
+
+ 'deck.title'(state, op, actor) {
+  if (!canEditSlides(state, actor)) return fail('Behörighet saknas för att byta titel.');
+  const title = clampText(op.title, 160);
+  if (!title) return fail('Titeln kan inte vara tom.');
+  return {ok: true, state: {...state, title}, touched: {meta: true}};
  },
 
  'deck.theme'(state, op, actor) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan byta tema.');
-  const theme = ['aurora', 'consid', 'dark', 'christmas', 'light'].includes(op.theme) ? op.theme : 'aurora';
+  const raw = String(op.theme ?? '')
+   .trim()
+   .toLowerCase();
+  const alias =
+   {
+    ambience: 'space',
+    aurora: 'space',
+    sky: 'space',
+    dark: 'space',
+    water: 'ocean',
+    light: 'simple'
+   }[raw] ?? raw;
+  const theme = alias || 'space';
   return {ok: true, state: {...state, theme}, touched: {meta: true}};
  },
 
@@ -776,11 +910,18 @@ export const DECK_OPS = {
    stageSize:
     op.stageSize !== undefined
      ? op.stageSize && Number(op.stageSize.w) >= 480 && Number(op.stageSize.h) >= 300
-      ? {w: Math.min(1600, Math.round(Number(op.stageSize.w))), h: Math.min(1000, Math.round(Number(op.stageSize.h)))}
+      ? {
+         w: Math.min(1600, Math.round(Number(op.stageSize.w))),
+         h: Math.min(1000, Math.round(Number(op.stageSize.h)))
+        }
       : {w: 960, h: 540}
      : cur.stageSize
   };
-  return {ok: true, state: {...state, master: next}, touched: {meta: true}};
+  return {
+   ok: true,
+   state: {...state, master: next},
+   touched: {meta: true}
+  };
  },
 
  'deck.restore'(state, op, actor) {
@@ -806,7 +947,14 @@ export const DECK_OPS = {
   if (!canEditSlides(state, actor)) return fail('Behörighet saknas för att ändra möteskontext.');
   const cur = getDeckContext(state);
   if (op.action === 'unfreeze') {
-   return {ok: true, state: {...state, context: {...cur, frozenAt: null, frozenValues: null}}, touched: {meta: true}};
+   return {
+    ok: true,
+    state: {
+     ...state,
+     context: {...cur, frozenAt: null, frozenValues: null}
+    },
+    touched: {meta: true}
+   };
   }
   const merged = getDeckContext({
    context: {
@@ -832,11 +980,22 @@ export const DECK_OPS = {
    };
    return {
     ok: true,
-    state: {...state, context: {...merged, frozenAt: new Date(at).toISOString(), frozenValues}},
+    state: {
+     ...state,
+     context: {
+      ...merged,
+      frozenAt: new Date(at).toISOString(),
+      frozenValues
+     }
+    },
     touched: {meta: true}
    };
   }
-  return {ok: true, state: {...state, context: merged}, touched: {meta: true}};
+  return {
+   ok: true,
+   state: {...state, context: merged},
+   touched: {meta: true}
+  };
  },
 
  'slide.createFromEvent'(state, op, actor) {
@@ -877,14 +1036,24 @@ export const DECK_OPS = {
   else slides.push(slide);
   return {
    ok: true,
-   state: {...state, slides, activeSlideId: op.activate === false ? state.activeSlideId : slide.id},
+   state: {
+    ...state,
+    slides,
+    activeSlideId: op.activate === false ? state.activeSlideId : slide.id
+   },
    touched: {slides: true}
   };
  },
 
  'deck.timer'(state, op, actor) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan styra timern.');
-  const timer = op.timer && Number(op.timer.endsAt) > 0 ? {endsAt: Number(op.timer.endsAt), durationMs: Number(op.timer.durationMs) || 0} : null;
+  const timer =
+   op.timer && Number(op.timer.endsAt) > 0
+    ? {
+       endsAt: Number(op.timer.endsAt),
+       durationMs: Number(op.timer.durationMs) || 0
+      }
+    : null;
   return {ok: true, state: {...state, timer}, touched: {meta: true}};
  },
 
@@ -898,7 +1067,11 @@ export const DECK_OPS = {
       opacity: Math.max(0.02, Math.min(0.4, Number(op.watermark.opacity) || 0.08))
      }
    : null;
-  return {ok: true, state: {...state, watermark: wm}, touched: {meta: true}};
+  return {
+   ok: true,
+   state: {...state, watermark: wm},
+   touched: {meta: true}
+  };
  },
 
  'qa.add'(state, op, actor, at) {
@@ -915,7 +1088,11 @@ export const DECK_OPS = {
    resolved: false,
    at
   };
-  return {ok: true, state: {...state, qa: [...state.qa, qa].slice(-200)}, touched: {qa: true}};
+  return {
+   ok: true,
+   state: {...state, qa: [...state.qa, qa].slice(-200)},
+   touched: {qa: true}
+  };
  },
 
  'qa.resolve'(state, op, actor) {
@@ -928,7 +1105,11 @@ export const DECK_OPS = {
   const target = state.qa.find(item => item.id === op.qaId);
   if (!target) return fail('Frågan finns inte.');
   if (actor.role !== 'admin' && target.authorId !== actor.id) return fail('Du kan bara ta bort din egen fråga.');
-  return {ok: true, state: {...state, qa: state.qa.filter(item => item.id !== op.qaId)}, touched: {qa: true}};
+  return {
+   ok: true,
+   state: {...state, qa: state.qa.filter(item => item.id !== op.qaId)},
+   touched: {qa: true}
+  };
  },
 
  'reaction.send'(state, op, actor, at) {
@@ -936,8 +1117,86 @@ export const DECK_OPS = {
   const allowed = ['👏', '🔥', '💡', '❤️', '🚀'];
   const emoji = allowed.includes(op.emoji) ? op.emoji : '👏';
   const slideId = state.slides.some(s => s.id === op.slideId) ? op.slideId : state.activeSlideId;
-  const rx = {id: `rx_${state.seq + 1}_${Math.floor(Math.random() * 1000)}`, slideId, emoji, by: actor.id, at};
-  return {ok: true, state: {...state, reactions: [...state.reactions, rx].slice(-24)}, touched: {reactions: true}};
+  const rx = {
+   id: `rx_${state.seq + 1}_${Math.floor(Math.random() * 1000)}`,
+   slideId,
+   emoji,
+   by: actor.id,
+   at
+  };
+  return {
+   ok: true,
+   state: {...state, reactions: [...state.reactions, rx].slice(-24)},
+   touched: {reactions: true}
+  };
+ },
+
+ 'slide.bindSource'(state, op, actor) {
+  if (!canEditSlides(state, actor)) return fail('Behörighet saknas för att koppla Source-vy.');
+  const binding = createSourceBinding({
+   sourceId: op.sourceId || op.sourceBinding?.sourceId,
+   viewId: op.viewId || op.sourceBinding?.viewId || 'v_approved',
+   mode: op.mode || op.sourceBinding?.mode || 'live',
+   layout: op.layout || op.sourceBinding?.layout || 'gallery',
+   limit: op.limit ?? op.sourceBinding?.limit ?? 12,
+   filter: op.filter ?? op.sourceBinding?.filter ?? null,
+   snapshotItems: op.snapshotItems ?? op.sourceBinding?.snapshotItems ?? []
+  });
+  if (!binding) return fail('Ange giltigt sourceId.');
+  if (op.slideId) {
+   const idx = state.slides.findIndex(s => s.id === op.slideId);
+   if (idx < 0) return fail('Sliden finns inte.');
+   const prev = state.slides[idx];
+   const next = makeSlide(
+    {
+     ...prev,
+     layout: op.preserveLayout ? prev.layout : 'source-view',
+     ...(op.title ? {title: op.title} : {}),
+     sourceBinding: binding
+    },
+    prev.id
+   );
+   return {
+    ok: true,
+    state: {
+     ...state,
+     slides: state.slides.map((s, i) => (i === idx ? next : s))
+    },
+    touched: {slides: true}
+   };
+  }
+  const id = isId(op.id) && !state.slides.some(s => s.id === op.id) ? op.id : `s_${state.seq + 1}_${state.slides.length + 1}`;
+  const slide = makeSlide(
+   {
+    id,
+    layout: 'source-view',
+    title: op.title || 'Live Source',
+    subtitle: op.subtitle || '',
+    sourceBinding: binding
+   },
+   id
+  );
+  return {
+   ok: true,
+   state: {
+    ...state,
+    slides: [...state.slides, slide],
+    activeSlideId: op.activate === false ? state.activeSlideId : slide.id
+   },
+   touched: {slides: true}
+  };
+ },
+
+ 'slide.freezeSource'(state, op, actor, at) {
+  if (!canEditSlides(state, actor)) return fail('Behörighet saknas för att frysa Source-snapshot.');
+  const idx = state.slides.findIndex(s => s.id === (op.slideId || state.activeSlideId));
+  if (idx < 0) return fail('Sliden finns inte.');
+  const prev = state.slides[idx];
+  if (!prev.sourceBinding) return fail('Sliden har ingen Source-koppling att frysa.');
+  const action = op.action === 'unfreeze' ? 'unfreeze' : 'freeze';
+  const nextBinding = action === 'unfreeze' ? unfreezeSourceBinding(prev.sourceBinding) : freezeSourceBinding(prev.sourceBinding, op.snapshotItems, actor, at);
+  const slides = state.slides.map((s, i) => (i === idx ? {...s, sourceBinding: nextBinding} : s));
+  return {ok: true, state: {...state, slides}, touched: {slides: true}};
  }
 };
 
@@ -946,7 +1205,11 @@ export function applyDeckOp(state, op, actor, at = Date.now()) {
  if (!fn) return fail(`Okänd deck-operation: ${op?.type}`);
  const res = fn(state, op, actor ?? {id: 'anon', name: 'Deltagare', role: 'guest'}, at);
  if (!res.ok) return res;
- return {ok: true, state: {...res.state, seq: (state.seq ?? 0) + 1}, touched: res.touched};
+ return {
+  ok: true,
+  state: {...res.state, seq: (state.seq ?? 0) + 1},
+  touched: res.touched
+ };
 }
 
 export function projectDeck(state, actor) {
@@ -958,5 +1221,7 @@ export function projectDeck(state, actor) {
 }
 
 export function applyDeckPatch(state, patch) {
+ if (!patch || typeof patch !== 'object') return state;
+ if (patch.full) return patch.full;
  return {...state, ...patch};
 }

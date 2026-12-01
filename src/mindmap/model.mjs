@@ -18,6 +18,7 @@ export const MINDMAP_COLORS = [
 
 export const MINDMAP_LAYOUTS = ['radial', 'bilateral', 'tree', 'tree-v', 'free'];
 export const MINDMAP_DETAIL_MODES = ['compact', 'rich', 'facilitator'];
+const NODE_DIRS = new Set(['up', 'down', 'left', 'right']);
 
 const clampText = (s, max = 240) =>
  String(s ?? '')
@@ -78,7 +79,7 @@ export function createMindmapState({id = 'm_1', title = 'Tankekarta', rootLabel 
   createdAt,
   seq: 0,
   closedAt: null,
-  theme: 'aurora',
+  theme: 'space',
   layoutMode: MINDMAP_LAYOUTS.includes(layoutMode) ? layoutMode : 'radial',
   detailMode: 'compact',
   permissions: {editMode: 'collab', allowVotes: true},
@@ -157,6 +158,7 @@ export const MINDMAP_OPS = {
     nextOrder = insertAt;
    }
   }
+  const dir = NODE_DIRS.has(op.dir) ? op.dir : null;
   const parent = state.nodes[parentId];
   const depthColor = MINDMAP_COLORS[(Object.keys(state.nodes).length + nextOrder) % MINDMAP_COLORS.length];
   const color = isHex(op.color) ? op.color : parentId === state.rootId ? depthColor : parent.color;
@@ -177,6 +179,7 @@ export const MINDMAP_OPS = {
     order: nextOrder,
     dx: Number.isFinite(Number(op.dx)) ? Math.round(Number(op.dx)) : 0,
     dy: Number.isFinite(Number(op.dy)) ? Math.round(Number(op.dy)) : 0,
+    ...(dir ? {dir} : {}),
     ...(Number.isFinite(Number(op.fx)) && Number.isFinite(Number(op.fy)) ? {fx: Math.round(Number(op.fx)), fy: Math.round(Number(op.fy))} : {}),
     authorId: actor.id,
     authorName: actor.name,
@@ -319,7 +322,10 @@ export const MINDMAP_OPS = {
    }
    next.layoutMode = op.layoutMode;
   }
-  if (['aurora', 'consid', 'dark', 'christmas', 'light'].includes(op.theme)) next.theme = op.theme;
+  if (typeof op.theme === 'string') {
+   const normalizedTheme = {ambience: 'space', aurora: 'space', sky: 'space', dark: 'space', water: 'ocean', light: 'simple'}[op.theme] ?? op.theme;
+   if (['space', 'ocean', 'simple', 'consid', 'christmas'].includes(normalizedTheme)) next.theme = normalizedTheme;
+  }
   if (op.permissions && typeof op.permissions === 'object') {
    const cur = getMindmapPermissions(state);
    next.permissions = {
@@ -517,7 +523,71 @@ export function layoutMindmap(state, modeOverride = null) {
     cur += span;
    }
   };
-  placeRadial(state.rootId, 0, -Math.PI, Math.PI);
+  const topKids = root && !root.collapsed ? (children.get(root.id) ?? []) : [];
+  const hasDir = topKids.some(k => NODE_DIRS.has(k.dir));
+  if (!hasDir) {
+   placeRadial(state.rootId, 0, -Math.PI, Math.PI);
+  } else {
+   const buckets = {right: [], down: [], left: [], up: []};
+   for (const k of topKids) buckets[NODE_DIRS.has(k.dir) ? k.dir : 'right'].push(k);
+   const placeDirectionalSubtree = (parentId, depth, parentAngle, span, fixedSide) => {
+    const n = nodes[parentId];
+    if (!n || n.collapsed) return;
+    const kids = children.get(parentId) ?? [];
+    if (!kids.length) return;
+    const total = kids.reduce((acc, k) => acc + (leafCount.get(k.id) ?? 1), 0);
+    let cur = parentAngle - span / 2;
+    const radius = depth === 0 ? 225 : 185;
+    const parentPos = rawPos[parentId];
+    for (const kid of kids) {
+     const share = (leafCount.get(kid.id) ?? 1) / total;
+     const subSpan = span * share;
+     const mid = cur + subSpan / 2;
+     rawPos[kid.id] = {
+      id: kid.id,
+      node: kid,
+      x: Math.round(parentPos.x + Math.cos(mid) * radius),
+      y: Math.round(parentPos.y + Math.sin(mid) * radius),
+      depth: depth + 1,
+      childCount: (children.get(kid.id) ?? []).length,
+      side: fixedSide
+     };
+     edges.push({from: parentId, to: kid.id, color: kid.color, depth: depth + 1});
+     const childFan = Math.min(Math.PI * 0.45, Math.max(0.32, ((children.get(kid.id) ?? []).length || 1) * 0.34));
+     placeDirectionalSubtree(kid.id, depth + 1, mid, childFan, fixedSide);
+     cur += subSpan;
+    }
+   };
+   const placeBucket = (kids, baseAngle, dirKey, reverseSweep = false) => {
+    if (!kids.length) return;
+    const ordered = reverseSweep ? [...kids].reverse() : kids;
+    const total = ordered.reduce((acc, k) => acc + (leafCount.get(k.id) ?? 1), 0);
+    const span = Math.min(Math.PI * 0.62, Math.max(0.36, total * 0.42));
+    let cur = baseAngle - span / 2;
+    for (const kid of ordered) {
+     const share = (leafCount.get(kid.id) ?? 1) / total;
+     const subSpan = span * share;
+     const mid = cur + subSpan / 2;
+     rawPos[kid.id] = {
+      id: kid.id,
+      node: kid,
+      x: Math.round(Math.cos(mid) * 225),
+      y: Math.round(Math.sin(mid) * 225),
+      depth: 1,
+      childCount: (children.get(kid.id) ?? []).length,
+      side: dirKey
+     };
+     edges.push({from: state.rootId, to: kid.id, color: kid.color, depth: 1});
+     const childFan = Math.min(Math.PI * 0.45, Math.max(0.32, ((children.get(kid.id) ?? []).length || 1) * 0.34));
+     placeDirectionalSubtree(kid.id, 1, mid, childFan, dirKey);
+     cur += subSpan;
+    }
+   };
+   placeBucket(buckets.right, 0, 'right', false);
+   placeBucket(buckets.down, Math.PI / 2, 'down', true);
+   placeBucket(buckets.left, Math.PI, 'left', true);
+   placeBucket(buckets.up, -Math.PI / 2, 'up', false);
+  }
 
   // Apply user dx/dy offsets, then resolve overlaps and normalize into positive canvas space
   for (const p of Object.values(rawPos)) {
@@ -541,14 +611,26 @@ export function layoutMindmap(state, modeOverride = null) {
  if (mode === 'bilateral') {
   const root = nodes[state.rootId];
   const topKids = root && !root.collapsed ? (children.get(root.id) ?? []) : [];
-  const rightKids = topKids.filter((_, i) => i % 2 === 0);
-  const leftKids = topKids.filter((_, i) => i % 2 === 1);
+  const rightKids = [];
+  const leftKids = [];
+  const upKids = [];
+  const downKids = [];
+  let altIdx = 0;
+  for (const k of topKids) {
+   if (k.dir === 'right') rightKids.push(k);
+   else if (k.dir === 'left') leftKids.push(k);
+   else if (k.dir === 'up') upKids.push(k);
+   else if (k.dir === 'down') downKids.push(k);
+   else if (altIdx++ % 2 === 0) rightKids.push(k);
+   else leftKids.push(k);
+  }
   const rawPos = {};
   if (root) rawPos[root.id] = {id: root.id, node: root, x: 0, y: 0, depth: 0, childCount: topKids.length, side: 'center'};
 
-  const placeOrganicSide = (kids, baseAngle, arcSpan, sideName) => {
+  const placeOrganicSide = (kids, baseAngle, arcSpan, sideName, reverseSweep = false) => {
    if (!kids.length) return;
-   const totalLeaves = kids.reduce((acc, k) => acc + (leafCount.get(k.id) ?? 1), 0);
+   const ordered = reverseSweep ? [...kids].reverse() : kids;
+   const totalLeaves = ordered.reduce((acc, k) => acc + (leafCount.get(k.id) ?? 1), 0);
    let curAngle = baseAngle - arcSpan / 2;
 
    const placeSub = (parentId, kid, depth, angle) => {
@@ -577,7 +659,7 @@ export function layoutMindmap(state, modeOverride = null) {
     });
    };
 
-   for (const kid of kids) {
+   for (const kid of ordered) {
     const share = (leafCount.get(kid.id) ?? 1) / totalLeaves;
     const span = arcSpan * share;
     const mid = curAngle + span / 2;
@@ -587,8 +669,12 @@ export function layoutMindmap(state, modeOverride = null) {
    }
   };
 
-  placeOrganicSide(rightKids, 0, Math.PI * 0.82, 'right');
-  placeOrganicSide(leftKids, Math.PI, Math.PI * 0.82, 'left');
+  const hasPole = upKids.length > 0 || downKids.length > 0;
+  const sideMax = hasPole ? Math.PI * 0.56 : Math.PI * 0.82;
+  placeOrganicSide(rightKids, 0, hasPole ? Math.min(sideMax, Math.max(0.42, rightKids.length * 0.42)) : sideMax, 'right', false);
+  placeOrganicSide(leftKids, Math.PI, hasPole ? Math.min(sideMax, Math.max(0.42, leftKids.length * 0.42)) : sideMax, 'left', true);
+  placeOrganicSide(upKids, -Math.PI / 2, Math.min(Math.PI * 0.52, Math.max(0.38, upKids.length * 0.42)), 'up', false);
+  placeOrganicSide(downKids, Math.PI / 2, Math.min(Math.PI * 0.52, Math.max(0.38, downKids.length * 0.42)), 'down', true);
 
   for (const p of Object.values(rawPos)) {
    p.x += p.node.dx ?? 0;

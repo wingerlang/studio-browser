@@ -1,10 +1,35 @@
-// Webbkomponent <emergens-mindmap>: Studio | Mind — radiell/organisk/träd-mindmap med live-förflyttningar, färgpalett, instant redigering, pan/zoom, Facilitera & Rapport.
+// Webbkomponent <emergens-mindmap>: Concept | Mind — radiell/organisk/träd-mindmap med live-förflyttningar, färgpalett, instant redigering, pan/zoom, Facilitera & Rapport.
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
-import {docToTransferItems, mindToBoardState} from '../../suite/convert.mjs';
+import {docToTransferItems, mindToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {createDocumentBarController} from '../../suite/docBar.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
-import {formatTimerMs, renderSurfaceBackdrop, renderWatermarkMarkup, SUITE_THEMES} from '../../suite/tokens.mjs';
+import {
+ applyStudioTheme,
+ bindHistoryShortcuts,
+ bindRemoteBatchUndo,
+ createHistoryStack,
+ createSuiteSearchController,
+ describeSaveState,
+ findIdsInRect,
+ formatTimerMs,
+ getStudioTheme,
+ getThemePaletteHexes,
+ matchesSearchFilter,
+ normalizeRect,
+ normalizeStudioThemeId,
+ openMagicFinder,
+ renderBulkBarHtml,
+ renderSurfaceBackdrop,
+ renderThemeBackdrop,
+ renderThemePickerOptions,
+ renderWatermarkMarkup,
+ SUITE_THEMES,
+ suiteName,
+ toggleSelection,
+ toolFullName
+} from '../../suite/tokens.mjs';
 import {
  applyMindmapOp,
  applyMindmapPatch,
@@ -45,6 +70,7 @@ export class EmergensMindmap extends HTMLElement {
   this.doc = null;
   this.me = null;
   this.selected = 'root';
+  this.selectedIds = new Set();
   this.hoveredId = null;
   this.editingId = null;
   this.inspectId = null;
@@ -54,8 +80,18 @@ export class EmergensMindmap extends HTMLElement {
   this.view = {x: 0, y: 0, scale: 1};
   this.centeredOnce = false;
   this.modalKind = null; // null | 'facilitate' | 'report' | 'inspect'
+  this.localTheme = null;
+  this.themePopOpen = false;
   this.reportTab = 'html';
   this.timerInterval = null;
+  this._searchCtrl = null;
+  this._searchCursor = 0;
+  this.history = createHistoryStack(50);
+  this.saveState = 'saved';
+  this.docAccess = null;
+  this.docBar = null;
+  this.docBarEl = null;
+  this._lastSurfaceTheme = null;
   this._onKeyDown = e => this.handleKeyDown(e);
  }
 
@@ -66,8 +102,26 @@ export class EmergensMindmap extends HTMLElement {
  attributeChangedCallback(name, _oldVal, newVal) {
   if (name === 'surface' && this.root) {
    const host = this.root.querySelector('.mm-surface-host');
-   if (host) host.innerHTML = renderSurfaceBackdrop(newVal || 'nebula');
+   if (host) {
+    host.innerHTML = newVal ? renderSurfaceBackdrop(newVal) : renderThemeBackdrop(this.activeThemeId());
+    this._lastSurfaceTheme = this.activeThemeId();
+   }
   }
+  if (name === 'theme' && newVal) this.localTheme = null;
+  this.render();
+ }
+
+ activeThemeId() {
+  return normalizeStudioThemeId(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
+ }
+
+ setThemeInstant(id) {
+  const normalized = normalizeStudioThemeId(id);
+  this.localTheme = normalized;
+  this.themePopOpen = false;
+  if (this.wrapEl) applyStudioTheme(this.wrapEl, normalized);
+  this.dispatchEvent(new CustomEvent('studio-theme-change', {bubbles: true, composed: true, detail: {theme: normalized}}));
+  if (this.isAdmin && this.doc) this.op({type: 'mindmap.settings', theme: normalized});
   this.render();
  }
 
@@ -100,12 +154,15 @@ export class EmergensMindmap extends HTMLElement {
   this.root.innerHTML = `<style>:host{display:block;width:100%;height:100%;background:#070b18;color:#f8fafc}.mm{opacity:0;transition:opacity .15s ease;width:100%;height:100%}</style>
 <link rel="stylesheet" data-mm-css="suite" href="${new URL('../../suite/suite.css', import.meta.url)}">
 <link rel="stylesheet" data-mm-css="main" href="${new URL('./mindmap.css', import.meta.url)}">
-<div class="mm" data-mode="${esc(this.mode)}">
+<div class="mm has-docbar" data-mode="${esc(this.mode)}">
  <div class="mm-backdrop"><div class="mm-orb a"></div><div class="mm-orb b"></div></div>
- <div class="mm-surface-host">${renderSurfaceBackdrop(this.getAttribute('surface') || 'nebula')}</div>
+ <div class="mm-surface-host">${this.getAttribute('surface') ? renderSurfaceBackdrop(this.getAttribute('surface')) : renderThemeBackdrop(this.activeThemeId())}</div>
  <div class="suite-watermark" aria-hidden="true" hidden></div>
+ <div class="suite-docbar"></div>
  <header class="mm-bar"></header>
  <div class="mm-canvas" tabindex="0" aria-label="Tankekarta. Piltangenter navigerar, Enter redigerar text, Tab skapar undergren, Dubbelklick centrerar."></div>
+ <div class="mm-lasso" hidden></div>
+ <div class="mm-bulk-wrap" hidden></div>
  <div class="mm-zoom-bar"></div>
  <footer class="mm-foot"></footer>
  <div class="mm-modal-host"></div>
@@ -125,13 +182,65 @@ export class EmergensMindmap extends HTMLElement {
    }
   });
   this.wmEl = this.root.querySelector('.suite-watermark');
+  this.docBarEl = this.root.querySelector('.suite-docbar');
   this.barEl = this.root.querySelector('.mm-bar');
+  this.docBar = createDocumentBarController({
+   mountEl: this.docBarEl,
+   popoverHostEl: this.root,
+   tool: 'mindmap',
+   getRoomId: () => this.roomId,
+   getServer: () => this.server,
+   getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
+   getTicket: () => this.getAttribute('ticket') || '',
+   getTitle: () => this.doc?.title || 'Concept | Mind',
+   getAccess: () => this.docAccess,
+   getSaveState: () => this.saveState || 'saved',
+   getShareUrl: () => this.getAttribute('share-url') || '',
+   isAdmin: () => Boolean(this.isAdmin),
+   onRename: title => {
+    if (title && this.doc?.rootId && title !== this.doc.title) this.op({type: 'node.update', id: this.doc.rootId, text: title});
+   },
+   onExport: () => {
+    this.modalKind = 'report';
+    this.renderModal();
+   },
+   onAccessChanged: access => {
+    this.docAccess = access;
+    this.docBar?.sync();
+   }
+  });
   this.canvasEl = this.root.querySelector('.mm-canvas');
+  this.lassoEl = this.root.querySelector('.mm-lasso');
+  this.bulkEl = this.root.querySelector('.mm-bulk-wrap');
   this.zoomBarEl = this.root.querySelector('.mm-zoom-bar');
   this.footEl = this.root.querySelector('.mm-foot');
   this.modalHostEl = this.root.querySelector('.mm-modal-host');
+  this._searchCtrl = createSuiteSearchController({
+   mountEl: this.root,
+   placeholder: 'Sök grenar, noder och detaljer…',
+   types: [
+    {id: 'all', label: 'Alla'},
+    {id: 'root', label: 'Rot'},
+    {id: 'branch', label: 'Gren'}
+   ],
+   getPeople: () => this.getSearchPeople(),
+   onChange: () => {
+    this._searchCursor = 0;
+    this.applySearchState();
+   },
+   onStepMatch: idx => this.focusSearchMatch(idx),
+   onClose: () => {
+    this.applySearchState();
+    this.canvasEl?.focus();
+   }
+  });
 
   globalThis.addEventListener('keydown', this._onKeyDown, true);
+  bindHistoryShortcuts(this.wrapEl, {
+   onUndo: () => this.undo(),
+   onRedo: () => this.redo(),
+   onSave: () => this.saveNow()
+  });
   this.timerInterval = setInterval(() => this.updateTimerChip(), 1000);
 
   this.canvasEl.addEventListener('keydown', e => {
@@ -144,6 +253,7 @@ export class EmergensMindmap extends HTMLElement {
     if (e.shiftKey) {
      if (cur.parentId && this.doc.nodes[cur.parentId]) {
       this.selected = cur.parentId;
+      this.selectedIds = new Set([this.selected]);
       this.render();
       this.canvasEl?.focus();
      }
@@ -157,11 +267,22 @@ export class EmergensMindmap extends HTMLElement {
     e.preventDefault();
     this.navigateByArrow(e.key);
    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (this.selectedIds.size > 1) {
+     e.preventDefault();
+     this.bulkDeleteSelected();
+     return;
+    }
     if (cur.id !== this.doc.rootId) {
      e.preventDefault();
      this.op({type: 'node.delete', id: cur.id});
      this.selected = cur.parentId || this.doc.rootId;
+     this.selectedIds = new Set([this.selected]);
      this.canvasEl?.focus();
+    }
+   } else if (e.key === 'Escape') {
+    if (this.selectedIds.size > 1) {
+     this.selectedIds = new Set(this.selected ? [this.selected] : []);
+     this.render();
     }
    } else if (e.key === ' ') {
     e.preventDefault();
@@ -185,17 +306,161 @@ export class EmergensMindmap extends HTMLElement {
  disconnectedCallback() {
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
   clearInterval(this.timerInterval);
+  this.docBar?.destroy?.();
+  this.docBar = null;
   this.rt?.close();
   this.rt = null;
  }
 
+ openSearch() {
+  this._searchCtrl?.open();
+ }
+
+ openFinder() {
+  if (!this.root || !this.doc) return;
+  openMagicFinder({
+   mountEl: this.root,
+   targetTool: 'mindmap',
+   apiBase: `${this.server}/tools/live-studio`,
+   getSourceDocs: () => {
+    const docs = [{tool: 'mindmap', roomId: this.roomId, title: this.doc.title, doc: this.doc}];
+    this.dispatchEvent(new CustomEvent('studio-query-sources', {bubbles: true, composed: true, detail: {docs}}));
+    return docs;
+   },
+   onInsert: async (prepared, mode) => {
+    const ops = transferItemsToTargetOps('mindmap', prepared, {targetDoc: this.doc, liveLink: mode === 'live'});
+    for (const op of ops) await this.op(op);
+   }
+  });
+ }
+
  handleKeyDown(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+   const composed = e.composedPath ? e.composedPath() : [];
+   const active = composed[0] || this.root.activeElement;
+   if (composed.includes(this) || this.root.contains(active)) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openSearch();
+    return;
+   }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+   const composed = e.composedPath ? e.composedPath() : [];
+   const active = composed[0] || this.root.activeElement;
+   if (composed.includes(this) || this.root.contains(active)) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openFinder();
+    return;
+   }
+  }
   if (e.key === 'Escape' && this.modalKind) {
    e.preventDefault();
    e.stopPropagation();
    this.modalKind = null;
    this.renderModal();
   }
+ }
+
+ getSearchPeople() {
+  const map = new Map();
+  for (const n of Object.values(this.doc?.nodes || {})) {
+   if (n.authorName) map.set(n.authorId || n.authorName, n.authorName);
+  }
+  return [...map.entries()].map(([id, name]) => ({id, name}));
+ }
+
+ applySearchState() {
+  if (!this.wrapEl || !this._searchCtrl || !this.doc) return;
+  const active = this._searchCtrl.isActive();
+  const f = this._searchCtrl.getState();
+  this.wrapEl.dataset.searchActive = active ? 'on' : 'off';
+  this.wrapEl.dataset.searchMode = f.mode || 'dim';
+  const nodeEls = [...(this.canvasEl?.querySelectorAll('.mm-node[data-mm-id]') ?? [])];
+  const matched = [];
+  for (const el of nodeEls) {
+   const n = this.doc.nodes?.[el.dataset.mmId];
+   if (!n) continue;
+   const type = n.id === this.doc.rootId ? 'root' : 'branch';
+   const searchText = `${n.text || ''} ${n.description || ''} ${(n.tags || []).join(' ')}`;
+   const ok = !active || matchesSearchFilter({searchText, type, authorId: n.authorId || n.authorName, authorName: n.authorName}, f);
+   el.dataset.searchMatch = ok ? 'true' : 'false';
+   delete el.dataset.searchCurrent;
+   if (ok) matched.push({id: n.id, el});
+  }
+  this._searchCtrl.setStats(active ? matched.length : 0, nodeEls.length, this._searchCursor);
+  if (active && matched.length) {
+   const cur = matched[Math.min(this._searchCursor, matched.length - 1)];
+   cur.el.dataset.searchCurrent = 'true';
+  }
+ }
+
+ focusSearchMatch(idx) {
+  this._searchCursor = idx;
+  this.applySearchState();
+  const cur = this.canvasEl?.querySelector('[data-search-current="true"]');
+  const id = cur?.dataset?.mmId;
+  if (id) {
+   this.selected = id;
+   this.selectedIds = new Set([id]);
+   this.centerOnNode(id);
+  }
+ }
+
+ bulkDeleteSelected() {
+  if (!this.canEdit || !this.doc) return;
+  const ids = [...this.selectedIds].filter(id => id !== this.doc.rootId && this.doc.nodes[id]);
+  if (!ids.length) return;
+  this.selected = this.doc.rootId;
+  this.selectedIds = new Set([this.doc.rootId]);
+  for (const id of ids) this.op({type: 'node.delete', id});
+ }
+
+ renderBulkBar() {
+  if (!this.bulkEl || !this.doc) return;
+  const ids = [...this.selectedIds].filter(id => this.doc.nodes?.[id]);
+  if (ids.length < 2) {
+   this.bulkEl.hidden = true;
+   this.bulkEl.innerHTML = '';
+   return;
+  }
+  const actions = [
+   ...(this.canEdit ? [{id: 'to-board', label: '-> Board', title: 'Skicka markerade grenar till Board'}] : []),
+   ...(this.canEdit ? [{id: 'delete', label: 'Ta bort', danger: true, title: 'Ta bort markerade grenar'}] : [])
+  ];
+  this.bulkEl.hidden = false;
+  this.bulkEl.innerHTML = `<div class="suite-bulk-bar">${renderBulkBarHtml({
+   count: ids.length,
+   unitLabel: 'grenar markerade',
+   palette: this.canEdit ? getThemePaletteHexes(this.activeThemeId()) : [],
+   actions
+  })}</div>`;
+  this.bulkEl.onclick = e => {
+   e.stopPropagation();
+   const color = e.target.closest('[data-bulk-color]')?.dataset.bulkColor;
+   if (color && this.canEdit) {
+    for (const id of ids) this.op({type: 'node.update', id, color, recolorSubtree: false});
+    return;
+   }
+   const act = e.target.closest('[data-bulk-act]')?.dataset.bulkAct;
+   if (!act) return;
+   if (act === 'clear') {
+    this.selectedIds = new Set(this.selected ? [this.selected] : []);
+    this.render();
+   } else if (act === 'delete') {
+    this.bulkDeleteSelected();
+   } else if (act === 'to-board') {
+    const items = ids.flatMap(id => this.collectSubtreeItems(id));
+    this.dispatchEvent(
+     new CustomEvent('studio-transfer', {
+      bubbles: true,
+      composed: true,
+      detail: {sourceTool: 'mindmap', sourceRoomId: this.roomId, sourceTitle: this.doc?.title || 'Mindmap', targetTool: 'whiteboard', mode: 'copy', items}
+     })
+    );
+   }
+  };
  }
 
  setState(doc, me = {id: 'local', name: 'Facilitator', role: 'admin'}) {
@@ -216,8 +481,10 @@ export class EmergensMindmap extends HTMLElement {
    reducer: {apply: (doc, op, me) => applyMindmapOp(doc, op, me), patch: applyMindmapPatch}
   });
   this.rt = rt;
+  bindRemoteBatchUndo(rt, this.history);
   rt.on('welcome', (msg, initialDoc) => {
    this.me = msg?.me ?? rt.me;
+   this.docAccess = msg?.meta?.access ?? this.docAccess;
    this.doc = initialDoc ?? msg?.doc ?? this.doc;
    this.render();
   });
@@ -227,14 +494,115 @@ export class EmergensMindmap extends HTMLElement {
    this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'mindmap', room: this.roomId}}));
    this.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {tool: 'mindmap', roomId: this.roomId, doc: this.doc}}));
   });
+  rt.on('signal', (kind, data) => {
+   if (kind === 'access-changed' && data?.access) {
+    this.docAccess = data.access;
+    this.docBar?.sync();
+   }
+  });
+  rt.on('saveState', st => {
+   this.saveState = st || 'saved';
+   this.updateSaveUi();
+  });
  }
 
- async op(operation) {
+ updateSaveUi() {
+  this.docBar?.sync();
+  const btn = this.barEl?.querySelector('[data-mm-act="save"]');
+  if (!btn) return;
+  const ui = describeSaveState(this.saveState);
+  btn.dataset.saveState = this.saveState || 'saved';
+  btn.title = ui.title;
+  const span = btn.querySelector('span');
+  if (span) span.textContent = ui.label;
+ }
+
+ async saveNow() {
+  if (!this.rt) {
+   this.saveState = 'saved';
+   this.updateSaveUi();
+   return true;
+  }
+  if (typeof this.rt.flushNow === 'function') {
+   this.saveState = 'saving';
+   this.updateSaveUi();
+   try {
+    await this.rt.flushNow();
+    this.saveState = 'saved';
+    this.updateSaveUi();
+    return true;
+   } catch {
+    this.saveState = 'dirty';
+    this.updateSaveUi();
+    return false;
+   }
+  }
+  this.saveState = 'saved';
+  this.updateSaveUi();
+  return true;
+ }
+
+ buildUndoEntry(operation) {
+  if (!this.doc || !operation?.type) return null;
+  const run = o => this.op(o, {skipHistory: true});
+  if (operation.type === 'node.add' && operation.id) {
+   return {undo: () => run({type: 'node.delete', id: operation.id}), redo: () => run(operation)};
+  }
+  if (operation.type === 'node.delete' && operation.id) {
+   const prev = this.doc.nodes?.[operation.id];
+   if (!prev) return null;
+   const copy = structuredClone(prev);
+   return {undo: () => run({type: 'node.add', ...copy}), redo: () => run(operation)};
+  }
+  if (operation.type === 'node.update' && operation.id) {
+   const prev = this.doc.nodes?.[operation.id];
+   if (!prev) return null;
+   const restore = {type: 'node.update', id: operation.id};
+   for (const key of ['text', 'color', 'description', 'fx', 'fy', 'dx', 'dy']) {
+    if (key in operation) restore[key] = prev[key];
+   }
+   return {undo: () => run(restore), redo: () => run(operation)};
+  }
+  if (operation.type === 'node.move' && operation.id) {
+   const prev = this.doc.nodes?.[operation.id];
+   if (!prev) return null;
+   return {undo: () => run({type: 'node.move', id: operation.id, parentId: prev.parentId}), redo: () => run(operation)};
+  }
+  if (operation.type === 'mindmap.settings' && 'theme' in operation) {
+   const prevTheme = this.doc.theme;
+   return {undo: () => run({type: 'mindmap.settings', theme: prevTheme}), redo: () => run(operation)};
+  }
+  return null;
+ }
+
+ async undo() {
+  if (!this.history.canUndo()) return false;
+  return this.history.undo();
+ }
+
+ async redo() {
+  if (!this.history.canRedo()) return false;
+  return this.history.redo();
+ }
+
+ async op(operation, {skipHistory = false} = {}) {
+  const undoEntry = skipHistory ? null : this.buildUndoEntry(operation);
   this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'mindmap', room: this.roomId, op: operation?.type}}));
-  if (this.rt) return this.rt.op(operation);
+  if (this.rt) {
+   const res = await this.rt.op(operation);
+   if (res?.ok !== false) {
+    if (undoEntry) this.history.push(undoEntry);
+    if (!this.rt?.flushNow && this.saveState === 'saved') {
+     this.saveState = 'dirty';
+     this.updateSaveUi();
+    }
+   }
+   return res;
+  }
   const res = applyMindmapOp(this.doc, operation, this.me);
   if (res.ok) {
    this.doc = res.state;
+   if (undoEntry) this.history.push(undoEntry);
    this.render();
    this.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {tool: 'mindmap', roomId: this.roomId, doc: this.doc}}));
   }
@@ -300,7 +668,7 @@ export class EmergensMindmap extends HTMLElement {
    code: this.getAttribute('room-code') || ''
   });
   openShareQrModal(this.modalHostEl || this.root, {
-   title: 'Dela & QR · Studio | Mind',
+   title: `Dela & QR · ${toolFullName('mindmap')}`,
    joinUrl,
    code,
    extraHtml: '<p style="margin:0 0 8px;color:#94a3b8;font-size:12.5px">Skanna QR-koden eller skicka länken för att samarbeta i tankekartan.</p>'
@@ -315,7 +683,7 @@ export class EmergensMindmap extends HTMLElement {
    y,
    title: label,
    items: [
-    {header: 'Skicka till Studio-flik'},
+    {header: `Skicka till ${suiteName()}-flik`},
     {label: 'Board (kopia)', onSelect: () => this.sendToTarget('whiteboard', 'copy', nodeId)},
     {label: 'Board (live-länk)', hint: 'live', onSelect: () => this.sendToTarget('whiteboard', 'live', nodeId)},
     {label: 'Anteckningar (kopia)', onSelect: () => this.sendToTarget('notes', 'copy', nodeId)},
@@ -330,27 +698,56 @@ export class EmergensMindmap extends HTMLElement {
   if (!this.canEdit || !this.doc) return;
   const anchor = this.doc.nodes?.[anchorId] || this.doc.nodes?.[this.doc.rootId];
   if (!anchor) return;
+  const layoutMode = this.doc.layoutMode || 'radial';
+  const beforePos = this._lastLayout?.positions?.[anchor.id];
   const id = `mm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-  const isSiblingDir = dir === 'up' || dir === 'down';
-  const parentId = isSiblingDir && anchor.parentId && this.doc.nodes[anchor.parentId] ? anchor.parentId : anchor.id;
-  const op = {
-   type: 'node.add',
-   id,
-   parentId,
-   text: 'Ny idé',
-   ...(isSiblingDir && anchor.parentId ? {insertDir: dir, anchorId: anchor.id} : {})
-  };
-  if (this.doc.layoutMode === 'free' && this._lastLayout?.positions?.[anchor.id]) {
-   const ap = this._lastLayout.positions[anchor.id];
-   op.fx = dir === 'right' ? Math.round(ap.x + 230) : Math.round(ap.x);
-   op.fy = dir === 'up' ? Math.round(ap.y - 95) : dir === 'down' ? Math.round(ap.y + 95) : Math.round(ap.y);
+  const isRoot = anchor.id === this.doc.rootId;
+  let op;
+  if (layoutMode === 'free') {
+   const baseFx = Number.isFinite(Number(anchor.fx)) ? Number(anchor.fx) : Math.round(beforePos?.x ?? 420);
+   const baseFy = Number.isFinite(Number(anchor.fy)) ? Number(anchor.fy) : Math.round(beforePos?.y ?? 270);
+   const fx = dir === 'right' ? baseFx + 230 : dir === 'left' ? baseFx - 230 : baseFx;
+   const fy = dir === 'up' ? baseFy - 95 : dir === 'down' ? baseFy + 95 : baseFy;
+   op = {type: 'node.add', id, parentId: anchor.id, text: 'Ny idé', dir, fx, fy};
+  } else if (isRoot) {
+   op = {type: 'node.add', id, parentId: anchor.id, text: 'Ny idé', dir};
+  } else {
+   const side = beforePos?.side || 'right';
+   const outward = layoutMode === 'tree' ? 'right' : layoutMode === 'tree-v' ? 'down' : side === 'bottom' ? 'down' : side;
+   if (dir === outward) {
+    op = {type: 'node.add', id, parentId: anchor.id, text: 'Ny idé', dir};
+   } else {
+    const insertDir = dir === 'up' || dir === 'left' ? 'up' : 'down';
+    const parentId = anchor.parentId && this.doc.nodes[anchor.parentId] ? anchor.parentId : this.doc.rootId;
+    op = {
+     type: 'node.add',
+     id,
+     parentId,
+     text: 'Ny idé',
+     insertDir,
+     anchorId: anchor.id,
+     ...(anchor.dir ? {dir: anchor.dir} : {})
+    };
+   }
   }
   const res = applyMindmapOp(this.doc, op, this.me || {id: 'local', name: 'Facilitator', role: 'admin'});
   if (!res?.ok) return;
+  const run = o => this.op(o, {skipHistory: true});
+  this.history?.push({
+   undo: () => run({type: 'node.delete', id}),
+   redo: () => run(op)
+  });
   this.doc = res.state;
   this.selected = id;
+  this.selectedIds = new Set([id]);
   this.editingId = null;
   this.render();
+  const afterPos = this._lastLayout?.positions?.[anchor.id];
+  if (beforePos && afterPos) {
+   this.view.x -= Math.round((afterPos.x - beforePos.x) * this.view.scale);
+   this.view.y -= Math.round((afterPos.y - beforePos.y) * this.view.scale);
+   this.applyStageTransform();
+  }
   this.startEdit(id);
   if (this.rt) {
    void this.rt.op(op);
@@ -528,12 +925,24 @@ export class EmergensMindmap extends HTMLElement {
    if (e.button !== 0) return;
    if (e.target.closest('button, input')) return;
    const nodeEl = e.target.closest('[data-mm-id]');
+   if (nodeEl && e.shiftKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    const id = nodeEl.dataset.mmId;
+    this.selectedIds = toggleSelection(this.selectedIds, id, {additive: true});
+    this.selected = id;
+    this.render();
+    return;
+   }
    if (nodeEl && this.canEdit) {
     const id = nodeEl.dataset.mmId;
     const node = this.doc?.nodes?.[id];
     if (!node) return;
     const wasSelected = this.selected === id;
     this.selected = id;
+    if (this.selectedIds.size <= 1 || !this.selectedIds.has(id)) {
+     this.selectedIds = new Set([id]);
+    }
     drag = {
      kind: 'node',
      id,
@@ -553,6 +962,15 @@ export class EmergensMindmap extends HTMLElement {
     this.canvasEl.setPointerCapture?.(e.pointerId);
     return;
    }
+   if (e.shiftKey) {
+    const cRect = this.canvasEl.getBoundingClientRect();
+    const sx = e.clientX - cRect.left;
+    const sy = e.clientY - cRect.top;
+    drag = {kind: 'lasso', sx, sy, cx: sx, cy: sy, moved: true};
+    this.canvasEl.setPointerCapture?.(e.pointerId);
+    return;
+   }
+   this.selectedIds = new Set(this.selected ? [this.selected] : []);
    drag = {kind: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y, moved: false};
    this.canvasEl.classList.add('panning');
    this.canvasEl.setPointerCapture?.(e.pointerId);
@@ -560,6 +978,27 @@ export class EmergensMindmap extends HTMLElement {
 
   this.canvasEl.addEventListener('pointermove', e => {
    if (!drag) return;
+   if (drag.kind === 'lasso') {
+    const cRect = this.canvasEl.getBoundingClientRect();
+    drag.cx = e.clientX - cRect.left;
+    drag.cy = e.clientY - cRect.top;
+    const r = normalizeRect(drag.sx, drag.sy, drag.cx, drag.cy);
+    if (this.lassoEl) {
+     this.lassoEl.hidden = false;
+     this.lassoEl.style.cssText = `left:${r.left}px;top:${r.top + this.canvasEl.offsetTop}px;width:${r.width}px;height:${r.height}px;`;
+    }
+    const sc = this.view.scale || 1;
+    const wRect = normalizeRect((r.left - this.view.x) / sc, (r.top - this.view.y) / sc, (r.right - this.view.x) / sc, (r.bottom - this.view.y) / sc);
+    const items = Object.values(this._lastLayout?.positions || {}).map(p => ({id: p.id, x: p.x - 80, y: p.y - 22, w: 160, h: 44}));
+    const hits = findIdsInRect(items, wRect);
+    this.selectedIds = new Set(hits);
+    if (hits.length) this.selected = hits[hits.length - 1];
+    this.canvasEl.querySelectorAll('[data-mm-id]').forEach(el => {
+     el.classList.toggle('selected', this.selectedIds.has(el.dataset.mmId) || this.selected === el.dataset.mmId);
+    });
+    this.renderBulkBar();
+    return;
+   }
    const rawDx = e.clientX - drag.sx;
    const rawDy = e.clientY - drag.sy;
    if (Math.hypot(rawDx, rawDy) > 3) drag.moved = true;
@@ -596,7 +1035,12 @@ export class EmergensMindmap extends HTMLElement {
    if (!drag) return;
    const cur = drag;
    drag = null;
+   if (this.lassoEl) this.lassoEl.hidden = true;
    this.canvasEl.classList.remove('panning');
+   if (cur.kind === 'lasso') {
+    this.render();
+    return;
+   }
    if (cur.kind === 'node') {
     cur.nodeEl.classList.remove('dragging');
     if (cur.moved && (cur.dx !== cur.odx || cur.dy !== cur.ody)) {
@@ -766,8 +1210,8 @@ export class EmergensMindmap extends HTMLElement {
   if (this.modalKind === 'facilitate' && this.isAdmin) {
    const p = this.perms;
    const wm = this.doc.watermark ?? {preset: 'none', text: ''};
-   this.modalHostEl.innerHTML = `<div class="mm-modal-bg"><div class="mm-modal" role="dialog" aria-label="Facilitera · Studio | Mind">
-    <div class="mm-modal-head"><strong>Facilitera · Studio | Mind</strong><button type="button" class="mm-btn sm" data-mm-mclose>Stäng (Esc)</button></div>
+   this.modalHostEl.innerHTML = `<div class="mm-modal-bg"><div class="mm-modal" role="dialog" aria-label="Facilitera · ${esc(toolFullName('mindmap'))}">
+    <div class="mm-modal-head"><strong>Facilitera · ${esc(toolFullName('mindmap'))}</strong><button type="button" class="mm-btn sm" data-mm-mclose>Stäng (Esc)</button></div>
     <div class="mm-field">Live-läge &amp; Behörigheter
      <div class="mm-row">
       <button type="button" class="mm-btn sm ${p.editMode === 'collab' ? 'primary' : ''}" data-mm-perm="collab">Live-läge (alla redigerar &amp; drar)</button>
@@ -776,7 +1220,7 @@ export class EmergensMindmap extends HTMLElement {
      </div>
     </div>
     <div class="mm-field">Tema
-     <div class="mm-row">${SUITE_THEMES.map(t => `<button type="button" class="mm-btn sm ${(this.doc.theme || 'aurora') === t.id ? 'primary' : ''}" data-mm-theme="${t.id}">${esc(t.label)}</button>`).join('')}</div>
+     <div class="mm-row">${SUITE_THEMES.map(t => `<button type="button" class="mm-btn sm ${this.activeThemeId() === t.id ? 'primary' : ''}" data-mm-theme="${t.id}">${esc(t.label)}</button>`).join('')}</div>
     </div>
     <div class="mm-field">Timer
      <div class="mm-row"><button type="button" class="mm-btn sm" data-mm-timer-set="60000">⏱ 1 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="180000">⏱ 3 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="300000">⏱ 5 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="0">Stoppa</button></div>
@@ -795,9 +1239,7 @@ export class EmergensMindmap extends HTMLElement {
    this.modalHostEl
     .querySelector('[data-mm-votes]')
     ?.addEventListener('click', e => this.op({type: 'mindmap.settings', permissions: {allowVotes: e.currentTarget.dataset.mmVotes === '1'}}));
-   this.modalHostEl
-    .querySelectorAll('[data-mm-theme]')
-    .forEach(b => b.addEventListener('click', () => this.op({type: 'mindmap.settings', theme: b.dataset.mmTheme})));
+   this.modalHostEl.querySelectorAll('[data-mm-theme]').forEach(b => b.addEventListener('click', () => this.setThemeInstant(b.dataset.mmTheme)));
    this.modalHostEl.querySelectorAll('[data-mm-timer-set]').forEach(b =>
     b.addEventListener('click', () => {
      const ms = Number(b.dataset.mmTimerSet);
@@ -867,8 +1309,16 @@ export class EmergensMindmap extends HTMLElement {
  render() {
   if (!this.wrapEl || !this.doc) return;
   this.wrapEl.dataset.mode = this.mode;
-  const theme = this.doc.theme || this.getAttribute('theme') || 'aurora';
-  this.wrapEl.dataset.theme = theme;
+  const theme = this.activeThemeId();
+  const themeDef = getStudioTheme(theme);
+  const themePalette = getThemePaletteHexes(theme);
+  applyStudioTheme(this.wrapEl, theme);
+  this.docBar?.sync();
+  if (!this.getAttribute('surface') && this._lastSurfaceTheme !== theme) {
+   const sHost = this.root.querySelector('.mm-surface-host');
+   if (sHost) sHost.innerHTML = renderThemeBackdrop(theme);
+   this._lastSurfaceTheme = theme;
+  }
   const wmHtml = renderWatermarkMarkup(this.doc.watermark);
   if (this.wmEl) {
    this.wmEl.hidden = !wmHtml;
@@ -881,11 +1331,14 @@ export class EmergensMindmap extends HTMLElement {
   const layoutMode = this.doc.layoutMode || 'radial';
   const detailMode = this.localDetailMode || this.doc.detailMode || 'compact';
   const hasOffsets = Object.values(this.doc.nodes).some(n => n.dx || n.dy);
+  const saveUi = describeSaveState(this.saveState);
 
-  this.barEl.innerHTML = `<span class="mm-badge">Studio | Mind</span>
+  this.barEl.innerHTML = `<span class="mm-badge">${esc(toolFullName('mindmap'))}</span>
 <h2>${esc(this.doc.title)}</h2>
 <span class="mm-pill">${this.perms.editMode === 'collab' ? '🟢 Live-läge' : '🔒 Endast facilitator'}</span>
 <span class="mm-pill" data-mm-timer ${this.doc.timer?.endsAt ? '' : 'hidden'}></span>
+<span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-mm-act="undo" ${this.history.canUndo() ? '' : 'disabled'} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="suite-history-btn" data-mm-act="redo" ${this.history.canRedo() ? '' : 'disabled'} title="Gör om (Ctrl+Y)">↷</button></span>
+<button type="button" class="suite-save-btn" data-mm-act="save" data-save-state="${esc(this.saveState || 'saved')}" title="${esc(saveUi.title)}">💾 <span>${esc(saveUi.label)}</span></button>
 ${
  !compact && this.isAdmin
   ? `<div class="mm-seg" role="group" aria-label="Layout">${MINDMAP_LAYOUTS.map(m => `<button type="button" class="${layoutMode === m ? 'on' : ''}" data-mm-layout="${m}">${esc(LAYOUT_LABELS[m])}</button>`).join('')}</div>`
@@ -898,7 +1351,8 @@ ${
 }
 ${
  this.canEdit
-  ? `<div class="mm-palette" title="Färg på vald nod">${MINDMAP_COLORS.slice(0, 8)
+  ? `<div class="mm-palette" title="Färg på vald nod (${esc(themeDef.shortLabel)})">${themePalette
+     .slice(0, 8)
      .map(
       c =>
        `<button type="button" class="mm-swatch ${curNode?.color === c ? 'on' : ''}" style="background:${c}" data-mm-color="${c}" aria-label="Färg ${c}"></button>`
@@ -908,9 +1362,15 @@ ${
      )}<button type="button" class="mm-btn sm ${this.recolorBranch ? 'primary' : ''}" data-mm-branch-color title="Färga hela undergrenen">Gren</button></div>`
   : ''
 }
+<div class="suite-theme-wrap">
+ <button type="button" class="mm-btn ${this.themePopOpen ? 'primary' : ''}" data-mm-act="theme-pop" aria-haspopup="menu" aria-expanded="${this.themePopOpen ? 'true' : 'false'}" title="Byt tema i ett klick">🎨 ${esc(themeDef.shortLabel)}</button>
+ ${this.themePopOpen ? `<div class="suite-theme-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(theme, {attrName: 'data-mm-theme-opt'})}</div>` : ''}
+</div>
 ${this.canEdit ? `<button type="button" class="mm-btn primary" data-mm-act="add-child">+ Gren</button>` : ''}
 ${this.perms.allowVotes || this.isAdmin ? `<button type="button" class="mm-btn" data-mm-act="vote" title="Rösta på vald gren">⭐ Rösta</button>` : ''}
 ${hasOffsets && this.canEdit ? `<button type="button" class="mm-btn" data-mm-act="reset-layout">Återställ</button>` : ''}
+<button type="button" class="mm-btn" data-mm-act="finder" title="Infoga från andra flikar eller datakällor (Ctrl+K)">+ Infoga</button>
+<button type="button" class="mm-btn" data-mm-act="search" title="Sök och filtrera (Ctrl+F)">🔍</button>
 <button type="button" class="mm-btn" data-mm-act="qr" title="QR-kod och deltagarlänk">QR</button>
 ${!compact ? `<button type="button" class="mm-btn" data-mm-act="send" title="Skicka till annan flik">Skicka ↗</button>` : ''}
 ${!compact ? `<button type="button" class="mm-btn" data-mm-act="report">Rapport</button>` : ''}
@@ -921,6 +1381,12 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
   this.updateTimerChip();
 
   this.barEl.onclick = e => {
+   const pickedTheme = e.target.closest('[data-mm-theme-opt]')?.dataset.mmThemeOpt;
+   if (pickedTheme) {
+    e.stopPropagation();
+    this.setThemeInstant(pickedTheme);
+    return;
+   }
    const layout = e.target.closest('[data-mm-layout]')?.dataset.mmLayout;
    if (layout) {
     this.centeredOnce = false;
@@ -944,12 +1410,23 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
    }
    const actBtn = e.target.closest('[data-mm-act]');
    const act = actBtn?.dataset.mmAct;
+   if (act === 'theme-pop') {
+    e.stopPropagation();
+    this.themePopOpen = !this.themePopOpen;
+    this.render();
+    return;
+   }
+   if (act === 'undo') return void this.undo();
+   if (act === 'redo') return void this.redo();
+   if (act === 'save') return void this.saveNow();
    if (act === 'add-child') this.addNode(this.selected || this.doc.rootId, {dir: 'right'});
    if (act === 'vote' && this.selected !== this.doc.rootId) this.op({type: 'node.vote', id: this.selected});
    if (act === 'reset-layout') {
     this.centeredOnce = false;
     this.op({type: 'mindmap.resetLayout'});
    }
+   if (act === 'finder') this.openFinder();
+   if (act === 'search') this.openSearch();
    if (act === 'qr') this.openMindmapQrModal();
    if (act === 'send' && actBtn) {
     const r = actBtn.getBoundingClientRect();
@@ -987,11 +1464,37 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
   const nodesHtml = Object.values(positions)
    .map(p => {
     const n = p.node;
-    const sel = this.selected === n.id ? ' selected' : '';
+    const sel = this.selected === n.id || this.selectedIds.has(n.id) ? ' selected' : '';
     const isRoot = n.id === this.doc.rootId;
     const voteCount = n.votes?.length ?? 0;
     const showRich = detailMode !== 'compact' && (n.description || (n.tags && n.tags.length));
     const showSecret = detailMode === 'facilitator' && n.hiddenNotes;
+    const dirButtons = !this.canEdit
+     ? ''
+     : layoutMode === 'free' || (isRoot && (layoutMode === 'radial' || layoutMode === 'bilateral'))
+       ? `<button type="button" class="mm-dir-add top" data-mm-add-dir="up" data-mm-anchor="${n.id}" title="Lägg till nod ovanför">+</button>
+          <button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till till höger">+</button>
+          <button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till nod under">+</button>
+          <button type="button" class="mm-dir-add left" data-mm-add-dir="left" data-mm-anchor="${n.id}" title="Lägg till till vänster">+</button>`
+       : isRoot && layoutMode === 'tree-v'
+         ? `<button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>`
+         : isRoot
+           ? `<button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>`
+           : layoutMode === 'tree-v' || p.side === 'down' || p.side === 'bottom'
+             ? `<button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>
+                <button type="button" class="mm-dir-add left" data-mm-add-dir="left" data-mm-anchor="${n.id}" title="Lägg till syskon till vänster">+</button>
+                <button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till syskon till höger">+</button>`
+             : p.side === 'up'
+               ? `<button type="button" class="mm-dir-add top" data-mm-add-dir="up" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>
+                  <button type="button" class="mm-dir-add left" data-mm-add-dir="left" data-mm-anchor="${n.id}" title="Lägg till syskon till vänster">+</button>
+                  <button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till syskon till höger">+</button>`
+               : p.side === 'left'
+                 ? `<button type="button" class="mm-dir-add left" data-mm-add-dir="left" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>
+                    <button type="button" class="mm-dir-add top" data-mm-add-dir="up" data-mm-anchor="${n.id}" title="Lägg till nod ovanför">+</button>
+                    <button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till nod under">+</button>`
+                 : `<button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>
+                    <button type="button" class="mm-dir-add top" data-mm-add-dir="up" data-mm-anchor="${n.id}" title="Lägg till nod ovanför">+</button>
+                    <button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till nod under">+</button>`;
     return `<div class="mm-node${isRoot ? ' root' : ''}${sel}${n.liveRef ? ' is-live' : ''}${showRich || showSecret ? ' is-rich' : ''}" data-mm-id="${n.id}" style="left:${p.x}px;top:${p.y}px;--c:${esc(n.color)}" tabindex="0" role="button">
  <div class="mm-node-main">
   <span class="mm-node-text" title="${esc(n.text)}">${esc(n.text)}</span>
@@ -1012,13 +1515,7 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
  ${showRich && n.description ? `<div class="mm-node-desc">${esc(n.description)}</div>` : ''}
  ${showRich && n.tags?.length ? `<div class="mm-node-tags">${n.tags.map(t => `<span class="mm-node-tag">#${esc(t)}</span>`).join('')}</div>` : ''}
  ${showSecret ? `<div class="mm-node-secret">🔒 ${esc(n.hiddenNotes)}</div>` : ''}
- ${
-  this.canEdit
-   ? `<button type="button" class="mm-dir-add top" data-mm-add-dir="up" data-mm-anchor="${n.id}" title="Lägg till nod ovanför">+</button>
-      <button type="button" class="mm-dir-add right" data-mm-add-dir="right" data-mm-anchor="${n.id}" title="Lägg till undergren">+</button>
-      <button type="button" class="mm-dir-add bottom" data-mm-add-dir="down" data-mm-anchor="${n.id}" title="Lägg till nod under">+</button>`
-   : ''
- }
+ ${dirButtons}
 </div>`;
    })
    .join('');
@@ -1051,7 +1548,10 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
    const colId = e.target.closest('[data-mm-collapse]')?.dataset.mmCollapse;
    if (colId) return this.op({type: 'node.toggleCollapse', id: colId});
    const dirBtn = e.target.closest('[data-mm-add-dir]');
-   if (dirBtn) return this.addNode(dirBtn.dataset.mmAnchor, {dir: dirBtn.dataset.mmAddDir});
+   if (dirBtn) {
+    e.stopPropagation();
+    return this.addNode(dirBtn.dataset.mmAnchor, {dir: dirBtn.dataset.mmAddDir});
+   }
    const addId = e.target.closest('[data-mm-add]')?.dataset.mmAdd;
    if (addId) return this.addNode(addId, {dir: 'right'});
    const insId = e.target.closest('[data-mm-inspect]')?.dataset.mmInspect;
@@ -1089,6 +1589,9 @@ ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera
 
   this.footEl.innerHTML = `<span>${count} grenar · Layout: ${esc(LAYOUT_LABELS[layoutMode])}</span><span>Pilar = navigera · Enter/klick = redigera · Tab = undergren · Dubbelklick = centrera</span>`;
   this.updateSubtreeHoverHighlight();
+  this.renderBulkBar();
+  this.applySearchState();
+  if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
   this.renderModal();
  }
 }

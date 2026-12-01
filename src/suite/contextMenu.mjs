@@ -25,14 +25,14 @@ let activeMenuClose = null;
  */
 export function openContextMenu(root, {x = 12, y = 12, title = '', items = []} = {}) {
  if (activeMenuClose) activeMenuClose();
- const host = root || globalThis.document?.body;
+ const host = globalThis.document?.body || root;
  if (!host) return () => {};
 
  const menu = document.createElement('div');
  menu.className = 'suite-ctx-menu';
  menu.setAttribute('role', 'menu');
  menu.style.cssText =
-  'position:fixed;left:0;top:0;z-index:9999;min-width:210px;max-width:290px;max-height:min(78vh,440px);overflow-y:auto;padding:5px;border-radius:8px;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.32);box-shadow:0 18px 44px rgba(0,0,0,.52);font-family:inherit;font-size:12.5px;display:grid;gap:2px';
+  "position:fixed;left:0;top:0;z-index:9999;min-width:210px;max-width:290px;max-height:min(78vh,440px);overflow-y:auto;padding:5px;border-radius:8px;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.32);box-shadow:0 18px 44px rgba(0,0,0,.52);font-family:'Consid Sans','Plus Jakarta Sans',system-ui,-apple-system,sans-serif;font-size:12.5px;display:grid;gap:2px";
 
  if (title) {
   const cap = document.createElement('div');

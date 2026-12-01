@@ -22,7 +22,7 @@ export function buildDeckReport(state) {
  const tok = (val, s, idx) => resolveDeckTokens(val, state, {slideNumber: idx + 1, slideTotal: total, sectionName: s.sectionGroup || ''});
 
  return {
-  title: tok(state?.title || 'Studio | Deck', {}, 0),
+  title: tok(state?.title || 'Concept | Deck', {}, 0),
   slideCount: total,
   qaCount: qa.length,
   slides: slides.map((s, idx) => ({

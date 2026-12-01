@@ -4,9 +4,28 @@
 import {connectRealtime} from '../../realtime/client.mjs';
 import {computeLiveLinkUpdateOps, docToTransferItems, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
-import {escHtml, formatTimerMs, loadViewState, saveViewState, SUITE_SURFACES, SUITE_THEMES} from '../../suite/tokens.mjs';
+import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {
+ applyStudioTheme,
+ describeSaveState,
+ escHtml,
+ formatTimerMs,
+ getStudioTheme,
+ loadViewState,
+ normalizeStudioThemeId,
+ renderSurfaceBackdrop,
+ renderThemeBackdrop,
+ renderThemePickerOptions,
+ saveViewState,
+ SUITE_SURFACES,
+ SUITE_THEMES,
+ suiteName,
+ toolFullName,
+ toolShortName
+} from '../../suite/tokens.mjs';
 import {applyStudioOp, applyStudioPatch, getVisiblePaneCount} from '../model.mjs';
 import {studioToHtml, studioToMarkdown} from '../report.mjs';
+import {computeOverlayPosition} from './overlay.mjs';
 
 const TRANSFER_MIME = 'application/x-emergens-studio';
 const TAB_MIME = 'application/x-emergens-studio-tab';
@@ -36,6 +55,18 @@ const TOOL_TEMPLATES = {
   {id: 'blank', label: 'Tom presentation (förval)'},
   {id: 'workshop', label: 'Workshop-deck'},
   {id: 'retro', label: 'Retro-genomgång'}
+ ],
+ ark: [
+  {id: 'blank', label: 'Tomt kalkylblad (förval)'},
+  {id: 'budget', label: 'Kvartalsbudget & Utfall'},
+  {id: 'kpi_tracker', label: 'KPI & Måluppföljning'},
+  {id: 'project_plan', label: 'Projektplan & Leverabler'}
+ ],
+ source: [
+  {id: 'blank', label: 'Tom Source (förval)'},
+  {id: 'aw_gallery', label: 'AW-bilder & Eventgalleri'},
+  {id: 'org_directory', label: 'Organisationskarta & Kontor'},
+  {id: 'events_feed', label: 'Event & Webhook-flöde'}
  ]
 };
 
@@ -45,15 +76,23 @@ const SVG_ICONS = {
  pulse: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
  mindmap: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v6m0 6v6M3 12h6m6 0h6"/></svg>`,
  deck: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="14" rx="1"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>`,
+ ark: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="1"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>`,
+ source: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
  gear: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`
 };
 
 const TOOL_META = {
  notes: {tag: 'emergens-notes', icon: SVG_ICONS.notes, label: 'Notes'},
- whiteboard: {tag: 'emergens-whiteboard', icon: SVG_ICONS.whiteboard, label: 'Board'},
+ whiteboard: {
+  tag: 'emergens-whiteboard',
+  icon: SVG_ICONS.whiteboard,
+  label: 'Board'
+ },
  pulse: {tag: 'emergens-pulse', icon: SVG_ICONS.pulse, label: 'Pulse'},
  mindmap: {tag: 'emergens-mindmap', icon: SVG_ICONS.mindmap, label: 'Mind'},
- deck: {tag: 'emergens-deck', icon: SVG_ICONS.deck, label: 'Deck'}
+ deck: {tag: 'emergens-deck', icon: SVG_ICONS.deck, label: 'Deck'},
+ ark: {tag: 'emergens-ark', icon: SVG_ICONS.ark, label: 'Ark'},
+ source: {tag: 'emergens-source', icon: SVG_ICONS.source, label: 'Source'}
 };
 
 const LAYOUT_LABELS = [
@@ -72,6 +111,8 @@ export class EmergensStudio extends HTMLElement {
   this.me = null;
   this.rt = null;
   this.modalKind = null; // null | 'launcher' | 'watermark' | 'report' | 'presets' | 'transfer-mode'
+  this.localTheme = null;
+  this.themePopOpen = false;
   this.pendingTransfer = null;
   this.sourceDocs = new Map(); // roomId -> {tool, doc}
   this._liveQueue = new Set();
@@ -89,6 +130,9 @@ export class EmergensStudio extends HTMLElement {
   this._laserLastSend = 0;
   this.paneElements = new Map(); // key: `${paneIdx}:${tab.tabId}` -> HTMLElement
   this.saveStatus = 'saved'; // 'saved' | 'dirty' | 'saving' | 'local'
+  this.docAccess = null;
+  this.docBar = null;
+  this.docBarEl = null;
   this.toastMsg = '';
   this.toastTimer = null;
   this.timerInterval = null;
@@ -101,10 +145,28 @@ export class EmergensStudio extends HTMLElement {
     void this.saveAll();
     return;
    }
+   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openActiveSearch();
+    return;
+   }
+   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openActiveFinder();
+    return;
+   }
    const path = e.composedPath ? e.composedPath() : [e.target];
    const typing = path.some(el => el instanceof Element && el.matches?.('input, textarea, select, [contenteditable]'));
    if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L') && !this.modalKind) {
     this.toggleLaser();
+    return;
+   }
+   if (e.key === 'Escape' && this.themePopOpen) {
+    this.themePopOpen = false;
+    this.renderOverlayLayer(this.activeThemeId());
+    this.dockEl?.querySelector('[data-action="theme-pop"]')?.setAttribute('aria-expanded', 'false');
     return;
    }
    if (e.key === 'Escape' && this.modalKind) {
@@ -112,10 +174,56 @@ export class EmergensStudio extends HTMLElement {
     this.render();
    }
   };
+  this._onGlobalPointerDown = e => {
+   if (!this.themePopOpen) return;
+   const path = e.composedPath ? e.composedPath() : [e.target];
+   if (path.some(el => el?.classList?.contains?.('s-overlay-pop') || el?.dataset?.action === 'theme-pop')) return;
+   this.themePopOpen = false;
+   this.render();
+  };
+  this._onViewportChange = () => {
+   if (!this.themePopOpen) return;
+   this.positionThemePopover();
+  };
  }
 
  static get observedAttributes() {
-  return ['room', 'office-name'];
+  return ['room', 'office-name', 'theme'];
+ }
+
+ attributeChangedCallback(name, oldVal, newVal) {
+  if (name === 'room' && oldVal !== newVal && this.isConnected) {
+   this.connect();
+   return;
+  }
+  if (name === 'theme' && newVal) {
+   this.localTheme = null;
+   if (this.isConnected) this.render();
+  }
+  if (name === 'office-name' && this.isConnected) this.render();
+ }
+
+ activeThemeId() {
+  return normalizeStudioThemeId(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
+ }
+
+ setThemeInstant(id) {
+  const normalized = normalizeStudioThemeId(id);
+  this.localTheme = normalized;
+  this.themePopOpen = false;
+  if (this.shell) applyStudioTheme(this.shell, normalized);
+  for (const el of this.paneElements.values()) {
+   el.setAttribute('theme', normalized);
+  }
+  this.dispatchEvent(
+   new CustomEvent('studio-theme-change', {
+    bubbles: true,
+    composed: true,
+    detail: {theme: normalized}
+   })
+  );
+  if (this.doc) this.sendOp({type: 'studio:setTheme', theme: normalized});
+  this.render();
  }
 
  get server() {
@@ -156,7 +264,15 @@ export class EmergensStudio extends HTMLElement {
   this.root.addEventListener('studio-source-updated', this._onSourceUpdated);
   this.addEventListener('tool-convert-board', this._onConvertBoard);
   this.root.addEventListener('tool-convert-board', this._onConvertBoard);
+  this._onQuerySources = e => this.handleQuerySources(e);
+  this._onOpenRoom = e => this.handleOpenRoom(e);
+  this.addEventListener('studio-query-sources', this._onQuerySources);
+  this.root.addEventListener('studio-query-sources', this._onQuerySources);
+  this.addEventListener('studio-open-room', this._onOpenRoom);
+  this.root.addEventListener('studio-open-room', this._onOpenRoom);
   globalThis.addEventListener('keydown', this._onKeyDown, true);
+  globalThis.addEventListener('pointerdown', this._onGlobalPointerDown, true);
+  globalThis.addEventListener('resize', this._onViewportChange);
   this.timerInterval = setInterval(() => {
    this.updateTimerChip();
    this.pruneRemoteLasers();
@@ -171,25 +287,32 @@ export class EmergensStudio extends HTMLElement {
   this.root.removeEventListener('studio-source-updated', this._onSourceUpdated);
   this.removeEventListener('tool-convert-board', this._onConvertBoard);
   this.root.removeEventListener('tool-convert-board', this._onConvertBoard);
+  this.removeEventListener('studio-query-sources', this._onQuerySources);
+  this.root.removeEventListener('studio-query-sources', this._onQuerySources);
+  this.removeEventListener('studio-open-room', this._onOpenRoom);
+  this.root.removeEventListener('studio-open-room', this._onOpenRoom);
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
+  globalThis.removeEventListener('pointerdown', this._onGlobalPointerDown, true);
+  globalThis.removeEventListener('resize', this._onViewportChange);
   clearInterval(this.timerInterval);
   clearTimeout(this.toastTimer);
+  this.docBar?.destroy?.();
+  this.docBar = null;
   this.rt?.close?.();
   this.rt = null;
- }
-
- attributeChangedCallback(name, oldVal, newVal) {
-  if (name === 'room' && oldVal !== newVal && this.isConnected) this.connect();
  }
 
  connect() {
   this.rt?.close?.();
   if (!this.roomId) return;
+  const wsBase = this.server.replace(/^http/, 'ws');
+  const ticket = this.getAttribute('ticket') || undefined;
+  const adminKey = this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || undefined;
   const name = this.getAttribute('name') || 'Deltagare';
   this.rt = connectRealtime({
-   url: this.server,
+   url: `${wsBase}/ws`,
    room: this.roomId,
-   hello: {tool: 'studio', name},
+   hello: {tool: 'studio', ticket, adminKey, name},
    reducer: {
     apply: (state, op, actor) => {
      const next = applyStudioOp(state, op, actor);
@@ -215,6 +338,7 @@ export class EmergensStudio extends HTMLElement {
   };
   this.rt.on('welcome', (msg, initialDoc) => {
    this.me = msg?.me ?? this.rt.me;
+   this.docAccess = msg?.meta?.access ?? this.docAccess;
    const doc = initialDoc ?? msg?.doc ?? this.doc;
    this.doc = applyLocalView(doc);
    this.render();
@@ -225,8 +349,16 @@ export class EmergensStudio extends HTMLElement {
   });
   this.rt.on('signal', (kind, data, from) => {
    if (kind === 'laser' && data?.tabId) {
-    this.remoteLasers.set(String(from || 'peer'), {...data, at: Date.now()});
+    this.remoteLasers.set(String(from || 'peer'), {
+     ...data,
+     at: Date.now()
+    });
     this.renderLasers();
+    return;
+   }
+   if (kind === 'access-changed' && data?.access) {
+    this.docAccess = data.access;
+    this.docBar?.sync();
    }
   });
   this.rt.on('saveState', state => {
@@ -253,15 +385,30 @@ export class EmergensStudio extends HTMLElement {
   }
  }
 
+ getActivePaneElement() {
+  const activeTabId = this.doc?.panes?.[this.doc?.activePaneIndex || 0];
+  for (const el of this.paneElements.values()) {
+   const paneSec = el.closest?.('.s-pane');
+   if (paneSec?.dataset?.paneTab === activeTabId) return el;
+  }
+  return [...this.paneElements.values()][0] || null;
+ }
+
  getSaveChipLabel() {
-  return this.saveStatus === 'saving' ? 'Sparar…' : this.saveStatus === 'dirty' ? 'Spara *' : this.saveStatus === 'local' ? 'Lokalt sparad' : 'Sparad ✓';
+  return describeSaveState(this.saveStatus).label;
  }
 
  updateSaveChip() {
+  this.docBar?.sync();
   const btn = this.dockEl?.querySelector('[data-action="save-all"]');
   if (!btn) return;
-  btn.textContent = this.getSaveChipLabel();
-  btn.classList.toggle('is-dirty', this.saveStatus === 'dirty' || this.saveStatus === 'local');
+  const ui = describeSaveState(this.saveStatus);
+  btn.dataset.saveState = this.saveStatus || 'saved';
+  btn.title = ui.title;
+  const span = btn.querySelector('span');
+  if (span) span.textContent = ui.label;
+  else btn.textContent = ui.label;
+  btn.classList.toggle('is-dirty', ui.dirty);
  }
 
  async saveAll() {
@@ -342,7 +489,10 @@ export class EmergensStudio extends HTMLElement {
    sourceTool: detail.source || 'tool'
   }));
   if (!items.length) return;
-  await this.deliverTransferToTool('whiteboard', items, null, {liveLink: false, createNew: true});
+  await this.deliverTransferToTool('whiteboard', items, null, {
+   liveLink: false,
+   createNew: true
+  });
  }
 
  handleSourceUpdated(e) {
@@ -394,7 +544,7 @@ export class EmergensStudio extends HTMLElement {
    const targetRoomId = el.getAttribute('room') || el.getAttribute('board');
    if (!targetRoomId || targetRoomId === sourceRoomId) continue;
    const targetTool = el.tagName?.toLowerCase().replace('emergens-', '');
-   if (!['mindmap', 'whiteboard', 'deck', 'notes', 'pulse'].includes(targetTool)) continue;
+   if (!['mindmap', 'whiteboard', 'deck', 'notes', 'pulse', 'ark'].includes(targetTool)) continue;
    if (!el.doc) continue;
    const ops = computeLiveLinkUpdateOps(targetTool, el.doc, sourceRoomId, sourceDoc);
    if (ops.length) await this.applyOpsToChild(el, ops);
@@ -407,7 +557,7 @@ export class EmergensStudio extends HTMLElement {
   if (!ready || !ready.doc) return;
   const targetRoomId = ready.getAttribute('room') || ready.getAttribute('board');
   const targetTool = ready.tagName?.toLowerCase().replace('emergens-', '');
-  if (!['mindmap', 'whiteboard', 'deck', 'notes', 'pulse'].includes(targetTool)) return;
+  if (!['mindmap', 'whiteboard', 'deck', 'notes', 'pulse', 'ark'].includes(targetTool)) return;
   for (const el of this.paneElements.values()) {
    const r = el.getAttribute('room') || el.getAttribute('board');
    if (r && el.doc && !this.sourceDocs.has(r)) {
@@ -456,7 +606,11 @@ export class EmergensStudio extends HTMLElement {
   } else if (!this.doc.panes.includes(targetTab.tabId)) {
    if (this.doc.layout === '1') {
     this.sendOp({type: 'studio:setLayout', layout: '2-col'});
-    this.sendOp({type: 'studio:activateTab', tabId: targetTab.tabId, paneIndex: 1});
+    this.sendOp({
+     type: 'studio:activateTab',
+     tabId: targetTab.tabId,
+     paneIndex: 1
+    });
    } else {
     this.sendOp({type: 'studio:activateTab', tabId: targetTab.tabId});
    }
@@ -523,14 +677,51 @@ export class EmergensStudio extends HTMLElement {
    if (res.ok) {
     const data = await res.json();
     if (data?.room_id || data?.id) {
-     return {roomId: data.room_id || data.id, title: data.title || title};
+     return {
+      roomId: data.room_id || data.id,
+      title: data.title || title
+     };
     }
    }
   } catch {
    // Standalone / offline fallback
   }
 
-  const prefix = tool === 'whiteboard' ? 'b' : tool === 'pulse' ? 'p' : tool === 'mindmap' ? 'm' : tool === 'deck' ? 'd' : 'n';
+  try {
+   const res = await fetch(`${this.server}/api/docs`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({tool, template, title})
+   });
+   if (res.ok) {
+    const data = await res.json();
+    if (data?.id) {
+     if (data.adminKey) localStorage.setItem(`emergens.board.admin.${data.id}`, data.adminKey);
+     return {
+      roomId: data.id,
+      title: data.title || title,
+      adminKey: data.adminKey || ''
+     };
+    }
+   }
+  } catch {
+   // Standalone / offline fallback
+  }
+
+  const prefix =
+   tool === 'whiteboard'
+    ? 'b'
+    : tool === 'pulse'
+      ? 'p'
+      : tool === 'mindmap'
+        ? 'm'
+        : tool === 'deck'
+          ? 'd'
+          : tool === 'ark'
+            ? 'a'
+            : tool === 'source'
+              ? 'src'
+              : 'n';
   return {
    roomId: `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
    title: title || TOOL_META[tool]?.label || tool
@@ -549,13 +740,15 @@ export class EmergensStudio extends HTMLElement {
  render() {
   if (!this.shell) return;
   if (!this.doc) {
-   this.shell.innerHTML = `<div style="padding:32px;color:#94a3b8;font-size:14px">Startar Consid Studio…</div>`;
+   this.shell.innerHTML = `<div style="padding:32px;color:#94a3b8;font-size:14px">Startar ${escHtml(toolFullName('studio'))}…</div>`;
    return;
   }
 
-  const theme = this.doc.theme || 'aurora';
-  const surface = this.doc.surface || 'nebula';
-  this.shell.setAttribute('data-theme', theme);
+  const theme = this.activeThemeId();
+  const themeDef = getStudioTheme(theme);
+  const customSurface = this.doc.surface;
+  const surface = customSurface || themeDef.surface || 'nebula';
+  applyStudioTheme(this.shell, theme);
   this.shell.setAttribute('data-surface', surface);
   const timerActive = this.doc.timer?.endsAt && this.doc.timer.endsAt > Date.now();
   const visibleCount = getVisiblePaneCount(this.doc.layout);
@@ -565,6 +758,12 @@ export class EmergensStudio extends HTMLElement {
 
   if (!this.dockEl) {
    this.shell.innerHTML = '';
+   this.shell.classList.add('has-docbar');
+   this.surfaceHostEl = document.createElement('div');
+   this.surfaceHostEl.className = 's-surface-host';
+   this.surfaceHostEl.setAttribute('aria-hidden', 'true');
+   this.docBarEl = document.createElement('div');
+   this.docBarEl.className = 'suite-docbar';
    this.dockEl = document.createElement('div');
    this.tabbarEl = document.createElement('div');
    this.workspaceEl = document.createElement('main');
@@ -581,40 +780,90 @@ export class EmergensStudio extends HTMLElement {
    this.laserLayerEl.className = 's-laser-layer';
    this.workspaceEl.append(this.splitZonesEl, this.laserLayerEl);
    this.modalHostEl = document.createElement('div');
-   this.shell.append(this.dockEl, this.tabbarEl, this.workspaceEl, this.modalHostEl);
+   this.overlayLayerEl = document.createElement('div');
+   this.overlayLayerEl.className = 's-overlay-layer';
+   this.shell.append(this.surfaceHostEl, this.docBarEl, this.dockEl, this.tabbarEl, this.workspaceEl, this.modalHostEl, this.overlayLayerEl);
+   this.docBar = createDocumentBarController({
+    mountEl: this.docBarEl,
+    popoverHostEl: this.shell,
+    tool: 'studio',
+    getRoomId: () => this.roomId,
+    getServer: () => this.server,
+    getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
+    getTicket: () => this.getAttribute('ticket') || '',
+    getTitle: () => this.doc?.title || 'Concept Space',
+    getAccess: () => this.docAccess,
+    getSaveState: () => this.saveStatus || 'saved',
+    getShareUrl: () => this.getAttribute('share-url') || '',
+    isAdmin: () => this.me?.role === 'admin',
+    onRename: title => {
+     if (title && title !== this.doc?.title) this.sendOp({type: 'studio:setTitle', title});
+    },
+    onExport: () => {
+     this.modalKind = 'report';
+     this.render();
+    },
+    onAccessChanged: access => {
+     this.docAccess = access;
+     this.docBar?.sync();
+    },
+    onToast: msg => this.showToast(msg)
+   });
    this.paneRecordMap = new Map();
    this._lastPaneSig = '';
    this._lastModalSig = '';
+   this._lastSurfaceKey = '';
    this.bindSplitZoneEvents();
    this.bindLaserTracking();
+   this.workspaceEl.addEventListener('board-title-change', e => {
+    const tabId = e.composedPath().find(el => el?.dataset?.paneTab)?.dataset.paneTab;
+    const title = e.detail?.title;
+    if (tabId && title) this.sendOp({type: 'studio:renameTab', tabId, title});
+   });
+  }
+  const surfaceKey = `${theme}:${customSurface || ''}`;
+  if (this.surfaceHostEl && this._lastSurfaceKey !== surfaceKey) {
+   this._lastSurfaceKey = surfaceKey;
+   this.surfaceHostEl.innerHTML = customSurface ? renderSurfaceBackdrop(surface) : renderThemeBackdrop(theme);
   }
 
   const isSplit = visiblePanes.length > 1;
   const slotByTabId = new Map();
   if (isSplit) visiblePanes.forEach((tid, idx) => slotByTabId.set(tid, idx % 4));
   this.workspaceEl.classList.toggle('is-laser-on', this.laserOn);
+  const saveUi = describeSaveState(this.saveStatus);
+  const editingTitle = Boolean(this.root.activeElement?.classList?.contains('s-title'));
 
-  this.dockEl.innerHTML = `
+  if (!editingTitle) {
+   this.dockEl.innerHTML = `
    <header class="s-dock">
     <div class="s-dock-left">
-     <span class="s-brand">STUDIO</span>
-     <input class="s-title" type="text" value="${escHtml(this.doc.title)}" aria-label="Arbetsytans namn">
+     <span class="s-brand">${escHtml(suiteName().toUpperCase())}</span>
+     <input class="s-title" type="text" value="${escHtml(this.doc.title)}" aria-label="Arbetsytans namn" title="Klicka för att döpa om sessionen">
      <span class="suite-timer s-timer-chip" style="display:${timerActive ? 'inline-flex' : 'none'}">${timerActive ? `${formatTimerMs(this.doc.timer.endsAt - Date.now())}` : ''}</span>
     </div>
     <div class="s-dock-right">
      <div class="s-seg" role="group" aria-label="Layout">
       ${LAYOUT_LABELS.map(l => `<button type="button" class="s-btn ${this.doc.layout === l.id ? 'on' : ''}" data-layout="${l.id}" title="Layout ${l.label}">${l.label}</button>`).join('')}
      </div>
+     <span class="suite-history-group" role="group" aria-label="Historik aktiv flik">
+      <button type="button" class="suite-history-btn" data-action="undo-active" title="Ångra i aktiv flik (Ctrl+Z)">↶</button>
+      <button type="button" class="suite-history-btn" data-action="redo-active" title="Gör om i aktiv flik (Ctrl+Y)">↷</button>
+     </span>
+     <button type="button" class="s-btn" data-action="finder-active" title="Infoga vad som helst i aktiv flik (Ctrl+K)">+ Infoga</button>
+     <button type="button" class="s-btn" data-action="search-active" title="Sök och filtrera i aktiv flik (Ctrl+F)">🔍</button>
      <button type="button" class="s-btn ${this.laserOn ? 'on is-laser' : ''}" data-action="laser" aria-pressed="${this.laserOn}" title="Live laserpekare över alla flikar (L)">🔴 Pekare</button>
      <button type="button" class="s-btn" data-action="qr" title="QR-kod och deltagarlänk">QR</button>
-     <button type="button" class="s-btn ${this.saveStatus === 'dirty' || this.saveStatus === 'local' ? 'is-dirty' : ''}" data-action="save-all" title="Spara allt till servern (Ctrl+S)">${this.getSaveChipLabel()}</button>
-     <button type="button" class="s-btn" data-action="settings" title="Tema, Rymd-yta, Timer, Vattenmärke, Presets & Rapport">${SVG_ICONS.gear} Studio</button>
+     <button type="button" class="s-btn ${this.themePopOpen ? 'on' : ''}" data-action="theme-pop" aria-haspopup="menu" aria-expanded="${this.themePopOpen ? 'true' : 'false'}" title="Byt tema i hela ${escHtml(suiteName())} direkt">🎨 ${escHtml(themeDef.shortLabel)}</button>
+     <button type="button" class="suite-save-btn ${saveUi.dirty ? 'is-dirty' : ''}" data-action="save-all" data-save-state="${escHtml(this.saveStatus || 'saved')}" title="${escHtml(saveUi.title)}">💾 <span>${escHtml(saveUi.label)}</span></button>
+     <button type="button" class="s-btn" data-action="settings" title="Tema, Rymd-yta, Timer, Vattenmärke, Presets & Rapport">${SVG_ICONS.gear} ${escHtml(toolShortName('studio'))}</button>
     </div>
    </header>
   `;
+  }
 
   this.tabbarEl.innerHTML = `
-   <nav class="s-tabbar" aria-label="Studio-flikar">
+   <nav class="s-tabbar" aria-label="${escHtml(suiteName())}-flikar">
     ${(this.doc.tabs || [])
      .map(tab => {
       const meta = TOOL_META[tab.tool] || TOOL_META.notes;
@@ -689,7 +938,8 @@ export class EmergensStudio extends HTMLElement {
      const tag = TOOL_META[tab.tool]?.tag || 'emergens-notes';
      const el = document.createElement(tag);
      const actorName = this.getAttribute('name') || this.me?.name || 'Deltagare';
-     const adminKey = this.getAttribute('admin-key') || (this.me?.role === 'admin' ? 'c3' : '');
+     const storedAdmin = tab.roomId ? localStorage.getItem(`emergens.board.admin.${tab.roomId}`) || '' : '';
+     const adminKey = storedAdmin || this.getAttribute('admin-key') || (this.me?.role === 'admin' ? 'c3' : '');
      const wmText = this.doc.watermark?.text || '';
      el.setAttribute('name', actorName);
      if (tab.tool === 'whiteboard') {
@@ -759,19 +1009,55 @@ export class EmergensStudio extends HTMLElement {
   }
 
   this.bindDockAndTabEvents();
+  this.renderOverlayLayer(theme);
+  this.docBar?.sync();
+ }
+
+ renderOverlayLayer(theme) {
+  if (!this.overlayLayerEl) return;
+  if (!this.themePopOpen) {
+   this.overlayLayerEl.innerHTML = '';
+   return;
+  }
+  this.overlayLayerEl.innerHTML = `<div class="suite-theme-pop s-overlay-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(theme, {attrName: 'data-studio-theme-opt'})}</div>`;
+  this.positionThemePopover();
+  this.overlayLayerEl.querySelectorAll('[data-studio-theme-opt]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.setThemeInstant(btn.dataset.studioThemeOpt);
+   });
+  });
+ }
+
+ positionThemePopover() {
+  const trigger = this.dockEl?.querySelector('[data-action="theme-pop"]');
+  const pop = this.overlayLayerEl?.querySelector('.s-overlay-pop');
+  if (!trigger || !pop) return;
+  const triggerRect = trigger.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  const pos = computeOverlayPosition(
+   triggerRect,
+   {width: popRect.width || 220, height: popRect.height || 260},
+   {
+    width: globalThis.innerWidth || 1024,
+    height: globalThis.innerHeight || 768
+   }
+  );
+  pop.style.left = `${pos.left}px`;
+  pop.style.top = `${pos.top}px`;
  }
 
  renderModal() {
   if (!this.modalKind) return '';
   if (this.modalKind === 'settings') {
-   const theme = this.doc.theme || 'aurora';
+   const theme = this.activeThemeId();
    const surface = this.doc.surface || 'nebula';
    const wm = this.doc.watermark || {preset: 'none', text: ''};
    return `
     <div class="s-modal-backdrop" data-close-modal>
      <div class="s-modal" data-stop-modal>
       <div style="display:flex;justify-content:space-between;align-items:center">
-       <h3 style="margin:0">⚙ Studio-inställningar</h3>
+       <h3 style="margin:0">⚙ ${escHtml(suiteName())}-inställningar</h3>
        <button type="button" class="s-btn" data-close-modal>Stäng</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -841,7 +1127,7 @@ export class EmergensStudio extends HTMLElement {
          ([k, m]) => `
         <button type="button" class="s-tool-card ${this.launcherTool === k ? 'on' : ''}" data-pick-tool="${k}">
          <span style="font-size:20px">${m.icon}</span>
-         <strong>Studio | ${m.label}</strong>
+         <strong>Concept | ${m.label}</strong>
         </button>
        `
         )
@@ -963,7 +1249,7 @@ export class EmergensStudio extends HTMLElement {
     <div class="s-modal-backdrop" data-close-modal>
      <div class="s-modal" data-stop-modal>
       <div style="display:flex;justify-content:space-between;align-items:center">
-       <h3 style="margin:0">Överför till Studio | ${escHtml(targetLabel)}</h3>
+       <h3 style="margin:0">Överför till Concept | ${escHtml(targetLabel)}</h3>
        <button type="button" class="s-btn" data-close-modal>Avbryt</button>
       </div>
       <div class="s-field">
@@ -1016,7 +1302,11 @@ export class EmergensStudio extends HTMLElement {
     this.draggingTabId = null;
     this.splitZonesEl?.classList.remove('on');
     if (tabId) {
-     this.sendOp({type: 'studio:moveTabToPane', tabId, splitDirection: zone.dataset.dir});
+     this.sendOp({
+      type: 'studio:moveTabToPane',
+      tabId,
+      splitDirection: zone.dataset.dir
+     });
     }
    });
   });
@@ -1054,8 +1344,18 @@ export class EmergensStudio extends HTMLElement {
      if (tab && Array.isArray(payload.items)) {
       const srcTool = payload.sourceTool || '';
       const srcRoom = payload.sourceRoomId || '';
-      const items = payload.items.map(it => ({...it, sourceTool: it.sourceTool || srcTool, sourceRoomId: it.sourceRoomId || srcRoom}));
-      this.pendingTransfer = {sourceTool: srcTool, sourceRoomId: srcRoom, targetTool: tab.tool, items, targetTabId: tab.tabId};
+      const items = payload.items.map(it => ({
+       ...it,
+       sourceTool: it.sourceTool || srcTool,
+       sourceRoomId: it.sourceRoomId || srcRoom
+      }));
+      this.pendingTransfer = {
+       sourceTool: srcTool,
+       sourceRoomId: srcRoom,
+       targetTool: tab.tool,
+       items,
+       targetTabId: tab.tabId
+      };
       this.modalKind = 'transfer-mode';
       this.render();
      }
@@ -1072,12 +1372,75 @@ export class EmergensStudio extends HTMLElement {
     this.splitZonesEl?.classList.remove('on');
     if (e.altKey) {
      const newTabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-     this.sendOp({type: 'studio:duplicateTab', tabId, newTabId, targetPaneIndex: paneIdx});
+     this.sendOp({
+      type: 'studio:duplicateTab',
+      tabId,
+      newTabId,
+      targetPaneIndex: paneIdx
+     });
     } else {
-     this.sendOp({type: 'studio:moveTabToPane', tabId, paneIndex: paneIdx});
+     this.sendOp({
+      type: 'studio:moveTabToPane',
+      tabId,
+      paneIndex: paneIdx
+     });
     }
    }
   });
+ }
+
+ openActiveSearch() {
+  const idx = this.doc?.activePaneIndex || 0;
+  const paneEl = this.workspaceEl?.querySelector(`.s-pane[data-pane-idx="${idx}"] .s-pane-mount > *`) || this.workspaceEl?.querySelector('.s-pane-mount > *');
+  paneEl?.openSearch?.();
+ }
+
+ openActiveFinder() {
+  const idx = this.doc?.activePaneIndex || 0;
+  const paneEl = this.workspaceEl?.querySelector(`.s-pane[data-pane-idx="${idx}"] .s-pane-mount > *`) || this.workspaceEl?.querySelector('.s-pane-mount > *');
+  paneEl?.openFinder?.();
+ }
+
+ handleQuerySources(e) {
+  const docs = e.detail?.docs;
+  if (!Array.isArray(docs) || !this.doc) return;
+  const seen = new Set(docs.map(d => `${d.tool}:${d.roomId}`));
+  for (const tab of this.doc.tabs || []) {
+   const mounted = this.findMountedChildByRoom(tab.roomId);
+   const cached = this.sourceDocs.get(tab.roomId);
+   const doc = mounted?.doc || cached?.doc;
+   if (!doc) continue;
+   const key = `${tab.tool}:${tab.roomId}`;
+   if (seen.has(key)) continue;
+   seen.add(key);
+   docs.push({tool: tab.tool, roomId: tab.roomId, title: tab.title, doc});
+  }
+ }
+
+ handleOpenRoom(e) {
+  const detail = e.detail;
+  if (!detail?.roomId || !this.doc) return;
+  e.stopPropagation();
+  const existing = (this.doc.tabs || []).find(t => t.roomId === detail.roomId);
+  if (existing) {
+   this.sendOp({
+    type: 'studio:activateTab',
+    tabId: existing.tabId,
+    paneIndex: this.doc.activePaneIndex || 0
+   });
+   this.showToast(`Öppnade ${existing.title}`);
+  } else {
+   const tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+   this.sendOp({
+    type: 'studio:addTab',
+    tabId,
+    tool: detail.tool || 'whiteboard',
+    roomId: detail.roomId,
+    title: detail.label || detail.tool || 'Länkat rum',
+    paneIndex: this.doc.activePaneIndex || 0
+   });
+   this.showToast(`Öppnade ${detail.label || detail.roomId}`);
+  }
  }
 
  toggleLaser(forceState = null) {
@@ -1171,11 +1534,23 @@ export class EmergensStudio extends HTMLElement {
   };
   if (this.laserOn && this._localLaser) {
    const pos = resolvePos(this._localLaser);
-   if (pos) dots.push({pos, color: this._localLaser.color || '#ef4444', label: '', isLocal: true});
+   if (pos)
+    dots.push({
+     pos,
+     color: this._localLaser.color || '#ef4444',
+     label: '',
+     isLocal: true
+    });
   }
   for (const entry of this.remoteLasers.values()) {
    const pos = resolvePos(entry);
-   if (pos) dots.push({pos, color: entry.color || '#38bdf8', label: entry.name || 'Kollega', isLocal: false});
+   if (pos)
+    dots.push({
+     pos,
+     color: entry.color || '#38bdf8',
+     label: entry.name || 'Kollega',
+     isLocal: false
+    });
   }
   layer.innerHTML = dots
    .map(
@@ -1194,10 +1569,10 @@ export class EmergensStudio extends HTMLElement {
    code: this.getAttribute('room-code') || ''
   });
   openShareQrModal(this.modalHostEl, {
-   title: 'Dela & QR · Studio',
+   title: `Dela & QR · ${suiteName()}`,
    joinUrl,
    code,
-   extraHtml: '<p style="margin:0 0 8px;color:#94a3b8;font-size:12.5px">Skanna QR-koden eller skicka länken för att bjuda in till hela Studio-arbetsytan.</p>',
+   extraHtml: `<p style="margin:0 0 8px;color:#94a3b8;font-size:12.5px">Skanna QR-koden eller skicka länken för att bjuda in till hela ${escHtml(suiteName())}-arbetsytan.</p>`,
    onCopied: () => this.showToast('Länk kopierad!')
   });
  }
@@ -1229,21 +1604,61 @@ export class EmergensStudio extends HTMLElement {
   const tabbar = this.tabbarEl;
   if (!dock || !tabbar) return;
 
-  dock.querySelector('.s-title')?.addEventListener('change', e => {
-   this.sendOp({type: 'studio:setTitle', title: e.target.value});
-  });
-  dock.querySelectorAll('[data-layout]').forEach(btn => {
-   btn.addEventListener('click', () => this.sendOp({type: 'studio:setLayout', layout: btn.dataset.layout}));
-  });
-  dock.querySelector('[data-action="laser"]')?.addEventListener('click', () => this.toggleLaser());
-  dock.querySelector('[data-action="qr"]')?.addEventListener('click', () => this.openStudioQrModal());
-  dock.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
-   this.modalKind = 'settings';
-   this.render();
-  });
-  dock.querySelector('[data-action="save-all"]')?.addEventListener('click', () => {
-   void this.saveAll();
-  });
+  const sDock = dock.querySelector('.s-dock');
+  if (sDock && !sDock.dataset.bound) {
+   sDock.dataset.bound = '1';
+   const titleInp = dock.querySelector('.s-title');
+   titleInp?.addEventListener('change', e => {
+    this.sendOp({type: 'studio:setTitle', title: e.target.value});
+   });
+   titleInp?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+     e.preventDefault();
+     this.sendOp({type: 'studio:setTitle', title: titleInp.value});
+     titleInp.blur();
+    } else if (e.key === 'Escape') {
+     e.preventDefault();
+     titleInp.value = this.doc?.title || '';
+     titleInp.blur();
+    }
+    e.stopPropagation();
+   });
+   dock.querySelectorAll('[data-layout]').forEach(btn => {
+    btn.addEventListener('click', () => this.sendOp({type: 'studio:setLayout', layout: btn.dataset.layout}));
+   });
+   dock.querySelector('[data-action="undo-active"]')?.addEventListener('click', () => {
+    void this.getActivePaneElement()?.undo?.();
+   });
+   dock.querySelector('[data-action="redo-active"]')?.addEventListener('click', () => {
+    void this.getActivePaneElement()?.redo?.();
+   });
+   dock.querySelector('[data-action="finder-active"]')?.addEventListener('click', () => this.openActiveFinder());
+   dock.querySelector('[data-action="search-active"]')?.addEventListener('click', () => this.openActiveSearch());
+   dock.querySelector('[data-action="laser"]')?.addEventListener('click', () => this.toggleLaser());
+   dock.querySelector('[data-action="qr"]')?.addEventListener('click', () => this.openStudioQrModal());
+   dock.querySelector('[data-action="theme-pop"]')?.addEventListener('click', e => {
+    e.stopPropagation();
+    this.themePopOpen = !this.themePopOpen;
+    this.render();
+   });
+   sDock.addEventListener(
+    'scroll',
+    () => {
+     if (this.themePopOpen) {
+      this.themePopOpen = false;
+      this.render();
+     }
+    },
+    {passive: true}
+   );
+   dock.querySelector('[data-action="settings"]')?.addEventListener('click', () => {
+    this.modalKind = 'settings';
+    this.render();
+   });
+   dock.querySelector('[data-action="save-all"]')?.addEventListener('click', () => {
+    void this.saveAll();
+   });
+  }
 
   tabbar.querySelectorAll('[data-tab-id]').forEach(tabEl => {
    const tabId = tabEl.dataset.tabId;
@@ -1268,7 +1683,11 @@ export class EmergensStudio extends HTMLElement {
    btn.addEventListener('click', e => {
     e.stopPropagation();
     const newTabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-    this.sendOp({type: 'studio:duplicateTab', tabId: btn.dataset.dupTab, newTabId});
+    this.sendOp({
+     type: 'studio:duplicateTab',
+     tabId: btn.dataset.dupTab,
+     newTabId
+    });
    });
   });
   tabbar.querySelectorAll('[data-popout-tab]').forEach(btn => {
@@ -1317,17 +1736,16 @@ export class EmergensStudio extends HTMLElement {
       targetTabId = null;
       createNew = true;
      }
-     await this.deliverTransferToTool(targetTool, req.items, targetTabId, {liveLink: mode === 'live', createNew});
+     await this.deliverTransferToTool(targetTool, req.items, targetTabId, {
+      liveLink: mode === 'live',
+      createNew
+     });
     }
    });
   });
 
   s.querySelector('[data-theme-select]')?.addEventListener('change', e => {
-   const theme = e.target.value;
-   this.sendOp({type: 'studio:setTheme', theme});
-   for (const el of this.paneElements.values()) {
-    el.setAttribute('theme', theme);
-   }
+   this.setThemeInstant(e.target.value);
   });
   s.querySelector('[data-surface-select]')?.addEventListener('change', e => {
    const surface = e.target.value;
@@ -1368,14 +1786,20 @@ export class EmergensStudio extends HTMLElement {
    this._launching = true;
    try {
     const customRoom = s.querySelector('#s-launch-room')?.value?.trim();
-    const title = s.querySelector('#s-launch-title')?.value?.trim() || `Studio | ${TOOL_META[this.launcherTool]?.label || this.launcherTool}`;
+    const title = s.querySelector('#s-launch-title')?.value?.trim() || toolFullName(this.launcherTool);
     const tpl = s.querySelector('#s-launch-tpl')?.value || 'blank';
     const room = customRoom ? {roomId: customRoom, title} : await this.createRoomOnHost(this.launcherTool, tpl, title);
     this.launcherDraftTitle = '';
     this.launcherDraftRoom = '';
     this.modalKind = null;
     const tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-    this.sendOp({type: 'studio:addTab', tabId, tool: this.launcherTool, roomId: room.roomId, title: room.title});
+    this.sendOp({
+     type: 'studio:addTab',
+     tabId,
+     tool: this.launcherTool,
+     roomId: room.roomId,
+     title: room.title
+    });
    } finally {
     this._launching = false;
    }
@@ -1384,7 +1808,14 @@ export class EmergensStudio extends HTMLElement {
   s.querySelectorAll('[data-timer-min]').forEach(btn => {
    btn.addEventListener('click', () => {
     const mins = Number(btn.dataset.timerMin);
-    const timer = mins > 0 ? {endsAt: Date.now() + mins * 60000, durationMs: mins * 60000, label: `${mins} min`} : null;
+    const timer =
+     mins > 0
+      ? {
+         endsAt: Date.now() + mins * 60000,
+         durationMs: mins * 60000,
+         label: `${mins} min`
+        }
+      : null;
     this.sendOp({type: 'studio:setTimer', timer});
    });
   });
@@ -1405,7 +1836,10 @@ export class EmergensStudio extends HTMLElement {
   });
   s.querySelectorAll('[data-load-preset]').forEach(btn => {
    btn.addEventListener('click', () => {
-    this.sendOp({type: 'studio:loadPreset', presetId: btn.dataset.loadPreset});
+    this.sendOp({
+     type: 'studio:loadPreset',
+     presetId: btn.dataset.loadPreset
+    });
     this.modalKind = null;
    });
   });

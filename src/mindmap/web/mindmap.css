@@ -12,22 +12,24 @@
 }
 
 .mm {
- --bg: #0c0d14;
- --surface: rgba(20, 23, 36, 0.88);
- --ink: #f4f4f6;
- --muted: #8b91a5;
- --line: rgba(255, 255, 255, 0.08);
- --line-strong: rgba(255, 255, 255, 0.16);
+ --bg: #0b1224;
+ --surface: rgba(17, 27, 54, 0.88);
+ --ink: #f0f7ff;
+ --muted: #9db4d8;
+ --line: rgba(186, 230, 253, 0.14);
+ --line-strong: rgba(125, 211, 252, 0.28);
  --accent: #38bdf8;
  --accent-2: #818cf8;
- --cta: #4f46e5;
+ --cta: #0284c7;
  --cta-ink: #ffffff;
  position: relative;
  display: flex;
  flex-direction: column;
  width: 100%;
  height: 100%;
- background: var(--bg);
+ background-color: var(--bg);
+ background-image: var(--bg-image, none);
+ font-family: var(--suite-font, 'Consid Sans', system-ui, -apple-system, sans-serif);
  color: var(--ink);
  border-radius: inherit;
  overflow: hidden;
@@ -434,6 +436,12 @@
  transform: translateY(-50%);
 }
 
+.mm-dir-add.left {
+ left: -10px;
+ top: 50%;
+ transform: translateY(-50%);
+}
+
 .mm-dir-add.bottom {
  bottom: -10px;
  left: 50%;
@@ -635,6 +643,9 @@
 :host([in-studio]) .mm-badge,
 :host([in-studio]) .mm-bar h2,
 :host([in-studio]) .mm-pill:not([data-mm-timer]),
+:host([in-studio]) .suite-theme-wrap,
+:host([in-studio]) .suite-save-btn,
+:host([in-studio]) [data-mm-act='qr'],
 :host([in-studio]) [data-mm-act='report'],
 :host([in-studio]) [data-mm-act='facilitate'],
 :host([in-studio]) [data-mm-act='convert'],
@@ -667,5 +678,47 @@
  flex-shrink: 0;
 }
 :host([in-studio]) .mm-bar::-webkit-scrollbar {
+ display: none;
+}
+.mm-lasso {
+ position: absolute;
+ z-index: 15;
+ border: 1.5px dashed var(--accent, #38bdf8);
+ background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent);
+ border-radius: 4px;
+ pointer-events: none;
+}
+.mm-bulk-wrap {
+ position: absolute;
+ left: 50%;
+ bottom: 48px;
+ transform: translateX(-50%);
+ z-index: 25;
+}
+.mm[data-search-active='on'][data-search-mode='dim'] .mm-node[data-search-match='false'] {
+ opacity: 0.18;
+ filter: grayscale(0.6);
+}
+.mm[data-search-active='on'][data-search-mode='hide'] .mm-node[data-search-match='false'] {
+ opacity: 0;
+ pointer-events: none;
+}
+.mm-node[data-search-current='true'] {
+ outline: 2.5px solid var(--accent, #38bdf8);
+ outline-offset: 3px;
+ z-index: 10;
+}
+
+:host([mode='card']) .suite-docbar,
+:host([frameless]) .suite-docbar,
+.mm[data-mode='card'] .suite-docbar,
+.mm.is-frameless .suite-docbar {
+ display: none !important;
+}
+
+.mm.has-docbar .mm-badge,
+.mm.has-docbar .mm-bar h2,
+.mm.has-docbar .suite-save-btn,
+.mm.has-docbar [data-mm-act='qr'] {
  display: none;
 }

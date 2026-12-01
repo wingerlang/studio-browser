@@ -8,49 +8,74 @@ import {notePoints} from './model.mjs';
 
 const ACTION_WORDS = /action|åtgärd|todo|att göra|klart|nästa steg/i;
 
+export const DEFAULT_REPORT_INCLUDE = Object.freeze({
+ highlights: true,
+ topPicks: true,
+ actions: true,
+ openActions: true,
+ clusters: true,
+ sections: true,
+ comments: true,
+ participants: true,
+ embeds: true,
+ timeline: true
+});
+
 /** @param {import('./model.mjs').BoardState} state */
-export function buildReport(state, {now = Date.now(), activity = [], childReports = []} = {}) {
+export function buildReport(
+ state,
+ {now = Date.now(), activity = [], childReports = [], include = {}, sectionIds = null, anonymize = Boolean(state.settings?.anonymous)} = {}
+) {
+ const inc = {...DEFAULT_REPORT_INCLUDE, ...include};
+ const secFilter = sectionIds ? new Set(sectionIds) : null;
  const notes = Object.values(state.notes).filter(n => !n.pinned || n.text);
  const userNotes = notes.filter(n => !n.pinned && n.kind !== 'heading');
- const sections = Object.values(state.sections).sort((a, b) => a.y - b.y || a.x - b.x);
+ const visibleNotes = secFilter ? userNotes.filter(n => secFilter.has(n.sectionId || '__loose__')) : userNotes;
+ const sections = Object.values(state.sections)
+  .filter(s => !secFilter || secFilter.has(s.id))
+  .sort((a, b) => a.y - b.y || a.x - b.x);
  const pickCount = n => n.picks.length;
  const scoreOf = n => pickCount(n) + notePoints(n);
  const reactionCount = n => Object.values(n.reactions).reduce((sum, list) => sum + list.length, 0);
- const view = n => ({
-  id: n.id,
-  title: n.title || '',
-  text: n.text,
-  kind: n.kind,
-  ...(n.kind === 'table' ? {headers: n.headers ?? [], rows: n.rows ?? []} : {}),
-  ...(n.kind === 'checklist' ? {items: n.items ?? []} : {}),
-  section: n.sectionId ? (state.sections[n.sectionId]?.title ?? '') : '',
-  author: n.coAuthors?.length ? n.coAuthors.join(' & ') : n.authorName,
-  picks: pickCount(n),
-  points: notePoints(n),
-  reactions: Object.fromEntries(Object.entries(n.reactions).map(([e, list]) => [e, list.length])),
-  comments: (n.comments ?? []).filter(c => c.visibility === 'all').map(c => ({author: c.authorName, text: c.text})),
-  claimedBy: n.claimedBy?.name ?? null,
-  cluster: n.cluster ? (state.clusters.find(c => c.id === n.cluster)?.label ?? null) : null
- });
+ const maskName = (name, force = false) => (anonymize || force ? 'Anonym' : name);
+ const view = n => {
+  const hideAuthor = anonymize || Boolean(n.anonymous);
+  return {
+   id: n.id,
+   title: n.title || '',
+   text: n.text,
+   kind: n.kind,
+   ...(n.kind === 'table' ? {headers: n.headers ?? [], rows: n.rows ?? []} : {}),
+   ...(n.kind === 'checklist' ? {items: n.items ?? []} : {}),
+   section: n.sectionId ? (state.sections[n.sectionId]?.title ?? '') : '',
+   author: hideAuthor ? 'Anonym' : n.coAuthors?.length ? n.coAuthors.join(' & ') : n.authorName,
+   picks: pickCount(n),
+   points: notePoints(n),
+   reactions: Object.fromEntries(Object.entries(n.reactions).map(([e, list]) => [e, list.length])),
+   comments: inc.comments ? (n.comments ?? []).filter(c => c.visibility === 'all').map(c => ({author: maskName(c.authorName), text: c.text})) : [],
+   claimedBy: n.claimedBy ? maskName(n.claimedBy.name, n.anonymous) : null,
+   cluster: n.cluster ? (state.clusters.find(c => c.id === n.cluster)?.label ?? null) : null
+  };
+ };
 
  const bySection = sections.map(s => ({
   id: s.id,
   title: s.title,
-  notes: userNotes
+  notes: visibleNotes
    .filter(n => n.sectionId === s.id)
    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.y - b.y)
    .map(view)
  }));
- const loose = userNotes.filter(n => !n.sectionId).map(view);
+ const loose = !secFilter || secFilter.has('__loose__') ? visibleNotes.filter(n => !n.sectionId).map(view) : [];
  if (loose.length) bySection.push({id: null, title: 'Utanför sektioner', notes: loose});
 
- const ranked = userNotes.filter(n => scoreOf(n) > 0).sort((a, b) => scoreOf(b) - scoreOf(a) || reactionCount(b) - reactionCount(a));
+ const ranked = visibleNotes.filter(n => scoreOf(n) > 0).sort((a, b) => scoreOf(b) - scoreOf(a) || reactionCount(b) - reactionCount(a));
  const topPicks = ranked.slice(0, 5).map(view);
- const actions = userNotes
+ const actions = visibleNotes
   .filter(n => n.claimedBy)
   .sort((a, b) => (a.claimedBy.name < b.claimedBy.name ? -1 : 1))
   .map(view);
- const openActions = userNotes.filter(n => !n.claimedBy && n.sectionId && ACTION_WORDS.test(state.sections[n.sectionId]?.title ?? '')).map(view);
+ const openActions = visibleNotes.filter(n => !n.claimedBy && n.sectionId && ACTION_WORDS.test(state.sections[n.sectionId]?.title ?? '')).map(view);
 
  const people = new Map();
  const person = (id, name) => {
@@ -58,24 +83,25 @@ export function buildReport(state, {now = Date.now(), activity = [], childReport
   return people.get(id);
  };
  for (const p of Object.values(state.people)) person(p.id, p.name);
- for (const n of userNotes) {
+ for (const n of visibleNotes) {
   // Mallens exempellappar skrivs av "system" och räknas inte som en deltagare.
   if (n.authorId !== 'system') person(n.authorId, n.authorName).notes++;
   for (const id of n.picks) person(id).picks++;
   if (n.claimedBy) person(n.claimedBy.id, n.claimedBy.name).claims++;
   for (const list of Object.values(n.reactions)) for (const id of list) person(id).reactions++;
  }
- const participants = [...people.values()].sort((a, b) => b.notes - a.notes || (a.name < b.name ? -1 : 1));
+ const participantsRaw = [...people.values()].sort((a, b) => b.notes - a.notes || (a.name < b.name ? -1 : 1));
+ const participants = anonymize ? participantsRaw.map((p, idx) => ({...p, name: `Deltagare ${idx + 1}`})) : participantsRaw;
 
  const clusters = state.clusters.length
   ? state.clusters.map(c => ({label: c.label, count: c.noteIds.length, keywords: c.keywords}))
-  : clusterNotes(userNotes.filter(n => String(n.text ?? '').trim()))
+  : clusterNotes(visibleNotes.filter(n => String(n.text ?? '').trim()))
      .filter(c => c.label !== 'Övrigt')
      .slice(0, 6)
      .map(c => ({label: c.label, count: c.noteIds.length, keywords: c.keywords}));
 
  const freq = new Map();
- for (const n of userNotes) for (const w of tokenize(n.text)) freq.set(w, (freq.get(w) ?? 0) + 1);
+ for (const n of visibleNotes) for (const w of tokenize(n.text)) freq.set(w, (freq.get(w) ?? 0) + 1);
  const keywords = [...freq.entries()]
   .filter(([, c]) => c > 1)
   .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
@@ -83,23 +109,28 @@ export function buildReport(state, {now = Date.now(), activity = [], childReport
   .map(([word, count]) => ({word, count}));
 
  const totals = {
-  notes: userNotes.length,
+  notes: visibleNotes.length,
   sections: sections.length,
   participants: participants.length,
-  picks: userNotes.reduce((s, n) => s + pickCount(n), 0),
+  picks: visibleNotes.reduce((s, n) => s + pickCount(n), 0),
+  points: visibleNotes.reduce((s, n) => s + notePoints(n), 0),
   claims: actions.length,
-  reactions: userNotes.reduce((s, n) => s + reactionCount(n), 0)
+  reactions: visibleNotes.reduce((s, n) => s + reactionCount(n), 0)
  };
  const durationMin = Math.max(0, Math.round(((state.closedAt ?? now) - state.createdAt) / 60000));
 
  const highlights = [];
  if (totals.notes) highlights.push(`${totals.participants} deltagare skrev ${totals.notes} lappar${durationMin ? ` på ${formatDuration(durationMin)}` : ''}.`);
- if (topPicks[0]) highlights.push(`Starkast stöd: ”${short(topPicks[0].text)}” med ${topPicks[0].picks} ${topPicks[0].picks === 1 ? 'röst' : 'röster'}.`);
+ if (topPicks[0]) {
+  const metric = topPicks[0].picks > 0 ? `${topPicks[0].picks} ${topPicks[0].picks === 1 ? 'röst' : 'röster'}` : `${topPicks[0].points} poäng`;
+  highlights.push(`Starkast stöd: ”${short(topPicks[0].text)}” med ${metric}.`);
+ }
  if (clusters[0]) highlights.push(`Största tema: ${clusters[0].label} (${clusters[0].count} lappar).`);
  const busiest = bySection.filter(s => s.id).sort((a, b) => b.notes.length - a.notes.length)[0];
  if (busiest?.notes.length) highlights.push(`Mest aktivitet i ”${busiest.title}” (${busiest.notes.length} lappar).`);
- if (actions.length) highlights.push(`${actions.length} saker har en ägare: ${[...new Set(actions.map(a => a.claimedBy))].join(', ')}.`);
- if (openActions.length) highlights.push(`${openActions.length} actions saknar fortfarande ägare.`);
+ if (actions.length)
+  highlights.push(`${actions.length} saker har en ansvarig: ${anonymize ? 'Anonymiserat' : [...new Set(actions.map(a => a.claimedBy))].join(', ')}.`);
+ if (openActions.length) highlights.push(`${openActions.length} actions saknar fortfarande ansvarig.`);
  const allAgree = ranked.find(n => pickCount(n) >= Math.max(3, Math.ceil(participants.length * 0.6)));
  if (allAgree) highlights.push(`Nästan alla är överens om ”${short(allAgree.text)}”.`);
 
@@ -111,25 +142,27 @@ export function buildReport(state, {now = Date.now(), activity = [], childReport
   markdown: e.snapshot?.markdown ?? '',
   itemCount: Number(e.snapshot?.itemCount) || 1
  }));
+ const timeline = (state.history ?? []).map(ev => ({...ev, actorName: maskName(ev.actorName)}));
  return buildCompositeReport(
   {
    board: {id: state.id, title: state.title, createdAt: state.createdAt, closedAt: state.closedAt},
    generatedAt: now,
    durationMin,
    totals,
-   highlights,
-   topPicks,
-   actions,
-   openActions,
-   clusters,
+   include: inc,
+   highlights: inc.highlights ? highlights : [],
+   topPicks: inc.topPicks ? topPicks : [],
+   actions: inc.actions ? actions : [],
+   openActions: inc.openActions ? openActions : [],
+   clusters: inc.clusters ? clusters : [],
    keywords,
-   sections: bySection,
-   participants,
-   timeline: state.history ?? [],
+   sections: inc.sections ? bySection : [],
+   participants: inc.participants ? participants : [],
+   timeline: inc.timeline ? timeline : [],
    activity,
    aiSummary: null
   },
-  childReports.length ? childReports : fallbackChildren
+  inc.embeds ? (childReports.length ? childReports : fallbackChildren) : []
  );
 }
 
@@ -169,7 +202,7 @@ export function reportToMarkdown(report) {
    ''
   );
  if (report.actions.length) {
-  lines.push('## Actions med ägare', '', '| Ägare | Action | Sektion |', '| --- | --- | --- |');
+  lines.push('## Actions med ägare', '', '| Ansvarig | Action | Sektion |', '| --- | --- | --- |');
   for (const a of report.actions) lines.push(`| ${md(a.claimedBy)} | ${md(a.text)} | ${md(a.section)} |`);
   lines.push('');
  }
@@ -181,7 +214,8 @@ export function reportToMarkdown(report) {
   for (const n of s.notes) {
    const meta = [
     n.picks ? `${n.picks} ${n.picks === 1 ? 'röst' : 'röster'}` : '',
-    n.claimedBy ? `Ägare: ${md(n.claimedBy)}` : '',
+    n.points ? `${n.points} p` : '',
+    n.claimedBy ? `Ansvarig: ${md(n.claimedBy)}` : '',
     ...Object.entries(n.reactions).map(([e, c]) => `${e}${c}`)
    ]
     .filter(Boolean)
@@ -199,8 +233,10 @@ export function reportToMarkdown(report) {
   }
   lines.push('');
  }
- lines.push('## Deltagare', '', '| Namn | Lappar | Röster | Claims |', '| --- | ---: | ---: | ---: |');
- for (const p of report.participants) lines.push(`| ${md(p.name)} | ${p.notes} | ${p.picks} | ${p.claims} |`);
+ if (report.participants.length) {
+  lines.push('## Deltagare', '', '| Namn | Lappar | Röster | Ansvar |', '| --- | ---: | ---: | ---: |');
+  for (const p of report.participants) lines.push(`| ${md(p.name)} | ${p.notes} | ${p.picks} | ${p.claims} |`);
+ }
  if (report.embeds?.length) {
   lines.push('', '## Inbäddade verktyg', '', compositeToMarkdown(report));
  }
@@ -260,14 +296,21 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 6px;
 ${report.aiSummary ? card('Sammanfattning', `<p>${esc(report.aiSummary).replace(/\n/g, '<br>')}</p>`) : ''}
 ${card('I korthet', report.highlights.length ? `<ul class="hl">${report.highlights.map(h => `<li>${esc(h)}</li>`).join('')}</ul>` : '')}
 ${card('Topplistan', report.topPicks.length ? `<ol>${report.topPicks.map(noteRow).join('')}</ol>` : '')}
-${card('Actions med ägare', report.actions.length ? `<table><tr><th>Ägare</th><th>Action</th><th>Sektion</th></tr>${report.actions.map(a => `<tr><td><b>${esc(a.claimedBy)}</b></td><td>${esc(a.text)}</td><td>${esc(a.section)}</td></tr>`).join('')}</table>` : '')}
+${card('Actions med ägare', report.actions.length ? `<table><tr><th>Ansvarig</th><th>Action</th><th>Sektion</th></tr>${report.actions.map(a => `<tr><td><b>${esc(a.claimedBy)}</b></td><td>${esc(a.text)}</td><td>${esc(a.section)}</td></tr>`).join('')}</table>` : '')}
 ${card('Actions utan ägare', list(report.openActions.map(a => `<li>${esc(a.text)}</li>`)))}
 ${card('Teman', list(report.clusters.map(c => `<li><b>${esc(c.label)}</b> <span class="pill">${c.count} lappar</span></li>`)))}
 ${report.sections
  .filter(s => s.notes.length)
  .map(s => card(s.title, list(s.notes.map(noteRow))))
  .join('\n')}
-${card('Deltagare', `<table><tr><th>Namn</th><th>Lappar</th><th>Röster</th><th>Claims</th></tr>${report.participants.map(p => `<tr><td>${esc(p.name)}</td><td>${p.notes}</td><td>${p.picks}</td><td>${p.claims}</td></tr>`).join('')}</table>`)}
+${
+ report.participants.length
+  ? card(
+     'Deltagare',
+     `<table><tr><th>Namn</th><th>Lappar</th><th>Röster</th><th>Ansvar</th></tr>${report.participants.map(p => `<tr><td>${esc(p.name)}</td><td>${p.notes}</td><td>${p.picks}</td><td>${p.claims}</td></tr>`).join('')}</table>`
+    )
+  : ''
+}
 ${
  report.embeds?.length
   ? card('Inbäddade verktyg', `<ul>${report.embeds.map(e => `<li><b>${esc(e.title)}</b>${e.summary ? ` – ${esc(e.summary)}` : ''}</li>`).join('')}</ul>`)
@@ -295,7 +338,7 @@ const csvCell = value => {
 };
 
 export function reportToCsv(report) {
- const rows = [['Sektion', 'Text', 'Typ', 'Författare', 'Röster', 'Claimad av', 'Tema', 'Reaktioner']];
+ const rows = [['Sektion', 'Text', 'Typ', 'Författare', 'Röster', 'Ansvarig', 'Tema', 'Reaktioner']];
  for (const s of report.sections) {
   for (const n of s.notes) {
    rows.push([

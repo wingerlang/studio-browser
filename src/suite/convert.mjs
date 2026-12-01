@@ -1,12 +1,14 @@
-// Konverterare mellan Studio-verktyg: Pulse -> Board och Mind -> Board.
+// Konverterare mellan Concept-verktyg: Pulse -> Board, Mind -> Board samt Universal Block Bus.
 
+import {cellKey, evaluateWorkbook, parseCellKey} from '../ark/formula.mjs';
+import {extractArkKpis, extractArkRangeTable} from '../ark/model.mjs';
 import {computeChoiceStats, computeScaleStats, computeWordFrequencies} from '../pulse/model.mjs';
 import {arrangeSection, createBoardState} from '../whiteboard/model.mjs';
 
 /**
- * Konvertera en Studio | Pulse-session till ett komplett Studio | Board-dokument.
+ * Konvertera en Concept | Pulse-session till ett komplett Concept | Board-dokument.
  */
-export function pulseToBoardState(pulseDoc, {id = `b_${Date.now().toString(36)}`, actor = {id: 'sys', name: 'Studio'}} = {}) {
+export function pulseToBoardState(pulseDoc, {id = `b_${Date.now().toString(36)}`, actor = {id: 'sys', name: 'Concept'}} = {}) {
  const title = pulseDoc?.title ? `${pulseDoc.title} (Board)` : 'Konverterad Puls';
  let board = createBoardState({id, title});
  if (pulseDoc?.watermark) {
@@ -186,9 +188,9 @@ export function pulseToBoardState(pulseDoc, {id = `b_${Date.now().toString(36)}`
 }
 
 /**
- * Konvertera en Studio | Mind-tankekarta till ett Studio | Board-dokument.
+ * Konvertera en Concept | Mind-tankekarta till ett Concept | Board-dokument.
  */
-export function mindToBoardState(mindDoc, {id = `b_${Date.now().toString(36)}`, actor = {id: 'sys', name: 'Studio'}} = {}) {
+export function mindToBoardState(mindDoc, {id = `b_${Date.now().toString(36)}`, actor = {id: 'sys', name: 'Concept'}} = {}) {
  const title = mindDoc?.title ? `${mindDoc.title} (Board)` : 'Konverterad Mindmap';
  let board = createBoardState({id, title});
  const nodes = Object.values(mindDoc?.nodes ?? {});
@@ -204,7 +206,7 @@ export function mindToBoardState(mindDoc, {id = `b_${Date.now().toString(36)}`, 
   board.sections[secId] = {
    id: secId,
    title: br.text || `Gren ${i + 1}`,
-   hint: 'Från Studio | Mind',
+   hint: 'Från Concept | Mind',
    x: secX,
    y: 40,
    w: 440,
@@ -298,14 +300,90 @@ function nextBoardStartPos(targetDoc, tabId) {
  * @param {{targetDoc?: object, liveLink?: boolean, tabId?: string, targetPageId?: string}} opts
  * @returns {Array<object>}
  */
-export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = null, liveLink = false, tabId = null, targetPageId = null} = {}) {
+export function transferItemsToTargetOps(
+ targetTool,
+ items = [],
+ {targetDoc = null, liveLink = false, tabId = null, targetPageId = null, sheetId = null, startCol = 0, startRow = 0} = {}
+) {
  const ops = [];
  if (!Array.isArray(items) || items.length === 0) return ops;
 
  if (targetTool === 'deck') {
+  const isSourceLive = liveLink && items[0]?.sourceTool === 'source' && items[0]?.sourceRoomId;
+  if (isSourceLive) {
+   const first = items[0];
+   ops.push({
+    type: 'slide.add',
+    layout: 'source-view',
+    title: safeStr(first.sourceLabel || first.title) || 'Live Source',
+    sourceBinding: {
+     sourceId: first.sourceRoomId,
+     viewId: first.viewId || 'v_approved',
+     mode: 'live',
+     layout: items.some(i => i.imageUrl || i.kind === 'image') ? 'gallery' : 'cards',
+     limit: 12
+    }
+   });
+   return ops;
+  }
+  const srcKpis = items.filter(i => i.sourceTool === 'source' && i.kind === 'kpi');
+  if (srcKpis.length > 0 && srcKpis.length === items.length) {
+   ops.push({
+    type: 'slide.add',
+    layout: 'kpi-digest',
+    title: safeStr(items[0]?.sourceLabel) || 'KPI-översikt',
+    kpis: srcKpis.map(k => ({
+     value: `${safeStr(k.value)}${k.unit ? ` ${safeStr(k.unit)}` : ''}`.trim() || '–',
+     label: safeStr(k.title) || 'KPI',
+     delta: safeStr(k.trend || (k.target ? `Mål: ${k.target}` : '')),
+     source: safeStr(k.period || k.sourceLabel || '')
+    })),
+    body: srcKpis
+     .map(k => `- ${safeStr(k.title)}: ${safeStr(k.text)}`)
+     .filter(Boolean)
+     .join('\n')
+   });
+   return ops;
+  }
   items.forEach((item, idx) => {
    const liveRef = liveLink ? makeLiveRef(item, 'slide', idx) : null;
-   if (item.kind === 'heading') {
+   if (item.kind === 'image' && item.imageUrl) {
+    ops.push({
+     type: 'slide.add',
+     layout: 'source-view',
+     title: safeStr(item.title) || 'Bild',
+     sourceBinding: {
+      sourceId: item.sourceRoomId || 'src_snapshot',
+      viewId: item.viewId || 'v_approved',
+      mode: 'snapshot',
+      layout: 'gallery',
+      limit: 12,
+      snapshotItems: [
+       {
+        id: item.sourceEntityId || `snap_${idx}`,
+        title: safeStr(item.title) || 'Bild',
+        summary: safeStr(item.text || ''),
+        media: [{url: safeStr(item.imageUrl)}]
+       }
+      ]
+     }
+    });
+   } else if (item.kind === 'kpi') {
+    ops.push({
+     type: 'slide.add',
+     layout: 'kpi-digest',
+     title: safeStr(item.title) || 'KPI',
+     kpis: [
+      {
+       value: `${safeStr(item.value)}${item.unit ? ` ${safeStr(item.unit)}` : ''}`.trim() || '–',
+       label: safeStr(item.title) || 'KPI',
+       delta: safeStr(item.trend || ''),
+       source: safeStr(item.period || item.sourceLabel || '')
+      }
+     ],
+     body: safeStr(item.text || '')
+    });
+   } else if (item.kind === 'heading') {
     ops.push({
      type: 'slide.add',
      layout: 'title',
@@ -314,7 +392,13 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
      ...(liveRef ? {liveRef} : {})
     });
    } else if (item.kind === 'quote') {
-    ops.push({type: 'slide.add', layout: 'quote', title: safeStr(item.title), body: (item.items || []).map(safeStr).join('\n'), ...(liveRef ? {liveRef} : {})});
+    ops.push({
+     type: 'slide.add',
+     layout: 'quote',
+     title: safeStr(item.title),
+     body: (item.items || []).map(safeStr).join('\n'),
+     ...(liveRef ? {liveRef} : {})
+    });
    } else if (item.kind === 'table') {
     const hdr = (item.items || []).map(safeStr).join(' | ');
     const rows = formatTableRowLines(item.rows).slice(0, 10);
@@ -364,6 +448,62 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
    }
   };
   for (const item of items) {
+   if (item.kind === 'image' && item.imageUrl) {
+    ops.push({
+     type: 'note.create',
+     id: `n_tr_${stamp}_${seq++}`,
+     kind: 'image',
+     title: safeStr(item.title) || 'Bild',
+     text: safeStr(item.text || item.title),
+     imageUrl: safeStr(item.imageUrl),
+     color: item.color || '#18181b',
+     x,
+     y,
+     w: 280,
+     h: 220,
+     tabId: activeTabId
+    });
+    advance(280, 220);
+    continue;
+   }
+   if (item.kind === 'person') {
+    ops.push({
+     type: 'note.create',
+     id: `n_tr_${stamp}_${seq++}`,
+     kind: 'person',
+     title: safeStr(item.personName || item.title) || 'Person',
+     text: safeStr(item.text || item.personRole),
+     personName: safeStr(item.personName || item.title),
+     personRole: safeStr(item.personRole),
+     personEmail: safeStr(item.personEmail),
+     color: item.color || '#bae6fd',
+     x,
+     y,
+     w: 230,
+     h: 130,
+     tabId: activeTabId
+    });
+    advance(230, 130);
+    continue;
+   }
+   if (item.kind === 'shortcut' && item.shortcut) {
+    ops.push({
+     type: 'note.create',
+     id: `n_tr_${stamp}_${seq++}`,
+     kind: 'shortcut',
+     title: safeStr(item.title || item.shortcut.label) || 'Genväg',
+     text: safeStr(item.text),
+     shortcut: item.shortcut,
+     color: item.color || '#e0e7ff',
+     x,
+     y,
+     w: 240,
+     h: 120,
+     tabId: activeTabId
+    });
+    advance(240, 120);
+    continue;
+   }
    if (item.kind === 'table') {
     const headers = (item.items || []).map(safeStr);
     const rows = (item.rows || []).map(r => (Array.isArray(r) ? r.map(safeStr) : [safeStr(r)]));
@@ -455,7 +595,14 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
    const nodeId = `m_tr_${stamp}_${seq++}`;
    const parentField = item.sourceEntityId ? 'entity' : item.blockKind === 'heading' ? 'block' : 'title';
    const parentRef = liveLink ? makeLiveRef(item, parentField, 0) : null;
-   ops.push({type: 'node.add', id: nodeId, parentId: rootId, text: parentText, color: item.color || '#38bdf8', ...(parentRef ? {liveRef: parentRef} : {})});
+   ops.push({
+    type: 'node.add',
+    id: nodeId,
+    parentId: rootId,
+    text: parentText,
+    color: item.color || '#38bdf8',
+    ...(parentRef ? {liveRef: parentRef} : {})
+   });
    const children =
     item.kind === 'table'
      ? formatTableRowLines(item.rows)
@@ -465,7 +612,13 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
    children.slice(0, 12).forEach((ch, chIdx) => {
     if (ch && ch !== parentText) {
      const childRef = liveLink ? makeLiveRef(item, 'item', chIdx) : null;
-     ops.push({type: 'node.add', parentId: nodeId, text: ch, color: item.color || '#a5d8ff', ...(childRef ? {liveRef: childRef} : {})});
+     ops.push({
+      type: 'node.add',
+      parentId: nodeId,
+      text: ch,
+      color: item.color || '#a5d8ff',
+      ...(childRef ? {liveRef: childRef} : {})
+     });
     }
    });
   }
@@ -481,7 +634,13 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
     ? makeLiveRef(item, item.kind === 'table' ? 'table' : item.kind === 'checklist' ? 'checklist' : item.sourceEntityId ? 'entity' : 'block', 0)
     : null;
    if (item.kind === 'heading') {
-    blocks.push({id: `b_tr_${stamp}_${seq++}`, kind: 'heading', level: 1, text: safeStr(item.title) || 'Rubrik', ...(liveRef ? {liveRef} : {})});
+    blocks.push({
+     id: `b_tr_${stamp}_${seq++}`,
+     kind: 'heading',
+     level: 1,
+     text: safeStr(item.title) || 'Rubrik',
+     ...(liveRef ? {liveRef} : {})
+    });
    } else if (item.kind === 'table') {
     blocks.push({
      id: `b_tr_${stamp}_${seq++}`,
@@ -506,7 +665,12 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
         owner: '',
         deadline: ''
        }));
-    blocks.push({id: `b_tr_${stamp}_${seq++}`, kind: 'checklist', items: rawList, ...(liveRef ? {liveRef} : {})});
+    blocks.push({
+     id: `b_tr_${stamp}_${seq++}`,
+     kind: 'checklist',
+     items: rawList,
+     ...(liveRef ? {liveRef} : {})
+    });
    } else {
     blocks.push({
      id: `b_tr_${stamp}_${seq++}`,
@@ -558,6 +722,80 @@ export function transferItemsToTargetOps(targetTool, items = [], {targetDoc = nu
    const chunk = words.slice(i, i + 3).filter(Boolean);
    if (chunk.length) ops.push({type: 'response.submit', value: chunk.join(', ')});
   }
+  return ops;
+ }
+
+ if (targetTool === 'ark') {
+  const sid = sheetId || targetDoc?.activeSheetId || targetDoc?.sheetOrder?.[0] || 'sheet_1';
+  const changes = [];
+  let rowCursor = Math.max(0, Math.trunc(Number(startRow) || 0));
+  const baseCol = Math.max(0, Math.trunc(Number(startCol) || 0));
+
+  for (const item of items) {
+   if (item.kind === 'table' || (item.sourceTool === 'source' && Array.isArray(item.rows) && item.rows.length > 0)) {
+    const headers = (item.headers || item.items || []).map(safeStr);
+    if (headers.length > 0) {
+     headers.forEach((h, ci) => {
+      changes.push({
+       key: cellKey(baseCol + ci, rowCursor),
+       raw: h,
+       bold: true
+      });
+     });
+     rowCursor++;
+    }
+    for (const r of item.rows || []) {
+     const arr = Array.isArray(r) ? r : [r];
+     arr.forEach((val, ci) => {
+      changes.push({
+       key: cellKey(baseCol + ci, rowCursor),
+       raw: safeStr(val)
+      });
+     });
+     rowCursor++;
+    }
+    rowCursor++;
+   } else if (item.kind === 'checklist' && Array.isArray(item.checklistItems)) {
+    changes.push({
+     key: cellKey(baseCol, rowCursor),
+     raw: safeStr(item.title) || 'Uppgift',
+     bold: true
+    });
+    changes.push({
+     key: cellKey(baseCol + 1, rowCursor),
+     raw: 'Status',
+     bold: true
+    });
+    rowCursor++;
+    for (const it of item.checklistItems) {
+     changes.push({
+      key: cellKey(baseCol, rowCursor),
+      raw: safeStr(it.text)
+     });
+     changes.push({
+      key: cellKey(baseCol + 1, rowCursor),
+      raw: it.done ? 'Klart' : 'Att göra'
+     });
+     rowCursor++;
+    }
+    rowCursor++;
+   } else {
+    const lines = item.items?.length ? item.items.map(safeStr) : [safeStr(item.title || item.text)];
+    if (item.title && lines[0] !== item.title) {
+     changes.push({
+      key: cellKey(baseCol, rowCursor),
+      raw: safeStr(item.title),
+      bold: true
+     });
+     rowCursor++;
+    }
+    for (const line of lines) {
+     changes.push({key: cellKey(baseCol, rowCursor), raw: line});
+     rowCursor++;
+    }
+   }
+  }
+  if (changes.length > 0) ops.push({type: 'cell:batch', sheetId: sid, changes});
   return ops;
  }
 
@@ -648,9 +886,24 @@ export function docToTransferItems(sourceTool, doc, sourceRoomId = '') {
      sourceEntityId: n.id
     });
    } else if (n.kind === 'heading') {
-    items.push({kind: 'heading', title: n.text || n.title || 'Rubrik', color: n.color, sourceTool, sourceRoomId, sourceEntityId: n.id});
+    items.push({
+     kind: 'heading',
+     title: n.text || n.title || 'Rubrik',
+     color: n.color,
+     sourceTool,
+     sourceRoomId,
+     sourceEntityId: n.id
+    });
    } else {
-    items.push({kind: 'quote', title: n.title || '', items: [n.text].filter(Boolean), color: n.color, sourceTool, sourceRoomId, sourceEntityId: n.id});
+    items.push({
+     kind: 'quote',
+     title: n.title || '',
+     items: [n.text].filter(Boolean),
+     color: n.color,
+     sourceTool,
+     sourceRoomId,
+     sourceEntityId: n.id
+    });
    }
   }
   return items;
@@ -711,6 +964,52 @@ export function docToTransferItems(sourceTool, doc, sourceRoomId = '') {
   }
   return items;
  }
+ if (sourceTool === 'ark') {
+  const items = [];
+  const sheetOrder = Array.isArray(doc.sheetOrder) ? doc.sheetOrder : Object.keys(doc.sheets || {});
+  for (const sid of sheetOrder) {
+   const tbl = extractArkRangeTable(doc, sid);
+   if (tbl.headers.length > 0) {
+    items.push({
+     kind: 'table',
+     title: tbl.title,
+     items: tbl.headers,
+     rows: tbl.rows,
+     color: doc.sheets?.[sid]?.color || '#38bdf8',
+     sourceTool,
+     sourceRoomId,
+     sourceEntityId: sid
+    });
+   }
+  }
+  for (const k of extractArkKpis(doc)) {
+   items.push({
+    kind: 'quote',
+    title: k.label,
+    items: [safeStr(k.display || k.raw)],
+    sourceTool,
+    sourceRoomId,
+    sourceEntityId: k.id
+   });
+  }
+  return items;
+ }
+ if (sourceTool === 'source') {
+  const objects = Object.values(doc.objects || {}).filter(o => o.status === 'approved');
+  const pool = objects.length ? objects : Object.values(doc.objects || {});
+  return pool.slice(0, 24).map(o => ({
+   kind: o.media?.[0]?.url ? 'image' : 'quote',
+   title: o.title || 'Source-objekt',
+   text: o.summary || o.body || '',
+   items: [o.summary || o.body || o.category].filter(Boolean),
+   imageUrl: o.media?.[0]?.url || '',
+   sourceTool,
+   sourceRoomId,
+   sourceEntityId: o.id,
+   sourceLabel: doc.title || 'Concept | Source',
+   viewId: doc.activeViewId || 'v_approved'
+  }));
+ }
  return [];
 }
 
@@ -748,11 +1047,19 @@ function resolveSourceEntity(sourceDoc, liveRef) {
   if (liveRef.field === 'checklist' && blk?.kind === 'checklist') {
    return {
     title: page.title || 'Checklista',
-    items: (blk.items || []).map(it => ({id: it.id, text: safeStr(it.text), done: Boolean(it.done), owner: safeStr(it.owner)}))
+    items: (blk.items || []).map(it => ({
+     id: it.id,
+     text: safeStr(it.text),
+     done: Boolean(it.done),
+     owner: safeStr(it.owner)
+    }))
    };
   }
   if (liveRef.field === 'title') {
-   return {title: page.title || 'Anteckning', text: page.title || 'Anteckning'};
+   return {
+    title: page.title || 'Anteckning',
+    text: page.title || 'Anteckning'
+   };
   }
   if (liveRef.field === 'block') {
    const val = safeStr(blk?.text) || page.title || 'Anteckning';
@@ -784,8 +1091,19 @@ function resolveSourceEntity(sourceDoc, liveRef) {
  if (sourceDoc.notes?.[entityId]) {
   const n = sourceDoc.notes[entityId];
   if (n.hidden) return null;
-  if (n.kind === 'table') return {title: n.title || 'Tabell', headers: n.headers || [], rows: n.rows || [], text: n.text || ''};
-  if (n.kind === 'checklist') return {title: n.title || 'Checklista', items: n.items || [], text: n.text || ''};
+  if (n.kind === 'table')
+   return {
+    title: n.title || 'Tabell',
+    headers: n.headers || [],
+    rows: n.rows || [],
+    text: n.text || ''
+   };
+  if (n.kind === 'checklist')
+   return {
+    title: n.title || 'Checklista',
+    items: n.items || [],
+    text: n.text || ''
+   };
   return {title: n.title || '', text: n.text || '', body: n.text || ''};
  }
  if (sourceDoc.nodes?.[entityId]) {
@@ -793,16 +1111,68 @@ function resolveSourceEntity(sourceDoc, liveRef) {
   const children = Object.values(sourceDoc.nodes || {}).filter(c => c.parentId === node.id);
   const childLines = children.map(c => c.text);
   const text = liveRef.field === 'item' ? (childLines[liveRef.itemIndex ?? 0] ?? node.text) : node.text;
-  return {title: node.text || '', text: text || '', body: childLines.join('\n')};
+  return {
+   title: node.text || '',
+   text: text || '',
+   body: childLines.join('\n')
+  };
  }
  const slide = (Array.isArray(sourceDoc.slides) ? sourceDoc.slides : []).find(s => s.id === entityId);
  if (slide) {
-  return {title: slide.title || '', text: slide.body || slide.subtitle || slide.title || '', body: slide.body || slide.subtitle || ''};
+  return {
+   title: slide.title || '',
+   text: slide.body || slide.subtitle || slide.title || '',
+   body: slide.body || slide.subtitle || ''
+  };
  }
  if (sourceDoc.questions?.[entityId]) {
   const q = sourceDoc.questions[entityId];
   const words = computeWordFrequencies(sourceDoc.responses || [], q.id).slice(0, 12);
-  return {title: q.prompt || 'Ordmoln', text: words.map(w => `${w.word} (${w.count})`).join('\n'), body: words.map(w => `${w.word} (${w.count})`).join('\n')};
+  return {
+   title: q.prompt || 'Ordmoln',
+   text: words.map(w => `${w.word} (${w.count})`).join('\n'),
+   body: words.map(w => `${w.word} (${w.count})`).join('\n')
+  };
+ }
+ if (sourceDoc.kind === 'ark' || sourceDoc.sheets) {
+  const formatTableSlideBody = tbl => [tbl.headers.join(' | '), ...formatTableRowLines(tbl.rows).slice(0, 10)].filter(Boolean).join('\n');
+  const bang = entityId.indexOf('!');
+  if (bang > 0) {
+   const sid = entityId.slice(0, bang);
+   const addr = entityId.slice(bang + 1);
+   const sheet = sourceDoc.sheets?.[sid];
+   if (!sheet) return null;
+   if (!addr.includes(':')) {
+    const parsed = parseCellKey(addr);
+    if (!parsed) return null;
+    const wb = evaluateWorkbook(sourceDoc);
+    const rec = wb.sheets?.[sid]?.cells?.[parsed.key];
+    const cell = sheet.cells?.[parsed.key];
+    const colHdr = sheet.cells?.[cellKey(parsed.col, 0)]?.raw || sheet.columns?.[String(parsed.col)]?.title || '';
+    const rowLbl = sheet.cells?.[cellKey(0, parsed.row)]?.raw || '';
+    const title = cell?.kpiLabel || [rowLbl, colHdr].filter(Boolean).join(' · ') || `${sheet.name} ${parsed.key}`;
+    const val = rec?.display ?? cell?.raw ?? '';
+    return {title, text: val, body: val};
+   }
+   const tbl = extractArkRangeTable(sourceDoc, sid, addr);
+   return {
+    title: `${tbl.title} (${addr})`,
+    headers: tbl.headers,
+    rows: tbl.rows,
+    text: formatTableSlideBody(tbl),
+    body: formatTableSlideBody(tbl)
+   };
+  }
+  if (sourceDoc.sheets?.[entityId]) {
+   const tbl = extractArkRangeTable(sourceDoc, entityId);
+   return {
+    title: tbl.title,
+    headers: tbl.headers,
+    rows: tbl.rows,
+    text: formatTableSlideBody(tbl),
+    body: formatTableSlideBody(tbl)
+   };
+  }
  }
  return null;
 }
@@ -879,14 +1249,30 @@ export function computeLiveLinkUpdateOps(targetTool, targetDoc, sourceRoomId, so
     if (!resolved) continue;
     if (b.kind === 'table' && Array.isArray(resolved.headers)) {
      if (JSON.stringify(resolved.headers) !== JSON.stringify(b.headers || []) || JSON.stringify(resolved.rows || []) !== JSON.stringify(b.rows || [])) {
-      ops.push({type: 'block:update', pageId: page.id, blockId: b.id, headers: resolved.headers, rows: resolved.rows || []});
+      ops.push({
+       type: 'block:update',
+       pageId: page.id,
+       blockId: b.id,
+       headers: resolved.headers,
+       rows: resolved.rows || []
+      });
      }
     } else if (b.kind === 'checklist' && Array.isArray(resolved.items)) {
      if (JSON.stringify(resolved.items) !== JSON.stringify(b.items || [])) {
-      ops.push({type: 'block:update', pageId: page.id, blockId: b.id, items: resolved.items});
+      ops.push({
+       type: 'block:update',
+       pageId: page.id,
+       blockId: b.id,
+       items: resolved.items
+      });
      }
     } else if ((resolved.body ?? resolved.text) !== undefined && (resolved.body ?? resolved.text) !== b.text) {
-     ops.push({type: 'block:update', pageId: page.id, blockId: b.id, text: resolved.body ?? resolved.text});
+     ops.push({
+      type: 'block:update',
+      pageId: page.id,
+      blockId: b.id,
+      text: resolved.body ?? resolved.text
+     });
     }
    }
   }

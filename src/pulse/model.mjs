@@ -305,6 +305,13 @@ export const PULSE_OPS = {
   return {ok: true, state: {...state, watermark: op.watermark ?? null}, touched: {meta: true}};
  },
 
+ 'pulse.title'(state, op, actor) {
+  if (actor.role !== 'admin') return fail('Bara facilitatorn kan byta titel.');
+  const title = clampText(op.title, 120);
+  if (!title) return fail('Titeln kan inte vara tom.');
+  return {ok: true, state: {...state, title}, touched: {meta: true}};
+ },
+
  'word.echo'(state, op, actor, at) {
   if (state.closedAt) return fail('Pulsen är avslutad.');
   const q = state.questions[op.questionId ?? state.activeQuestionId];
@@ -687,4 +694,88 @@ export function buildPackedPosterLayout(words, compact = false) {
   width: maxX - minX,
   height: maxY - minY
  };
+}
+
+/**
+ * Placerar ord i en gyllene vinkel-konstellation med kollisionslösning så att inga noder klipps eller överlappar.
+ * @param {{word: string, count: number, weight: number}[]} words
+ */
+export function buildConstellationLayout(words, compact = false) {
+ const top = (words ?? []).slice(0, 14);
+ if (!top.length) return {width: 300, height: 180, items: []};
+ const raw = top.map((w, i) => {
+  const fontSize = Math.round(13 + (w.weight ?? 0) * (compact ? 11 : 18));
+  const labelLen = String(w.word || '').length + String(w.count ?? '').length + 2;
+  const boxW = Math.max(70, Math.round(labelLen * fontSize * 0.62) + 28);
+  const boxH = Math.round(fontSize * 1.38) + 12;
+  if (i === 0) return {word: w.word, count: w.count, weight: w.weight, fontSize, boxW, boxH, x: 0, y: 0};
+  const angle = i * 2.39996;
+  const radius = (compact ? 68 : 92) + Math.sqrt(i) * (compact ? 42 : 56);
+  return {
+   word: w.word,
+   count: w.count,
+   weight: w.weight,
+   fontSize,
+   boxW,
+   boxH,
+   x: Math.cos(angle) * radius * 1.28,
+   y: Math.sin(angle) * radius * 0.88
+  };
+ });
+
+ const padX = 14;
+ const padY = 10;
+ for (let iter = 0; iter < 36; iter++) {
+  let moved = false;
+  for (let i = 0; i < raw.length; i++) {
+   for (let j = i + 1; j < raw.length; j++) {
+    const a = raw[i];
+    const b = raw[j];
+    const reqX = (a.boxW + b.boxW) / 2 + padX;
+    const reqY = (a.boxH + b.boxH) / 2 + padY;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX < reqX && absY < reqY) {
+     moved = true;
+     const ovX = reqX - absX;
+     const ovY = reqY - absY;
+     let sx = 0;
+     let sy = 0;
+     if (ovY <= ovX * 1.15) {
+      sy = (dy >= 0 ? 1 : -1) * (ovY / 2 + 2);
+     } else {
+      sx = (dx >= 0 ? 1 : -1) * (ovX / 2 + 2);
+     }
+     if (i === 0) {
+      b.x += sx * 2;
+      b.y += sy * 2;
+     } else {
+      a.x -= sx;
+      a.y -= sy;
+      b.x += sx;
+      b.y += sy;
+     }
+    }
+   }
+  }
+  if (!moved) break;
+ }
+
+ const pad = 18;
+ for (const p of raw) {
+  p.x = Math.round(p.x);
+  p.y = Math.round(p.y);
+ }
+ const minX = Math.min(...raw.map(p => p.x - p.boxW / 2)) - pad;
+ const minY = Math.min(...raw.map(p => p.y - p.boxH / 2)) - pad;
+ const items = raw.map(p => ({
+  ...p,
+  x: Math.round(p.x - minX),
+  y: Math.round(p.y - minY)
+ }));
+ const width = Math.max(300, Math.max(...items.map(p => Math.ceil(p.x + p.boxW / 2))) + pad);
+ const height = Math.max(180, Math.max(...items.map(p => Math.ceil(p.y + p.boxH / 2))) + pad);
+ return {width, height, items};
 }

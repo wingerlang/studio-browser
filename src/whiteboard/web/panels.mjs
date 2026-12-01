@@ -1,6 +1,7 @@
 // Paneler: bjud in, kommentarer, rapport/förhandsgranskning, bekräftelsedialog och facilitatorns kontrollpanel.
 
-import {listEntityProviders} from '../../protocol/contract.mjs';
+import {transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {openMagicFinder} from '../../suite/tokens.mjs';
 import {findOpenSpot, newId} from '../model.mjs';
 import {buildReport, reportToCsv, reportToHtml, reportToMarkdown} from '../report.mjs';
 import {TEMPLATES} from '../templates.mjs';
@@ -138,6 +139,8 @@ export function openShare(board) {
  const key = adminKey(board);
  const adminUrl = board.isAdmin && key ? `${joinUrl}#admin=${key}` : null;
  const teamsText = `Häng med på ”${board.doc.title}” — ${joinUrl} (kod ${code})`;
+ const pinned = board.isLocalQrVisible?.() ?? board.getQrPinned?.() ?? false;
+ const backdrop = board.getQrBackdrop?.() || 'glass';
  const {el} = modal(
   board,
   `<h2>Bjud in till ${esc(board.doc.title)}</h2>
@@ -153,13 +156,42 @@ export function openShare(board) {
    <a class="btn" href="mailto:?subject=${encodeURIComponent(board.doc.title)}&body=${encodeURIComponent(teamsText)}">${icon('mail', 15)} E-post</a>
    <button class="btn" data-copy="text">${icon('copy', 15)} Kopiera inbjudan</button>
   </div>
+  <div class="share-qr-controls">
+   <label class="share-qr-pin">
+    <input type="checkbox" data-qr-pin ${pinned ? 'checked' : ''}>
+    <span>Visa QR-kod på din skärm (flytt- &amp; skalbar)</span>
+   </label>
+   <div class="share-qr-mode" role="group" aria-label="Bakgrund på hörn-QR">
+    <span class="muted small">QR-bakgrund:</span>
+    <div class="seg">
+     <button type="button" data-qr-backdrop="solid" class="${backdrop === 'solid' ? 'on' : ''}">Solid</button>
+     <button type="button" data-qr-backdrop="glass" class="${backdrop === 'glass' ? 'on' : ''}">Halvtransparent</button>
+     <button type="button" data-qr-backdrop="blur" class="${backdrop === 'blur' ? 'on' : ''}">Blurrad</button>
+    </div>
+   </div>
+  </div>
   ${adminUrl ? `<details class="admin-link"><summary>Facilitatorlänk (ge till medfacilitatorer)</summary><div class="row"><input readonly value="${esc(adminUrl)}"><button class="btn" data-copy="admin">Kopiera</button></div><p class="muted small">Den som har länken kan styra boardet.</p></details>` : ''}
   <button class="btn ghost" data-present>${icon('maximize', 15)} Visa i helskärm för rummet</button>
  </div>
 </div>`,
   {size: 'wide', label: 'Bjud in'}
  );
+ el.addEventListener('change', e => {
+  const pinInp = e.target.closest('[data-qr-pin]');
+  if (pinInp) {
+   const show = Boolean(pinInp.checked);
+   if (typeof board.toggleQrCard === 'function') void board.toggleQrCard(show);
+   else board.setQrPinned?.(show);
+  }
+ });
  el.addEventListener('click', e => {
+  const modeBtn = e.target.closest('[data-qr-backdrop]');
+  if (modeBtn) {
+   const mode = modeBtn.dataset.qrBackdrop;
+   board.setQrBackdrop?.(mode);
+   for (const b of el.querySelectorAll('[data-qr-backdrop]')) b.classList.toggle('on', b.dataset.qrBackdrop === mode);
+   return;
+  }
   const what = e.target.closest('[data-copy]')?.dataset.copy;
   if (what === 'link') copy(board, shortUrl, 'Länken');
   if (what === 'text') copy(board, teamsText, 'Inbjudan');
@@ -215,10 +247,12 @@ export function openComments(board, noteId) {
    .map(c => {
     const m = VIS_META[c.visibility] ?? VIS_META.all;
     const canDel = c.authorId === board.me.id || (board.isAdmin && c.visibility !== 'private');
+    const hideAuthor = Boolean(board.isAnonymizedView?.() || board.doc?.settings?.anonymous || cur?.anonymous);
+    const authorLabel = hideAuthor && c.authorId !== board.me.id ? 'Anonym' : hideAuthor ? `${c.authorName} (du)` : c.authorName;
     const time = new Date(c.createdAt).toLocaleTimeString('sv-SE', {hour: '2-digit', minute: '2-digit'});
     return `<div class="comment-item">
  <div class="comment-head">
-  <b>${esc(c.authorName)}</b>
+  <b>${esc(authorLabel)}</b>
   <span class="vis-badge ${esc(c.visibility)}">${icon(m.ico, 11)} ${m.label}</span>
   <time>${time}</time>
   ${canDel ? `<button type="button" class="mini" data-del-cmt="${esc(c.id)}" aria-label="Ta bort kommentar" title="Ta bort">${icon('trash', 13)}</button>` : ''}
@@ -317,6 +351,35 @@ export async function openExport(board) {
     `<label class="check"><input type="checkbox" name="sink" value="${esc(s.id)}" ${info.autoExport?.sinks?.includes(s.id) ? 'checked' : ''}> ${esc(s.label)}</label>`
   )
   .join('');
+ const boardSections = Object.values(board.doc?.sections ?? {}).sort((a, b) => a.y - b.y || a.x - b.x);
+ const hasLooseNotes = Object.values(board.doc?.notes ?? {}).some(n => !n.pinned && n.kind !== 'heading' && !n.sectionId);
+ const defaultAnon = Boolean(board.isAnonymizedView?.() || board.doc?.settings?.anonymous);
+ const include = {
+  highlights: true,
+  topPicks: true,
+  actions: true,
+  openActions: true,
+  clusters: true,
+  sections: true,
+  comments: true,
+  participants: true,
+  embeds: true,
+  timeline: true
+ };
+ const selectedSections = new Set([...boardSections.map(s => s.id), ...(hasLooseNotes ? ['__loose__'] : [])]);
+ let anonymize = defaultAnon;
+ const partDefs = [
+  ['highlights', 'I korthet'],
+  ['topPicks', 'Topplistan'],
+  ['actions', 'Ansvariga'],
+  ['openActions', 'Öppna actions'],
+  ['clusters', 'Teman'],
+  ['sections', 'Sektioner & kort'],
+  ['comments', 'Kommentarer'],
+  ['participants', 'Deltagare'],
+  ['embeds', 'Inbäddade'],
+  ['timeline', 'Tidslinje']
+ ];
  const {el} = modal(
   board,
   `<h2>Rapport och förhandsgranskning</h2>
@@ -335,6 +398,20 @@ export async function openExport(board) {
   <button class="btn sm" data-share="mailto">${icon('mail', 14)} E-post</button>
  </div>
 </div>
+<details class="report-opts" open>
+ <summary style="cursor:pointer;font-size:12px;font-weight:700">Anpassa vad som tas med</summary>
+ <div class="report-opts-row" style="margin-top:6px">
+  ${partDefs.map(([k, lbl]) => `<label class="check"><input type="checkbox" data-rep-inc="${k}" checked> ${lbl}</label>`).join('')}
+  <label class="check"><input type="checkbox" data-rep-anon ${anonymize ? 'checked' : ''}> Anonymisera namn</label>
+ </div>
+ ${
+  boardSections.length || hasLooseNotes
+   ? `<div class="report-opts-row" style="margin-top:4px;padding-top:6px;border-top:1px solid var(--line)"><span class="muted small" style="font-weight:700">Sektioner:</span>${boardSections
+      .map(s => `<label class="check"><input type="checkbox" data-rep-sec="${esc(s.id)}" checked> ${esc(s.title)}</label>`)
+      .join('')}${hasLooseNotes ? '<label class="check"><input type="checkbox" data-rep-sec="__loose__" checked> Utanför sektioner</label>' : ''}</div>`
+   : ''
+ }
+</details>
 <div class="preview-stage" id="preview-stage"><p class="muted" style="padding:18px">Laddar förhandsgranskning…</p></div>
 ${
  info.sinks.length
@@ -354,7 +431,11 @@ ${
  async function fetchFormat(fmt) {
   if (cache.has(fmt)) return cache.get(fmt);
   if (board.doc) {
-   const report = buildReport(board.doc);
+   const report = buildReport(board.doc, {
+    include,
+    sectionIds: [...selectedSections],
+    anonymize
+   });
    const slug =
     (board.doc?.title || 'board')
      .toLowerCase()
@@ -374,6 +455,19 @@ ${
   cache.set(fmt, entry);
   return entry;
  }
+
+ el.querySelector('.report-opts')?.addEventListener('change', e => {
+  const incKey = e.target.dataset?.repInc;
+  if (incKey) include[incKey] = Boolean(e.target.checked);
+  const secId = e.target.dataset?.repSec;
+  if (secId) {
+   if (e.target.checked) selectedSections.add(secId);
+   else selectedSections.delete(secId);
+  }
+  if (e.target.hasAttribute('data-rep-anon')) anonymize = Boolean(e.target.checked);
+  cache.clear();
+  showPreview(activeFmt);
+ });
 
  async function showPreview(fmt) {
   activeFmt = fmt;
@@ -420,7 +514,7 @@ ${
   const lines = [`${report.board.title}`, '', ...report.highlights.map(h => `• ${h}`)];
   if (report.topPicks.length) lines.push('', 'Topplistan:', ...report.topPicks.map((n, i) => `${i + 1}. ${n.text} (${n.picks} röster)`));
   if (report.actions.length) lines.push('', 'Actions:', ...report.actions.map(a => `- ${a.claimedBy}: ${a.text}`));
-  lines.push('', board.meta.joinUrl);
+  if (board.meta?.joinUrl) lines.push('', board.meta.joinUrl);
   return lines.join('\n');
  }
 
@@ -563,8 +657,8 @@ export function openAdminDrawer(board) {
   </div>
   <p class="muted small">I en tyst runda ser deltagare bara suddiga kort från andra tills du avslöjar dem.</p>
   <div class="row wrap">
-   <button class="btn" data-a="magnet">${icon('magnet', 15)} Magneter – gruppera</button>
-   <button class="btn" data-a="unmagnet">Rensa grupper</button>
+   <button class="btn" data-a="magnet">${icon('magnet', 15)} Gruppera efter tema (Magneter)</button>
+   <button class="btn" data-a="unmagnet">Rensa gruppramar</button>
   </div>
   <div class="row wrap">
    <button class="btn" data-a="spotlight">${icon('target', 15)} ${s.spotlight ? 'Avsluta Spotlight' : 'Spotlight på toppval'}</button>
@@ -633,11 +727,11 @@ export function openAdminDrawer(board) {
  </section>
 
  <section><h3>Regler</h3>
-  <label class="field"><span>Claims (ansvar / låsning)</span><select name="claimMode">${opt('multi', s.claimMode, 'Flera per person')}${opt('single', s.claimMode, 'En i taget')}${opt('off', s.claimMode, 'Av')}</select></label>
-  <label class="field"><span>Max claims per person (0 = obegränsat)</span><input name="claimLimit" type="number" min="0" max="99" value="${s.claimLimit}"></label>
+  <label class="field"><span>Ansvarsläge (ta ägarskap / lås lapp)</span><select name="claimMode">${opt('multi', s.claimMode, 'Flera per person')}${opt('single', s.claimMode, 'En i taget')}${opt('off', s.claimMode, 'Av')}</select></label>
+  <label class="field"><span>Max ansvar per person (0 = obegränsat)</span><input name="claimLimit" type="number" min="0" max="99" value="${s.claimLimit}"></label>
   <label class="field"><span>Färger</span><select name="colorMode">${opt('free', s.colorMode, 'Fritt val per lapp')}${opt('assigned', s.colorMode, 'Tilldelad färg per person')}</select></label>
   <label class="field"><span>Typsnitt (standard)</span><select name="font">${opt('consid', s.font ?? 'consid', 'Consid Sans')}${opt('sans', s.font ?? 'consid', 'Modern Sans')}${opt('serif', s.font ?? 'consid', 'Klassisk Serif')}${opt('mono', s.font ?? 'consid', 'Monospace')}${opt('hand', s.font ?? 'consid', 'Handskriven')}</select></label>
-  <label class="check"><input type="checkbox" name="anonymous" ${s.anonymous ? 'checked' : ''}> Anonymt läge (dölj författare &amp; namn på pekare)</label>
+  <label class="check"><input type="checkbox" name="anonymous" ${s.anonymous ? 'checked' : ''}> Anonymt rum för alla (döljer namn, pekare, avatarer &amp; rapport)</label>
   <label class="check"><input type="checkbox" name="blurOthers" ${s.blurOthers ? 'checked' : ''}> Blurra andras lappar för alla deltagare</label>
   <label class="check"><input type="checkbox" name="allowMemberCreate" ${s.allowMemberCreate ? 'checked' : ''}> Deltagare får skapa lappar</label>
   <label class="check"><input type="checkbox" name="allowMemberDelete" ${s.allowMemberDelete ? 'checked' : ''}> Deltagare får ta bort andras lappar</label>
@@ -712,10 +806,7 @@ export function openAdminDrawer(board) {
   if (['template', 'ghostSeconds', 'tplName', 'wmPreset', 'wmText', 'wmImageUrl', 'wmStyle', 'wmOpacity'].includes(input.name)) return;
   const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
   board.op({type: 'board.settings', patch: {[input.name]: value}}).then(r => {
-   if (r.ok) {
-    toast(board.boardEl, 'Sparat');
-    refreshVotingUi();
-   }
+   if (r.ok) refreshVotingUi();
   });
  });
 
@@ -815,8 +906,7 @@ export function openAdminDrawer(board) {
    close();
   }
   if (a === 'spotlight') {
-   if (board.doc.settings.spotlight) await board.op({type: 'spotlight.set', noteId: null});
-   else await board.spotlightTop();
+   await board.toggleSpotlight?.();
    close();
   }
   if (a === 'wm-apply') {
@@ -851,19 +941,17 @@ export function openAdminDrawer(board) {
    const r = await board.op({type: 'magnet.run'});
    if (r.ok) {
     close();
-    toast(board.boardEl, 'Lapparna hittade sina grupper.');
+    const groups = (board.doc?.clusters ?? []).filter(c => c.label !== 'Övrigt');
+    toast(
+     board.boardEl,
+     groups.length ? `Grupperade lapparna i ${groups.length} teman efter innehåll.` : 'Hittade inga tydliga teman – lägg till fler lappar med text.'
+    );
     setTimeout(() => board.fit(), 400);
    }
   }
   if (a === 'unmagnet') board.op({type: 'clusters.clear'});
-  if (a === 'summon') {
-   board.rt.signal('summon', center);
-   toast(board.boardEl, 'Alla flyttades till din vy.');
-  }
-  if (a === 'celebrate') {
-   board.rt.signal('celebrate', null);
-   confetti(board.boardEl);
-  }
+  if (a === 'summon') board.summonAll?.();
+  if (a === 'celebrate') board.celebrateAll?.();
   if (a === 'fit') board.fit();
   if (a === 'section') {
    close();
@@ -950,68 +1038,22 @@ export function openAdminDrawer(board) {
    });
   }
   if (a === 'teams-merge') {
-   const targetId = board.doc?.settings?.tabs?.[0]?.id || 'tab_main';
-   const r = await board.op({type: 'tab.merge', targetTabId: targetId, deleteSources: true});
-   if (r.ok) {
-    board.activeTabId = targetId;
-    board.render();
-    board.fit();
-    close();
-    toast(board.boardEl, 'Flikarna sammanslagna till Huvudvy!');
-   }
+   if (await board.mergeTabsToMain?.()) close();
   }
   if (a === 'teams-shuffle' || a === 'teams-tabs' || a === 'teams-sections') {
    const count = Math.max(2, Math.min(6, Number(drawer.querySelector('[name=teamCount]')?.value) || 2));
    const teamsHidden = Boolean(drawer.querySelector('[name=teamsHidden]')?.checked);
-   const rawPeople = [...(board.rt?.peers?.values?.() ?? [])].map(p => p.name).filter(Boolean);
-   if (board.me?.name && !rawPeople.includes(board.me.name)) rawPeople.unshift(board.me.name);
-   const shuffled = [...rawPeople].sort(() => Math.random() - 0.5);
-   const teams = Array.from({length: count}, (_, i) => ({
-    title: `Lag ${i + 1}`,
-    members: []
-   }));
-   shuffled.forEach((name, idx) => teams[idx % count].members.push(name));
-   drawer._teams = teams;
-   const prev = drawer.querySelector('#teams-preview');
-   if (prev) {
-    prev.innerHTML = teams.map(t => `<div><strong>${esc(t.title)}:</strong> ${esc(t.members.join(', ') || 'Öppet lag')}</div>`).join('');
-   }
-   if (a === 'teams-tabs') {
-    for (let i = 0; i < teams.length; i++) {
-     const t = teams[i];
-     const label = t.members.length ? `${t.title} (${t.members.slice(0, 2).join(', ')})` : t.title;
-     await board.op({
-      type: 'tab.create',
-      id: `tab_${Date.now().toString(36)}_${i}`,
-      title: label.slice(0, 32),
-      hidden: teamsHidden,
-      members: t.members
-     });
+   if (a === 'teams-shuffle') {
+    const teams = board.shuffleTeams?.(count) ?? [];
+    drawer._teams = teams;
+    const prev = drawer.querySelector('#teams-preview');
+    if (prev) {
+     prev.innerHTML = teams.map(t => `<div><strong>${esc(t.title)}:</strong> ${esc(t.members.join(', ') || 'Öppet lag')}</div>`).join('');
     }
+   } else {
+    const mode = a === 'teams-tabs' ? 'tabs' : 'sections';
+    await board.createTeamGroups?.({count, mode, hidden: teamsHidden, teams: drawer._teams});
     close();
-    toast(board.boardEl, `${teams.length} lagflikar skapade${teamsHidden ? ' (dolda för övriga)' : ''}.`);
-   } else if (a === 'teams-sections') {
-    const colors = ['#a5d8ff', '#b2f2bb', '#ffe066', '#d0bfff', '#ffd8be', '#ffc9de'];
-    for (let i = 0; i < teams.length; i++) {
-     const t = teams[i];
-     const spot = findOpenSpot(board.doc, board.activeTabId || 'tab_main', 420, 420, center);
-     await board.op({
-      type: 'section.create',
-      id: `sec_team_${Date.now().toString(36)}_${i}`,
-      title: t.title,
-      hint: t.members.length ? `Deltagare: ${t.members.join(', ')}` : 'Öppet lag',
-      tabId: board.activeTabId || 'tab_main',
-      color: colors[i % colors.length],
-      x: spot.x,
-      y: spot.y,
-      w: 420,
-      h: 420,
-      layout: 'grid',
-      autoGrow: true
-     });
-    }
-    close();
-    toast(board.boardEl, `${teams.length} lagsektioner skapade.`);
    }
   }
   if (a === 'capsule-create') {
@@ -1036,8 +1078,7 @@ export function openAdminDrawer(board) {
    });
    if (ok) {
     await board.op({type: 'board.close'});
-    board.rt.signal('celebrate', null);
-    confetti(board.boardEl);
+    board.celebrateAll?.();
    }
   }
   if (a === 'reopen') board.op({type: 'board.close', reopen: true});
@@ -1168,169 +1209,113 @@ export function openTwinMerge(board, aId, bId) {
  });
 }
 
-/** + Infoga-palett (/): bädda in Tankekarta, Live-puls/Ordmoln eller host-entitet direkt på ytan. */
+/** + Infoga-palett (/, Ctrl+K): öppnar Studio Magic Finder med verktyg, andra rum, filer, bilder och datakällor. */
 export function openInserter(board) {
- const providers = listEntityProviders();
- const {el, close} = modal(
-  board,
-  `<h2>${icon('layoutSection', 18)} Infoga verktyg eller data</h2>
-  <p class="muted small">Lägg in ett interaktivt kort direkt på boardet (kortkommando: <code>/</code>).</p>
-  <input type="search" name="q" placeholder="Filtrera verktyg och entiteter…" aria-label="Filtrera">
-  <div class="inserter-grid" data-ins-list></div>`,
-  {size: 'wide', label: 'Infoga på boardet'}
- );
- const grid = el.querySelector('[data-ins-list]');
- const qInput = el.querySelector('input[name=q]');
-
+ const tabId = board.activeTabId || 'tab_main';
  const unlocked = board.unlockedToolsSet?.() ?? null;
- const rawCatalog = [
-  {
-   id: 'card:table',
-   title: '📊 Tabell-kort',
-   desc: 'Redigerbar tabell direkt på boardet med rader, kolumner och rubriker.',
-   kind: 'card',
-   cardKind: 'table'
+ return openMagicFinder({
+  mountEl: board.boardEl,
+  targetTool: 'whiteboard',
+  apiBase: `${board.server}/tools/live-studio`,
+  unlockedTools: unlocked,
+  getSourceDocs: () => {
+   const docs = [];
+   if (board.doc) docs.push({tool: 'whiteboard', roomId: board.boardId, title: board.doc.title, doc: board.doc});
+   const ev = new CustomEvent('studio-query-sources', {bubbles: true, composed: true, detail: {docs}});
+   board.dispatchEvent(ev);
+   return docs;
   },
-  {
-   id: 'card:checklist',
-   title: '☑ Checklista-kort',
-   desc: 'Interaktiv checklista (Enter skapar ny punkt, Backspace tar bort tom rad).',
-   kind: 'card',
-   cardKind: 'checklist'
-  },
-  {
-   id: 'tool:mindmap',
-   reqTool: 'mindmap',
-   title: 'Studio | Mind · Tankekarta',
-   desc: 'Samarbets-tankekarta med grenar, hopfällning & export till lappar.',
-   kind: 'tool',
-   tool: 'mindmap'
-  },
-  {
-   id: 'tool:pulse-word',
-   reqTool: 'live_pulse',
-   title: 'Studio | Pulse · Ordmoln',
-   desc: 'Realtids-ordmoln med animationer, ljud och direkt röstning.',
-   kind: 'tool',
-   tool: 'pulse',
-   pulseKind: 'wordcloud'
-  },
-  {
-   id: 'tool:pulse-poll',
-   reqTool: 'live_pulse',
-   title: 'Studio | Pulse · Omröstning',
-   desc: 'Snabb flervalsomröstning med levande staplar och duell-läge.',
-   kind: 'tool',
-   tool: 'pulse',
-   pulseKind: 'choice'
-  },
-  ...providers.map(p => ({
-   id: `ent:${p.type}`,
-   reqTool: p.type,
-   title: p.label,
-   desc: p.description || 'Värd-entitet',
-   kind: 'entity',
-   entityType: p.type,
-   visibility: p.visibility
-  }))
- ];
- const catalog = unlocked === null ? rawCatalog : rawCatalog.filter(item => !item.reqTool || unlocked.has(item.reqTool));
-
- const draw = () => {
-  const q = qInput.value.trim().toLowerCase();
-  const hits = q ? catalog.filter(c => c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q)) : catalog;
-  grid.innerHTML =
-   hits
-    .map(c => `<button type="button" class="inserter-card" data-pick="${esc(c.id)}"><b>${esc(c.title)}</b><small>${esc(c.desc)}</small></button>`)
-    .join('') || '<p class="muted small">Inga träffar.</p>';
- };
- draw();
- qInput.addEventListener('input', draw);
-
- grid.addEventListener('click', async e => {
-  const pickId = e.target.closest('[data-pick]')?.dataset.pick;
-  const item = catalog.find(c => c.id === pickId);
-  if (!item) return;
-  const center = board.viewCenter();
-  close();
-  if (item.kind === 'card') {
-   await board.createNote({x: center.x, y: center.y, kind: item.cardKind, edit: false});
-   return;
-  }
-  const tabId = board.activeTabId || 'tab_main';
-  if (item.kind === 'tool' && item.tool === 'mindmap') {
-   const created = board.createSubRoom
-    ? await board.createSubRoom('mindmap', {title: 'Studio | Mind'})
-    : await fetch(`${board.server}/api/mindmaps`, {
-       method: 'POST',
-       headers: {'content-type': 'application/json'},
-       body: JSON.stringify({title: 'Studio | Mind'})
-      })
-       .then(r => (r.ok ? r.json() : null))
-       .catch(() => null);
-   if (created?.id) {
-    const spot = findOpenSpot(board.doc, tabId, 760, 520, center);
-    await board.op({
-     type: 'embed.create',
-     id: newId('emb'),
-     kind: 'tool',
-     tool: 'mindmap',
-     roomId: created.id,
-     title: 'Studio | Mind',
-     tabId,
-     x: spot.x,
-     y: spot.y,
-     w: 760,
-     h: 520
-    });
+  onCreateTool: async item => {
+   const center = board.viewCenter();
+   if (item.kind === 'create-card') {
+    await board.createNote({x: center.x, y: center.y, kind: item.cardKind, edit: false});
+    return;
    }
-  } else if (item.kind === 'tool' && item.tool === 'pulse') {
-   const payload = {
-    title: item.pulseKind === 'choice' ? 'Studio | Pulse · Omröstning' : 'Studio | Pulse · Ordmoln',
-    prompt: item.pulseKind === 'choice' ? 'Vilket spår prioriterar vi?' : 'Vad är viktigast just nu?',
-    kind: item.pulseKind || 'wordcloud',
-    options: item.pulseKind === 'choice' ? ['Snabb vinst', 'Långsiktig arkitektur', 'Mer analys'] : []
-   };
-   const created = board.createSubRoom
-    ? await board.createSubRoom('pulse', payload)
-    : await fetch(`${board.server}/api/pulses`, {
-       method: 'POST',
-       headers: {'content-type': 'application/json'},
-       body: JSON.stringify(payload)
-      })
-       .then(r => (r.ok ? r.json() : null))
-       .catch(() => null);
-   if (created?.id) {
-    const spot = findOpenSpot(board.doc, tabId, 760, 520, center);
+   if (item.kind === 'create-tool' && item.tool === 'mindmap') {
+    const created = board.createSubRoom
+     ? await board.createSubRoom('mindmap', {title: 'Concept | Mind'})
+     : await fetch(`${board.server}/api/mindmaps`, {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({title: 'Concept | Mind'})
+       })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+    if (created?.id) {
+     const spot = findOpenSpot(board.doc, tabId, 760, 520, center);
+     await board.op({
+      type: 'embed.create',
+      id: newId('emb'),
+      kind: 'tool',
+      tool: 'mindmap',
+      roomId: created.id,
+      title: 'Concept | Mind',
+      tabId,
+      x: spot.x,
+      y: spot.y,
+      w: 760,
+      h: 520
+     });
+    }
+   } else if (item.kind === 'create-tool' && item.tool === 'pulse') {
+    const payload = {
+     title: item.pulseKind === 'choice' ? 'Concept | Pulse · Omröstning' : 'Concept | Pulse · Ordmoln',
+     prompt: item.pulseKind === 'choice' ? 'Vilket spår prioriterar vi?' : 'Vad är viktigast just nu?',
+     kind: item.pulseKind || 'wordcloud',
+     options: item.pulseKind === 'choice' ? ['Snabb vinst', 'Långsiktig arkitektur', 'Mer analys'] : []
+    };
+    const created = board.createSubRoom
+     ? await board.createSubRoom('pulse', payload)
+     : await fetch(`${board.server}/api/pulses`, {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify(payload)
+       })
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null);
+    if (created?.id) {
+     const spot = findOpenSpot(board.doc, tabId, 760, 520, center);
+     await board.op({
+      type: 'embed.create',
+      id: newId('emb'),
+      kind: 'tool',
+      tool: 'pulse',
+      roomId: created.id,
+      title: item.title,
+      tabId,
+      x: spot.x,
+      y: spot.y,
+      w: 760,
+      h: 520
+     });
+    }
+   } else if (item.kind === 'entity-provider') {
     await board.op({
      type: 'embed.create',
      id: newId('emb'),
-     kind: 'tool',
-     tool: 'pulse',
-     roomId: created.id,
+     kind: 'entity',
+     entityType: item.entityType,
+     tabId,
+     visibility: item.visibility || 'org',
      title: item.title,
-     tabId,
-     x: spot.x,
-     y: spot.y,
-     w: 760,
-     h: 520
+     snapshot: {summary: `${item.title} (${item.entityType})`, itemCount: 1},
+     x: Math.round(center.x - 200),
+     y: Math.round(center.y - 120),
+     w: 400,
+     h: 240
     });
    }
-  } else if (item.kind === 'entity') {
-   await board.op({
-    type: 'embed.create',
-    id: newId('emb'),
-    kind: 'entity',
-    entityType: item.entityType,
+  },
+  onInsert: async (prepared, mode) => {
+   const ops = transferItemsToTargetOps('whiteboard', prepared, {
+    targetDoc: board.doc,
     tabId,
-    visibility: item.visibility || 'org',
-    title: item.title,
-    snapshot: {summary: `${item.title} (${item.entityType})`, itemCount: 1},
-    x: Math.round(center.x - 200),
-    y: Math.round(center.y - 120),
-    w: 400,
-    h: 240
+    liveLink: mode === 'live'
    });
+   for (const op of ops) {
+    await board.op(op);
+   }
+   if (ops.length) toast(board.boardEl, `Infogade ${ops.length} objekt.`);
   }
  });
 }

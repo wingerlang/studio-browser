@@ -5,6 +5,8 @@
 // projectState / projectNote ger varje mottagare sin vy (dold text i tyst runda,
 // dolda picks i blindläge).
 
+import {clusterNotes, layoutClusters} from './cluster.mjs';
+
 /** @typedef {{id: string, name: string, role: 'admin' | 'member', color?: string}} Actor */
 /** @typedef {{id: string, name: string, at: number}} Claim */
 /** @typedef {{id: string, authorId: string, authorName: string, text: string, visibility: 'all' | 'author' | 'private', createdAt: number}} Comment */
@@ -45,7 +47,8 @@
  * }} BoardState
  */
 
-export const NOTE_KINDS = new Set(['note', 'ticket', 'heading', 'text', 'table', 'checklist']);
+export const NOTE_KINDS = new Set(['note', 'ticket', 'heading', 'text', 'table', 'checklist', 'shortcut', 'image', 'person', 'qr']);
+export const NOTE_SHAPES = new Set(['rect', 'cloud', 'diamond']);
 export const SECTION_LAYOUTS = new Set(['free', 'grid', 'compact']);
 export const BOARD_FONTS = new Set(['consid', 'sans', 'serif', 'mono', 'hand']);
 export const CARD_STYLES = new Set(['solid', 'striped', 'outline', 'glass', 'nordic']);
@@ -85,9 +88,11 @@ export function defaultSettings() {
   phase: null,
   spotlight: null,
   timePoll: null,
+  lastFx: null,
   frozen: false,
   maxNotesPerUser: 0,
   font: 'consid',
+  theme: null,
   anonymous: false,
   blurOthers: false,
   tabs: [{id: 'tab_main', title: 'Huvudvy'}]
@@ -138,7 +143,7 @@ function num(value, fallback, min = -LIMITS.coord, max = LIMITS.coord) {
 }
 
 function isColor(value) {
- return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+ return typeof value === 'string' && (/^#[0-9a-f]{6}$/i.test(value) || /^tone:[0-9]$/i.test(value));
 }
 
 function isId(value) {
@@ -267,19 +272,90 @@ function sanitizeLiveRef(raw) {
  };
 }
 
+function sanitizeShortcut(raw) {
+ if (!raw || typeof raw !== 'object') return null;
+ const targetTool = typeof raw.targetTool === 'string' ? raw.targetTool.slice(0, 32) : 'notes';
+ const targetRoomId = typeof raw.targetRoomId === 'string' ? raw.targetRoomId.slice(0, 80) : '';
+ const sliceId = typeof raw.sliceId === 'string' ? raw.sliceId.slice(0, 80) : '';
+ const label = clampText(safeStr(raw.label), 120);
+ return {targetTool, targetRoomId, sliceId, label};
+}
+
+function sanitizeImageUrl(raw) {
+ if (typeof raw !== 'string') return '';
+ const trimmed = raw.trim();
+ if (/^(https?:\/\/|\/|data:image\/)/i.test(trimmed)) return trimmed.slice(0, 1200000);
+ return '';
+}
+
+function sanitizeScreenPin(value) {
+ if (!value || typeof value !== 'object') return null;
+ return {
+  x: Math.round(num(value.x, 24, 0, 8000)),
+  y: Math.round(num(value.y, 72, 0, 8000)),
+  w: Math.round(num(value.w, 220, 80, LIMITS.size)),
+  h: Math.round(num(value.h, 160, 44, LIMITS.size))
+ };
+}
+
 function noteFromInput(state, input, actor, at) {
  const kind = NOTE_KINDS.has(input.kind) ? input.kind : 'note';
- const defaultW = kind === 'table' ? 440 : kind === 'checklist' ? 300 : kind === 'heading' ? 360 : kind === 'text' ? 280 : kind === 'ticket' ? 220 : 200;
- const defaultH = kind === 'table' ? 240 : kind === 'checklist' ? 230 : kind === 'heading' ? 60 : kind === 'text' ? 96 : kind === 'ticket' ? 140 : 150;
+ const defaultW =
+  kind === 'qr'
+   ? 210
+   : kind === 'table'
+     ? 440
+     : kind === 'checklist'
+       ? 300
+       : kind === 'image'
+         ? 280
+         : kind === 'person' || kind === 'shortcut'
+           ? 230
+           : kind === 'heading'
+             ? 360
+             : kind === 'text'
+               ? 280
+               : kind === 'ticket'
+                 ? 220
+                 : input.shape === 'cloud'
+                   ? 270
+                   : input.shape === 'diamond'
+                     ? 280
+                     : 200;
+ const defaultH =
+  kind === 'qr'
+   ? 250
+   : kind === 'table'
+     ? 240
+     : kind === 'checklist'
+       ? 230
+       : kind === 'image'
+         ? 220
+         : kind === 'person' || kind === 'shortcut'
+           ? 130
+           : kind === 'heading'
+             ? 60
+             : kind === 'text'
+               ? 96
+               : kind === 'ticket'
+                 ? 140
+                 : input.shape === 'cloud'
+                   ? 195
+                   : input.shape === 'diamond'
+                     ? 260
+                     : 150;
  const w = num(input.w, defaultW, 80, LIMITS.size);
  const h = num(input.h, defaultH, 44, LIMITS.size);
  const x = num(input.x, 0);
  const y = num(input.y, 0);
+ const screenPin = sanitizeScreenPin(input.screenPin);
  const assigned = colorFor(actor.id);
- const defaultColor = kind === 'heading' || kind === 'text' ? '#18181b' : assigned;
+ const defaultColor = kind === 'heading' || kind === 'text' ? '#18181b' : kind === 'qr' ? 'tone:0' : assigned;
  const color = state.settings.colorMode === 'assigned' && actor.role !== 'admin' ? assigned : isColor(input.color) ? input.color.toLowerCase() : defaultColor;
  const tableData = kind === 'table' ? sanitizeBoardTable(input.headers, input.rows) : null;
  const checklistItems = kind === 'checklist' ? sanitizeBoardChecklist(input.items ?? input.checklist) : null;
+ const imageUrl = kind === 'image' ? sanitizeImageUrl(input.imageUrl) : '';
+ const shortcut = kind === 'shortcut' ? sanitizeShortcut(input.shortcut) : null;
  const summaryText =
   kind === 'table'
    ? (tableData.rows || [])
@@ -301,15 +377,26 @@ function noteFromInput(state, input, actor, at) {
   text: clampText(summaryText, LIMITS.text),
   ...(tableData ? {headers: tableData.headers, rows: tableData.rows} : {}),
   ...(checklistItems ? {items: checklistItems} : {}),
+  ...(imageUrl ? {imageUrl} : {}),
+  ...(shortcut ? {shortcut} : {}),
+  ...(screenPin ? {screenPin} : {}),
+  ...(kind === 'person'
+   ? {
+      personName: clampText(safeStr(input.personName || input.title), 120),
+      personRole: clampText(safeStr(input.personRole), 120),
+      personEmail: clampText(safeStr(input.personEmail), 160)
+     }
+   : {}),
   color,
   x,
   y,
   w,
   h,
-  sectionId: sectionAt(state, x + w / 2, y + h / 2, input.tabId || 'tab_main'),
+  sectionId: screenPin ? null : sectionAt(state, x + w / 2, y + h / 2, input.tabId || 'tab_main'),
   authorId: actor.id,
   authorName: actor.name,
   coAuthors: [],
+  contributorIds: [actor.id],
   createdAt: at,
   updatedAt: at,
   claimedBy: null,
@@ -323,6 +410,7 @@ function noteFromInput(state, input, actor, at) {
   tags: Array.isArray(input.tags) ? input.tags.slice(0, LIMITS.tags).map(t => clampText(t, 40)) : [],
   font: BOARD_FONTS.has(input.font) ? input.font : null,
   cardStyle: CARD_STYLES.has(input.cardStyle) ? input.cardStyle : 'solid',
+  shape: NOTE_SHAPES.has(input.shape) ? input.shape : 'rect',
   collapsed: Boolean(input.collapsed),
   anonymous: Boolean(input.anonymous),
   ...(Number(input.pulseVotes) > 0 ? {pulseVotes: Math.round(Number(input.pulseVotes))} : {}),
@@ -359,6 +447,7 @@ function sectionFromInput(input, existing) {
   locked: input.locked !== undefined ? Boolean(input.locked) : base.locked,
   layout: SECTION_LAYOUTS.has(input.layout) ? input.layout : (base.layout ?? 'free'),
   autoGrow: input.autoGrow !== undefined ? Boolean(input.autoGrow) : Boolean(base.autoGrow),
+  stacked: input.stacked !== undefined ? Boolean(input.stacked) : Boolean(base.stacked),
   ...(isId(input.tabId) && input.tabId !== 'tab_main' ? {tabId: input.tabId} : base.tabId ? {tabId: base.tabId} : {})
  };
 }
@@ -419,10 +508,70 @@ export function arrangeSection(state, sectionId) {
  return {state: {...state, notes, sections}, touchedNotes, sectionChanged};
 }
 
+/** Flyttar underliggande kort nedåt när en instruktionslapp eller rubrik skapas rakt ovanpå dem. */
+export function pushDownUnderOverlay(state, overlayNote, gap = 16) {
+ if (!overlayNote) return {state, touchedNotes: [], sectionChanged: false};
+ const oLeft = overlayNote.x;
+ const oRight = overlayNote.x + (overlayNote.w ?? 200);
+ const oTop = overlayNote.y;
+ const oBottom = overlayNote.y + (overlayNote.h ?? 110);
+ const tabId = overlayNote.tabId || 'tab_main';
+ const secId = overlayNote.sectionId || null;
+
+ const candidates = Object.values(state.notes)
+  .filter(n => n.id !== overlayNote.id && !n.pinned && (n.tabId || 'tab_main') === tabId && (!secId || n.sectionId === secId))
+  .sort((a, b) => a.y - b.y || a.x - b.x);
+
+ const notes = {...state.notes};
+ const touchedNotes = [];
+ const pushedBoxes = [{x: oLeft, y: oTop, w: overlayNote.w ?? 200, h: overlayNote.h ?? 110, bottom: oBottom}];
+
+ for (const cand of candidates) {
+  const nw = cand.w ?? 200;
+  const nh = cand.h ?? 140;
+  let curY = cand.y;
+  let moved = false;
+  for (const blocker of pushedBoxes) {
+   const hOverlap = cand.x < blocker.x + blocker.w - 4 && cand.x + nw > blocker.x + 4;
+   const vOverlap = curY < blocker.bottom + gap - 1 && curY + nh > blocker.y;
+   if (hOverlap && vOverlap) {
+    curY = Math.round(blocker.bottom + gap);
+    moved = true;
+   }
+  }
+  if (moved && curY !== cand.y) {
+   notes[cand.id] = {...cand, y: curY};
+   touchedNotes.push(cand.id);
+   pushedBoxes.push({x: cand.x, y: curY, w: nw, h: nh, bottom: curY + nh});
+  }
+ }
+
+ if (!touchedNotes.length) return {state, touchedNotes: [], sectionChanged: false};
+ let nextState = {...state, notes};
+ let sectionChanged = false;
+ if (secId && nextState.sections[secId]?.autoGrow) {
+  const sec = nextState.sections[secId];
+  let maxB = sec.y + sec.h;
+  for (const id of touchedNotes) {
+   const nn = nextState.notes[id];
+   if (nn.y + nn.h + 28 > maxB) maxB = nn.y + nn.h + 28;
+  }
+  if (maxB - sec.y > sec.h) {
+   nextState = {...nextState, sections: {...nextState.sections, [secId]: {...sec, h: Math.round(maxB - sec.y)}}};
+   sectionChanged = true;
+  }
+ }
+ return {state: nextState, touchedNotes, sectionChanged};
+}
+
 /** Räkna om sektionstillhörighet för alla lappar (efter att en sektion flyttats eller tagits bort). */
 function resection(state) {
  const notes = {};
  for (const n of Object.values(state.notes)) {
+  if (n.screenPin) {
+   notes[n.id] = n.sectionId ? {...n, sectionId: null} : n;
+   continue;
+  }
   const sectionId = sectionAt(state, n.x + n.w / 2, n.y + n.h / 2, n.tabId || 'tab_main');
   notes[n.id] = sectionId === n.sectionId ? n : {...n, sectionId};
  }
@@ -453,6 +602,7 @@ const SETTINGS_SCHEMA = {
  frozen: Boolean,
  maxNotesPerUser: v => num(v, 0, 0, 999),
  font: v => (BOARD_FONTS.has(v) ? v : undefined),
+ theme: v => (v === null ? null : typeof v === 'string' && v.trim() ? clampText(v.trim().toLowerCase(), 40) : undefined),
  anonymous: Boolean,
  blurOthers: Boolean
 };
@@ -478,14 +628,22 @@ const OPS = {
   const section = note.sectionId ? state.sections[note.sectionId] : null;
   if (section?.locked && actor.role !== 'admin') return fail(`Sektionen ”${section.title}” är låst.`);
   let next = withNote(state, note);
+  let pushedNotes = [];
+  let pushedSecChanged = false;
+  if (note.pinned || (note.kind === 'heading' && op.pushDown !== false)) {
+   const pushed = pushDownUnderOverlay(next, note);
+   next = pushed.state;
+   pushedNotes = pushed.touchedNotes;
+   pushedSecChanged = pushed.sectionChanged;
+  }
   const arranged = arrangeSection(next, note.sectionId);
   next = arranged.state;
   return {
    ok: true,
    state: next,
    touched: {
-    notes: [...new Set([note.id, ...arranged.touchedNotes])],
-    ...(arranged.sectionChanged && note.sectionId ? {sections: [note.sectionId]} : {})
+    notes: [...new Set([note.id, ...pushedNotes, ...arranged.touchedNotes])],
+    ...((arranged.sectionChanged || pushedSecChanged) && note.sectionId ? {sections: [note.sectionId]} : {})
    }
   };
  },
@@ -539,11 +697,30 @@ const OPS = {
   if (p.tags !== undefined && Array.isArray(p.tags)) next.tags = p.tags.slice(0, LIMITS.tags).map(t => clampText(t, 40));
   if (p.font !== undefined) next.font = BOARD_FONTS.has(p.font) ? p.font : null;
   if (p.cardStyle !== undefined && CARD_STYLES.has(p.cardStyle)) next.cardStyle = p.cardStyle;
+  if (p.shape !== undefined && NOTE_SHAPES.has(p.shape)) next.shape = p.shape;
   if (p.collapsed !== undefined) next.collapsed = Boolean(p.collapsed);
   if (p.anonymous !== undefined) next.anonymous = Boolean(p.anonymous);
   if (p.pinned !== undefined && actor.role === 'admin') next.pinned = Boolean(p.pinned);
-  const moved = p.x !== undefined || p.y !== undefined || p.w !== undefined || p.h !== undefined;
-  if (moved) {
+  if ('screenPin' in p) next.screenPin = sanitizeScreenPin(p.screenPin);
+  const contentTouched =
+   p.title !== undefined ||
+   p.text !== undefined ||
+   p.items !== undefined ||
+   p.checklist !== undefined ||
+   p.headers !== undefined ||
+   p.rows !== undefined ||
+   p.kind !== undefined ||
+   p.tags !== undefined;
+  if (contentTouched && actor?.id) {
+   next.contributorIds = [...new Set([...(Array.isArray(note.contributorIds) ? note.contributorIds : [note.authorId].filter(Boolean)), actor.id])];
+   if (actor.name && actor.name !== next.authorName) {
+    next.coAuthors = [...new Set([...(Array.isArray(note.coAuthors) ? note.coAuthors : []), actor.name])];
+   }
+  }
+  const moved = p.x !== undefined || p.y !== undefined || p.w !== undefined || p.h !== undefined || 'screenPin' in p;
+  if (next.screenPin) {
+   next.sectionId = null;
+  } else if (moved) {
    next.sectionId = sectionAt(state, next.x + next.w / 2, next.y + next.h / 2, next.tabId || 'tab_main');
    const target = next.sectionId ? state.sections[next.sectionId] : null;
    if (target?.locked && actor.role !== 'admin' && next.sectionId !== note.sectionId) return fail(`Sektionen ”${target.title}” är låst.`);
@@ -830,8 +1007,9 @@ const OPS = {
   next = resection(next);
   const connectors = {...(state.connectors ?? {})};
   const removedConnectors = [];
+  const stillExists = id => Boolean(next.notes[id] || next.sections[id] || next.embeds?.[id] || next.checkins?.[id]);
   for (const c of Object.values(connectors)) {
-   if (c.fromId === op.id || c.toId === op.id || (!next.notes[c.fromId] && !next.sections[c.fromId]) || (!next.notes[c.toId] && !next.sections[c.toId])) {
+   if (c.fromId === op.id || c.toId === op.id || !stillExists(c.fromId) || !stillExists(c.toId)) {
     delete connectors[c.id];
     removedConnectors.push(c.id);
    }
@@ -851,7 +1029,7 @@ const OPS = {
   if (state.closedAt) return fail('Boardet är stängt.');
   if (actor.role !== 'admin' && state.settings.frozen) return fail('Facilitatorn har frusit boardet.');
   if (Object.keys(existing).length >= LIMITS.connectors) return fail('För många kopplingar.');
-  const exists = id => Boolean(state.notes[id] || state.sections[id]);
+  const exists = id => Boolean(state.notes[id] || state.sections[id] || state.embeds?.[id] || state.checkins?.[id]);
   if (!isId(op.fromId) || !isId(op.toId) || op.fromId === op.toId || !exists(op.fromId) || !exists(op.toId)) {
    return fail('Välj två olika objekt att koppla ihop.');
   }
@@ -1056,12 +1234,52 @@ const OPS = {
   return {ok: true, state: next, touched: {notes: [...new Set([...touched, ...changedNotes(state, next)])], clusters: true}};
  },
 
- // Magnetsortering räknas fram i servern (expand) och blir notes.arrange.
- // Här finns bara den lokala kontrollen så att klienten kan ge snabb återkoppling.
- 'magnet.run'(state, _op, actor) {
+ // Magnetsortering räknas fram både här (optimistiskt/värdadaptrar) och via serverns expand.
+ 'magnet.run'(state, op, actor, at) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan använda magneterna.');
   if (state.settings.ghost) return fail('Avslöja lapparna innan du sorterar.');
-  return {ok: true, state, touched: {}};
+  const movable = Object.values(state.notes).filter(n => !n.pinned && !n.screenPin && n.kind !== 'heading' && n.kind !== 'text' && String(n.text ?? '').trim());
+  const groups = op.sectionId ? [op.sectionId] : [...new Set(movable.map(n => n.sectionId))];
+  let nextState = state;
+  const moves = [];
+  const placed = [];
+  const sectionsAll = Object.values(state.sections);
+  const touchedSections = [];
+  for (const sectionId of groups) {
+   const scope = movable.filter(n => n.sectionId === sectionId).slice(0, 800);
+   if (scope.length < 2) continue;
+   const section = sectionId ? nextState.sections[sectionId] : null;
+   const area = section
+    ? {x: section.x + 24, y: section.y + 72, width: section.w - 48}
+    : sectionsAll.length
+      ? {
+         x: Math.max(...sectionsAll.map(sec => sec.x + sec.w)) + 160,
+         y: Math.min(...sectionsAll.map(sec => sec.y)),
+         width: Math.max(900, Math.sqrt(scope.length) * 480)
+        }
+      : {x: Math.min(...scope.map(n => n.x)), y: Math.min(...scope.map(n => n.y)), width: Math.max(1600, Math.sqrt(scope.length) * 520)};
+   const layout = layoutClusters(scope, clusterNotes(scope, {threshold: op.threshold ?? 0.1}), area);
+   moves.push(...layout.moves.map(m => ({...m, cluster: `${sectionId ?? 'free'}-${m.cluster}`})));
+   placed.push(...layout.clusters.map(c => ({...c, id: `${sectionId ?? 'free'}-${c.id}`})));
+   if (section && layout.height + 96 > section.h) {
+    nextState = {
+     ...nextState,
+     sections: {...nextState.sections, [section.id]: {...section, h: num(layout.height + 120, section.h, 120, LIMITS.coord)}}
+    };
+    touchedSections.push(section.id);
+   }
+  }
+  if (!moves.length) return {ok: true, state, touched: {}};
+  const arranged = OPS['notes.arrange'](nextState, {moves, clusters: placed}, actor, at);
+  if (!arranged.ok) return arranged;
+  return {
+   ok: true,
+   state: arranged.state,
+   touched: {
+    ...arranged.touched,
+    ...(touchedSections.length ? {sections: [...new Set([...(arranged.touched?.sections ?? []), ...touchedSections])]} : {})
+   }
+  };
  },
 
  'clusters.clear'(state, _op, actor) {
@@ -1344,7 +1562,7 @@ const OPS = {
   return {ok: true, state: {...state, settings: {...state.settings, tabs}}, touched: {all: true}};
  },
 
- 'tab.merge'(state, op, actor) {
+ 'tab.merge'(state, op, actor, at = Date.now()) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan merga flikar.');
   const tabs = Array.isArray(state.settings?.tabs) && state.settings.tabs.length ? [...state.settings.tabs] : [{id: 'tab_main', title: 'Huvudvy'}];
   const targetId = isId(op.targetTabId) && tabs.some(t => t.id === op.targetTabId) ? op.targetTabId : tabs[0].id;
@@ -1359,6 +1577,7 @@ const OPS = {
   const embeds = {...(state.embeds ?? {})};
   const checkins = {...(state.checkins ?? {})};
   const targetProp = targetId === 'tab_main' ? undefined : targetId;
+  const mergedAt = Number(at) || Date.now();
 
   const targetBoxes = [
    ...Object.values(sections),
@@ -1372,6 +1591,7 @@ const OPS = {
 
   for (const sid of sourceIds) {
    const tabMeta = tabs.find(t => t.id === sid);
+   const mergedFromTab = tabMeta?.title || 'Gruppflik';
    const srcSections = Object.values(sections).filter(s => (s.tabId || 'tab_main') === sid);
    const srcNotes = Object.values(notes).filter(n => (n.tabId || 'tab_main') === sid);
    const srcEmbeds = Object.values(embeds).filter(e => (e.tabId || 'tab_main') === sid);
@@ -1385,25 +1605,25 @@ const OPS = {
    const dy = baseY - srcMinY;
 
    for (const s of srcSections) {
-    const moved = {...s, x: Math.round(s.x + dx), y: Math.round(s.y + dy)};
+    const moved = {...s, x: Math.round(s.x + dx), y: Math.round(s.y + dy), mergedFromTab, mergedAt};
     if (targetProp) moved.tabId = targetProp;
     else delete moved.tabId;
     sections[s.id] = moved;
    }
    for (const e of srcEmbeds) {
-    const moved = {...e, x: Math.round(e.x + dx), y: Math.round(e.y + dy)};
+    const moved = {...e, x: Math.round(e.x + dx), y: Math.round(e.y + dy), mergedFromTab, mergedAt};
     if (targetProp) moved.tabId = targetProp;
     else delete moved.tabId;
     embeds[e.id] = moved;
    }
    for (const c of srcCheckins) {
-    const moved = {...c, x: Math.round(c.x + dx), y: Math.round(c.y + dy)};
+    const moved = {...c, x: Math.round(c.x + dx), y: Math.round(c.y + dy), mergedFromTab, mergedAt};
     if (targetProp) moved.tabId = targetProp;
     else delete moved.tabId;
     checkins[c.id] = moved;
    }
    for (const n of srcNotes) {
-    const moved = {...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy)};
+    const moved = {...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy), mergedFromTab, mergedAt};
     if (targetProp) moved.tabId = targetProp;
     else delete moved.tabId;
     notes[n.id] = moved;
@@ -1427,6 +1647,8 @@ const OPS = {
      locked: false,
      layout: 'grid',
      autoGrow: true,
+     mergedFromTab,
+     mergedAt,
      ...(targetProp ? {tabId: targetProp} : {})
     };
     for (const ln of looseNotes) {
@@ -1504,76 +1726,187 @@ const OPS = {
   if (state.closedAt && actor.role !== 'admin') return fail('Boardet är stängt.');
   const tabId = isId(op.tabId) ? op.tabId : null;
   const inTab = item => !tabId || (item?.tabId || 'tab_main') === tabId;
-  const anchors = Object.values(state.sections).filter(inTab);
-  const pool = anchors.length
-   ? anchors
-   : [...Object.values(state.notes).filter(inTab), ...Object.values(state.embeds ?? {}).filter(inTab), ...Object.values(state.checkins ?? {}).filter(inTab)];
-  if (!pool.length) return {ok: true, state, touched: {}};
-  const xs = pool.map(i => i.x + (i.w ?? 200) / 2).sort((a, b) => a - b);
-  const ys = pool.map(i => i.y + (i.h ?? 150) / 2).sort((a, b) => a - b);
+  const tabSections = Object.values(state.sections).filter(inTab);
+  const looseNotes = Object.values(state.notes).filter(n => inTab(n) && !n.sectionId && !n.screenPin);
+  const tabEmbeds = Object.values(state.embeds ?? {}).filter(inTab);
+  const tabCheckins = Object.values(state.checkins ?? {}).filter(inTab);
+  const anchors = tabSections.length ? tabSections : [...looseNotes, ...tabEmbeds, ...tabCheckins];
+  if (!anchors.length) return {ok: true, state, touched: {}};
+  const xs = anchors.map(i => i.x + (i.w ?? 200) / 2).sort((a, b) => a - b);
+  const ys = anchors.map(i => i.y + (i.h ?? 150) / 2).sort((a, b) => a - b);
   const cx = xs[Math.floor(xs.length / 2)];
   const cy = ys[Math.floor(ys.length / 2)];
   const maxDist = num(op.maxDist, 900, 250, 5000);
-  const near = pool.filter(i => Math.hypot(i.x + (i.w ?? 200) / 2 - cx, i.y + (i.h ?? 150) / 2 - cy) <= maxDist);
-  const baseMinX = near.length ? Math.min(...near.map(i => i.x)) : cx - 300;
-  const baseMaxY = near.length ? Math.max(...near.map(i => i.y + (i.h ?? 150))) : cy;
-  let cursorX = Math.round(baseMinX);
-  let cursorY = Math.round(baseMaxY + 56);
-  let rowH = 0;
-  const maxRowW = 1200;
-  const place = item => {
-   const w = item.w ?? 200;
-   const h = item.h ?? 150;
-   if (cursorX > baseMinX && cursorX - baseMinX + w > maxRowW) {
-    cursorX = Math.round(baseMinX);
-    cursorY += rowH + 24;
-    rowH = 0;
-   }
-   const nextItem = {...item, x: cursorX, y: cursorY};
-   cursorX += w + 24;
-   rowH = Math.max(rowH, h);
-   return nextItem;
-  };
+  const distCenter = item => Math.hypot(item.x + (item.w ?? 200) / 2 - cx, item.y + (item.h ?? 150) / 2 - cy);
+  const isNear = item => distCenter(item) <= maxDist;
+  const readingOrder = (a, b) => Math.round(a.y / 220) - Math.round(b.y / 220) || a.x - b.x || a.y - b.y;
+
+  const nearAll = [...tabSections.filter(isNear), ...looseNotes.filter(isNear), ...tabEmbeds.filter(isNear), ...tabCheckins.filter(isNear)];
+  const farSections = tabSections.filter(s => !isNear(s)).sort(readingOrder);
+  const farNotes = looseNotes.filter(n => !isNear(n)).sort(readingOrder);
+  const farEmbeds = tabEmbeds.filter(e => !isNear(e)).sort(readingOrder);
+  const farCheckins = tabCheckins.filter(c => !isNear(c)).sort(readingOrder);
+  const farAll = [...farSections, ...farNotes, ...farEmbeds, ...farCheckins];
+  if (!farAll.length) return {ok: true, state, touched: {}};
+
+  const gap = 24;
   const notes = {...state.notes};
   const sections = {...state.sections};
   const embeds = {...(state.embeds ?? {})};
   const checkins = {...(state.checkins ?? {})};
-  let changed = false;
-  for (const s of Object.values(sections)) {
-   if (!inTab(s)) continue;
-   if (Math.hypot(s.x + s.w / 2 - cx, s.y + s.h / 2 - cy) > maxDist) {
-    const dx = cursorX - s.x;
-    const dy = cursorY - s.y;
-    sections[s.id] = place(s);
-    for (const n of Object.values(notes)) {
-     if (n.sectionId === s.id) notes[n.id] = {...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy)};
+
+  const applySectionMove = (s, nx, ny) => {
+   const dx = nx - s.x;
+   const dy = ny - s.y;
+   sections[s.id] = {...s, x: nx, y: ny};
+   for (const n of Object.values(notes)) {
+    if (n.sectionId === s.id) notes[n.id] = {...n, x: Math.round(n.x + dx), y: Math.round(n.y + dy)};
+   }
+  };
+
+  // Om allt ligger utspritt (ingen tydlig kärna): packa i ordnat rutnät i läsordning utan att byta plats.
+  if (nearAll.length <= 1) {
+   const ordered = [
+    ...tabSections.map(item => ({kind: 'section', item})),
+    ...looseNotes.map(item => ({kind: 'note', item})),
+    ...tabEmbeds.map(item => ({kind: 'embed', item})),
+    ...tabCheckins.map(item => ({kind: 'checkin', item}))
+   ].sort((a, b) => readingOrder(a.item, b.item));
+   const cols = Math.max(1, Math.min(ordered.length, Math.ceil(Math.sqrt(ordered.length))));
+   const rows = Math.ceil(ordered.length / cols);
+   const colWidths = Array.from({length: cols}, (_, cIdx) => {
+    let wMax = 200;
+    for (let rIdx = 0; rIdx < rows; rIdx++) {
+     const entry = ordered[rIdx * cols + cIdx];
+     if (entry) wMax = Math.max(wMax, entry.item.w ?? 200);
     }
-    changed = true;
+    return wMax;
+   });
+   const rowHeights = Array.from({length: rows}, (_, rIdx) => {
+    let hMax = 150;
+    for (let cIdx = 0; cIdx < cols; cIdx++) {
+     const entry = ordered[rIdx * cols + cIdx];
+     if (entry) hMax = Math.max(hMax, entry.item.h ?? 150);
+    }
+    return hMax;
+   });
+   const totalW = colWidths.reduce((s, w) => s + w, 0) + gap * Math.max(0, cols - 1);
+   const totalH = rowHeights.reduce((s, h) => s + h, 0) + gap * Math.max(0, rows - 1);
+   const startX = Math.round(cx - totalW / 2);
+   const startY = Math.round(cy - totalH / 2);
+   const colXs = [];
+   let accX = startX;
+   for (const w of colWidths) {
+    colXs.push(accX);
+    accX += w + gap;
    }
-  }
-  for (const n of Object.values(notes)) {
-   if (!inTab(n) || n.sectionId) continue;
-   if (Math.hypot(n.x + n.w / 2 - cx, n.y + n.h / 2 - cy) > maxDist) {
-    notes[n.id] = place(n);
-    changed = true;
+   const rowYs = [];
+   let accY = startY;
+   for (const h of rowHeights) {
+    rowYs.push(accY);
+    accY += h + gap;
    }
+   ordered.forEach((entry, idx) => {
+    const rIdx = Math.floor(idx / cols);
+    const cIdx = idx % cols;
+    const nx = colXs[cIdx];
+    const ny = rowYs[rIdx];
+    if (entry.kind === 'section') applySectionMove(entry.item, nx, ny);
+    else if (entry.kind === 'note') notes[entry.item.id] = {...entry.item, x: nx, y: ny};
+    else if (entry.kind === 'embed') embeds[entry.item.id] = {...entry.item, x: nx, y: ny};
+    else checkins[entry.item.id] = {...entry.item, x: nx, y: ny};
+   });
+   return {ok: true, state: {...state, sections, notes, embeds, checkins}, touched: {all: true}};
   }
-  for (const e of Object.values(embeds)) {
-   if (!inTab(e)) continue;
-   if (Math.hypot(e.x + e.w / 2 - cx, e.y + e.h / 2 - cy) > maxDist) {
-    embeds[e.id] = place(e);
-    changed = true;
+
+  // Annars: dra yttre objekt inåt från deras egen riktning närmast kärnan, sorterat närmast först.
+  const occupied = nearAll.map(i => ({x: i.x, y: i.y, w: i.w ?? 200, h: i.h ?? 150}));
+  const overlapsAny = (x, y, w, h) => occupied.some(b => x < b.x + b.w + gap && x + w + gap > b.x && y < b.y + b.h + gap && y + h + gap > b.y);
+
+  const placeOrdered = item => {
+   const w = item.w ?? 200;
+   const h = item.h ?? 150;
+   const origDx = item.x + w / 2 - cx;
+   const origDy = item.y + h / 2 - cy;
+   const origLen = Math.hypot(origDx, origDy) || 1;
+   const dirX = origDx / origLen;
+   const dirY = origDy / origLen;
+   const candXs = [...new Set(occupied.flatMap(b => [Math.round(b.x), Math.round(b.x + b.w + gap), Math.round(b.x - w - gap)]))].sort((a, b) => a - b);
+   const candYs = [...new Set(occupied.flatMap(b => [Math.round(b.y), Math.round(b.y + b.h + gap), Math.round(b.y - h - gap)]))].sort((a, b) => a - b);
+
+   let best = null;
+   let bestScore = Infinity;
+   for (const cyCand of candYs) {
+    for (const cxCand of candXs) {
+     if (overlapsAny(cxCand, cyCand, w, h)) continue;
+     const dx = cxCand + w / 2 - cx;
+     const dy = cyCand + h / 2 - cy;
+     const candLen = Math.hypot(dx, dy) || 1;
+     const dot = (dx * dirX + dy * dirY) / candLen;
+     const dirPenalty = (1 - dot) * 240;
+     const score = Math.hypot(dx * 0.85, dy * 1.05) + dirPenalty;
+     if (score < bestScore) {
+      bestScore = score;
+      best = {x: cxCand, y: cyCand};
+     }
+    }
    }
-  }
-  for (const c of Object.values(checkins)) {
-   if (!inTab(c)) continue;
-   if (Math.hypot(c.x + c.w / 2 - cx, c.y + c.h / 2 - cy) > maxDist) {
-    checkins[c.id] = place(c);
-    changed = true;
+   if (!best) {
+    const minX = occupied.length ? Math.min(...occupied.map(b => b.x)) : Math.round(cx - w / 2);
+    const bottom = occupied.length ? Math.max(...occupied.map(b => b.y + b.h + gap)) : Math.round(cy);
+    best = {x: Math.round(minX), y: Math.round(bottom)};
    }
+   occupied.push({x: best.x, y: best.y, w, h});
+   return {x: best.x, y: best.y};
+  };
+
+  const taggedFar = [
+   ...farSections.map(item => ({kind: 'section', item})),
+   ...farNotes.map(item => ({kind: 'note', item})),
+   ...farEmbeds.map(item => ({kind: 'embed', item})),
+   ...farCheckins.map(item => ({kind: 'checkin', item}))
+  ].sort((a, b) => distCenter(a.item) - distCenter(b.item) || readingOrder(a.item, b.item));
+
+  for (const entry of taggedFar) {
+   const pos = placeOrdered(entry.item);
+   if (entry.kind === 'section') applySectionMove(entry.item, pos.x, pos.y);
+   else if (entry.kind === 'note') notes[entry.item.id] = {...entry.item, x: pos.x, y: pos.y};
+   else if (entry.kind === 'embed') embeds[entry.item.id] = {...entry.item, x: pos.x, y: pos.y};
+   else checkins[entry.item.id] = {...entry.item, x: pos.x, y: pos.y};
   }
-  if (!changed) return {ok: true, state, touched: {}};
   return {ok: true, state: {...state, sections, notes, embeds, checkins}, touched: {all: true}};
+ },
+
+ 'fx.trigger'(state, op, actor, at) {
+  const allowedKinds = new Set(['celebrate', 'summon', 'burst', 'highfive']);
+  if (!allowedKinds.has(op.kind)) return fail('Ogiltig effekt.');
+  if ((op.kind === 'celebrate' || op.kind === 'summon') && actor.role !== 'admin') {
+   return fail('Bara facilitatorn kan trigga den effekten.');
+  }
+  const fxId = isId(op.id) ? op.id : newId('fx');
+  let cleanData = null;
+  if (op.data && typeof op.data === 'object') {
+   cleanData = {};
+   if (typeof op.data.id === 'string' && isId(op.data.id)) cleanData.id = op.data.id;
+   if (typeof op.data.emoji === 'string') cleanData.emoji = clampText(op.data.emoji, 16);
+   if (op.data.count !== undefined) cleanData.count = num(op.data.count, 6, 1, 120);
+   if (op.data.x !== undefined) cleanData.x = num(op.data.x, 0, -LIMITS.coord, LIMITS.coord);
+   if (op.data.y !== undefined) cleanData.y = num(op.data.y, 0, -LIMITS.coord, LIMITS.coord);
+   if (op.data.z !== undefined) {
+    const zVal = Number(op.data.z);
+    cleanData.z = Number.isFinite(zVal) ? Math.round(Math.max(0.1, Math.min(4, zVal)) * 100) / 100 : 1;
+   }
+   if (typeof op.data.to === 'number' && Number.isFinite(op.data.to)) cleanData.to = op.data.to;
+  }
+  const lastFx = {
+   id: fxId,
+   kind: op.kind,
+   by: actor.id,
+   byName: actor.name,
+   at,
+   ...(cleanData && Object.keys(cleanData).length ? {data: cleanData} : {})
+  };
+  return {ok: true, state: {...state, settings: {...state.settings, lastFx}}, touched: {settings: true}};
  }
 };
 
@@ -1601,7 +1934,7 @@ export function hasScatteredItems(state, tabId = 'tab_main', maxDist = 900) {
  const pool = anchors.length
   ? anchors
   : [
-     ...Object.values(state.notes ?? {}).filter(inTab),
+     ...Object.values(state.notes ?? {}).filter(n => inTab(n) && !n.screenPin),
      ...Object.values(state.embeds ?? {}).filter(inTab),
      ...Object.values(state.checkins ?? {}).filter(inTab)
     ];
@@ -1613,7 +1946,7 @@ export function hasScatteredItems(state, tabId = 'tab_main', maxDist = 900) {
  const check = item => Math.hypot(item.x + (item.w ?? 200) / 2 - cx, item.y + (item.h ?? 150) / 2 - cy) > maxDist;
  return (
   Object.values(state.sections ?? {}).some(i => inTab(i) && check(i)) ||
-  Object.values(state.notes ?? {}).some(i => inTab(i) && !i.sectionId && check(i)) ||
+  Object.values(state.notes ?? {}).some(i => inTab(i) && !i.sectionId && !i.screenPin && check(i)) ||
   Object.values(state.embeds ?? {}).some(i => inTab(i) && check(i)) ||
   Object.values(state.checkins ?? {}).some(i => inTab(i) && check(i))
  );
@@ -1715,6 +2048,15 @@ export function projectNote(note, viewerId, settings) {
    points: ownPts ? {[viewerId]: ownPts} : {}
   };
  }
+ if (settings.anonymous || note.anonymous) {
+  out = {
+   ...out,
+   authorName: out.authorId === viewerId && !settings.anonymous ? out.authorName : 'Anonym',
+   coAuthors: [],
+   claimedBy: out.claimedBy ? {...out.claimedBy, name: out.claimedBy.id === viewerId && !settings.anonymous ? out.claimedBy.name : 'Anonym'} : null,
+   comments: (out.comments ?? []).map(c => ({...c, authorName: c.authorId === viewerId && !settings.anonymous ? c.authorName : 'Anonym'}))
+  };
+ }
  return out;
 }
 
@@ -1736,12 +2078,12 @@ export function projectEmbed(embed, viewerId) {
 
 /** Behöver tillståndet projiceras per mottagare? (Annars kan samma meddelande sändas till alla.) */
 export function needsProjection(state) {
- if (state.settings.picksHidden) return true;
+ if (state.settings.picksHidden || state.settings.anonymous) return true;
  for (const e of Object.values(state.embeds ?? {})) {
   if (e.visibility === 'org') return true;
  }
  for (const n of Object.values(state.notes)) {
-  if (n.hidden) return true;
+  if (n.hidden || n.anonymous) return true;
   if (n.comments?.some(c => c.visibility !== 'all')) return true;
  }
  return false;
@@ -1754,7 +2096,10 @@ export function projectState(state, viewerId) {
  for (const n of Object.values(state.notes)) notes[n.id] = projectNote(n, viewerId, state.settings);
  const embeds = {};
  for (const e of Object.values(state.embeds ?? {})) embeds[e.id] = projectEmbed(e, viewerId);
- return {...state, notes, embeds};
+ const people = state.settings.anonymous
+  ? Object.fromEntries(Object.entries(state.people ?? {}).map(([pid, p]) => [pid, {...p, name: 'Anonym'}]))
+  : state.people;
+ return {...state, notes, embeds, people};
 }
 
 /** Bygg en patch (ändrade entiteter) som klienter kan applicera utan reducer. */

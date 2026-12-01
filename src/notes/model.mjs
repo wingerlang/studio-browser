@@ -7,8 +7,8 @@ export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'table', 
 
 export function createNotesState({
  id = `n_${Date.now().toString(36)}`,
- title = 'Studio Notes',
- theme = 'aurora',
+ title = 'Concept | Notes',
+ theme = 'space',
  watermark = null,
  viewMode = 'keep',
  template = 'blank'
@@ -36,7 +36,7 @@ export function createNotesState({
  };
 
  if (template === 'meeting_notes') {
-  base.title = title === 'Studio Notes' ? 'Mötesanteckningar' : title;
+  base.title = title === 'Concept | Notes' ? 'Mötesanteckningar' : title;
   base.viewMode = 'notebook';
   base.sections[sec2Id] = {id: sec2Id, title: 'Beslut & Action', color: '#b2f2bb', order: 1, createdAt: now + 1};
   const p1 = 'page_agenda';
@@ -51,7 +51,7 @@ export function createNotesState({
    archived: false,
    order: 0,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now,
    updatedAt: now,
    blocks: [
@@ -78,7 +78,7 @@ export function createNotesState({
    archived: false,
    order: 1,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now + 2,
    updatedAt: now + 2,
    blocks: [
@@ -88,7 +88,7 @@ export function createNotesState({
      kind: 'table',
      headers: ['Beslut', 'Ägare', 'Status'],
      rows: [
-      ['Lansera Studio-sviten', 'Produktteamet', 'Pågår'],
+      ['Lansera Concept-sviten', 'Produktteamet', 'Pågår'],
       ['Pilot med kundgrupp', 'Facilitator', 'Planerad']
      ]
     }
@@ -96,7 +96,7 @@ export function createNotesState({
   };
   base.activePageId = p1;
  } else if (template === 'project_keep') {
-  base.title = title === 'Studio Notes' ? 'Idékort & Sprint' : title;
+  base.title = title === 'Concept | Notes' ? 'Idékort & Sprint' : title;
   base.viewMode = 'keep';
   const p1 = 'page_ideas';
   const p2 = 'page_tasks';
@@ -111,7 +111,7 @@ export function createNotesState({
    archived: false,
    order: 0,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now,
    updatedAt: now,
    blocks: [
@@ -129,7 +129,7 @@ export function createNotesState({
    archived: false,
    order: 1,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now + 1,
    updatedAt: now + 1,
    blocks: [
@@ -154,7 +154,7 @@ export function createNotesState({
    archived: false,
    order: 2,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now + 2,
    updatedAt: now + 2,
    blocks: [{id: 'blk_k4', kind: 'paragraph', text: 'Användare älskar att kunna gå från stödord till färdiga slides utan copy-paste.'}]
@@ -173,7 +173,7 @@ export function createNotesState({
    archived: false,
    order: 0,
    authorId: 'sys',
-   authorName: 'Studio',
+   authorName: 'Concept',
    createdAt: now,
    updatedAt: now,
    blocks: [{id: 'blk_start', kind: 'paragraph', text: ''}]
@@ -434,7 +434,8 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
 
   // Blocks inside a page
   case 'block:add': {
-   const page = next.pages?.[op.pageId];
+   const targetPageId = op.pageId || next.activePageId || Object.keys(next.pages || {})[0];
+   const page = targetPageId ? next.pages?.[targetPageId] : null;
    if (!page || !canEditNotes(next, actor, page)) return doc;
    const kind = NOTES_BLOCK_KINDS.includes(op.kind) ? op.kind : 'paragraph';
    const block = {
@@ -616,6 +617,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
 
 export function applyNotesPatch(doc, patch) {
  if (!patch || typeof patch !== 'object') return doc;
+ if (patch.full) return patch.full;
  return {...doc, ...patch};
 }
 
