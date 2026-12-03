@@ -2,6 +2,7 @@
 // inbäddningsbara kalkylverktyg (sliders/toggles/scenarieväxlare/KPI) och strikt org/gäst-projektion.
 // Ren ESM utan Node-beroenden så både server och webbläsare kan importera samma regler.
 
+import {anonymizeWorkbookInMemory} from './anonymize.mjs';
 import {cellKey, evaluateWorkbook, parseRangeRef} from './formula.mjs';
 
 export const ARK_WIDGET_KINDS = ['slider', 'toggle', 'select', 'scenario-switch', 'kpi'];
@@ -199,9 +200,12 @@ export function computeScenarioDiff(doc, {baseScenarioId = null, targetDoc = nul
  * anonyma QR-gäster ser ENDAST `public-approved` scenarier/widgets/intervall
  * och ALDRIG råa interna indata-antaganden (`sheetValues`) eller dolda formler.
  */
-export function projectArkState(doc, actor = null) {
+export function projectArkState(doc, actor = null, options = {}) {
  if (!doc || typeof doc !== 'object') return doc;
- if (actor && !isGuestArkActor(actor)) return doc;
+ const demoOn = options?.demoAnonymize === false ? false : Boolean(options?.demoAnonymize || doc?.anonymizePolicy?.liveDemo);
+ if (actor && !isGuestArkActor(actor)) {
+  return demoOn ? anonymizeWorkbookInMemory(doc, {seed: options?.demoSeed || `demo_live_${doc.id || 'ark'}`}) : doc;
+ }
 
  const scenarios = doc.scenarios || {};
  const widgets = doc.widgets || {};
@@ -283,7 +287,7 @@ export function projectArkState(doc, actor = null) {
  const activeVis = doc.activeScenarioId && publicScenarios[doc.activeScenarioId] ? doc.activeScenarioId : null;
  const baseVis = doc.baseScenarioId && publicScenarios[doc.baseScenarioId] ? doc.baseScenarioId : null;
 
- return {
+ const projected = {
   ...doc,
   sheets: projectedSheets,
   scenarios: publicScenarios,
@@ -291,12 +295,13 @@ export function projectArkState(doc, actor = null) {
   activeScenarioId: activeVis,
   baseScenarioId: baseVis
  };
+ return demoOn ? anonymizeWorkbookInMemory(projected, {seed: options?.demoSeed || `demo_live_${doc.id || 'ark'}`}) : projected;
 }
 
 /**
  * Returnerar beräknad widget-, scenario- & Δ-diff-vy anpassad efter användarens behörighet.
  */
-export function evaluateArkWidgetsPayload(doc, {actor = null} = {}) {
+export function evaluateArkWidgetsPayload(doc, {actor = null, demoAnonymize = false, demoSeed = null} = {}) {
  if (!doc || typeof doc !== 'object') {
   return {
    id: '',
@@ -309,28 +314,30 @@ export function evaluateArkWidgetsPayload(doc, {actor = null} = {}) {
    blocked: false
   };
  }
+ const effectiveDemo = demoAnonymize === false ? false : Boolean(demoAnonymize || doc?.anonymizePolicy?.liveDemo);
+ const effectiveDoc = effectiveDemo ? anonymizeWorkbookInMemory(doc, {seed: demoSeed || `demo_live_${doc.id || 'ark'}`}) : doc;
  const guest = isGuestArkActor(actor);
- const wb = evaluateWorkbook(doc);
- const diff = computeScenarioDiff(doc);
+ const wb = evaluateWorkbook(effectiveDoc);
+ const diff = computeScenarioDiff(effectiveDoc);
 
- const scenarios = Object.values(doc.scenarios || {})
+ const scenarios = Object.values(effectiveDoc.scenarios || {})
   .filter(sc => !guest || sc.visibility === 'public-approved')
   .map(sc => ({
    id: sc.id,
    name: sc.name,
    description: sc.description || '',
    visibility: sc.visibility || 'org',
-   isBase: sc.id === (diff.baseId || doc.baseScenarioId),
-   isActive: sc.id === doc.activeScenarioId
+   isBase: sc.id === (diff.baseId || effectiveDoc.baseScenarioId),
+   isActive: sc.id === effectiveDoc.activeScenarioId
   }));
 
- const widgets = Object.values(doc.widgets || {})
+ const widgets = Object.values(effectiveDoc.widgets || {})
   .filter(w => !guest || w.visibility === 'public-approved')
   .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
   .map(w => {
-   const sid = w.sheetId || doc.activeSheetId || doc.sheetOrder?.[0];
+   const sid = w.sheetId || effectiveDoc.activeSheetId || effectiveDoc.sheetOrder?.[0];
    const k = String(w.cellKey || '').toUpperCase();
-   const cell = doc.sheets?.[sid]?.cells?.[k] || null;
+   const cell = effectiveDoc.sheets?.[sid]?.cells?.[k] || null;
    const ev = wb.sheets?.[sid]?.cells?.[k] || null;
    const cellDiff = k && sid ? diff.bySheet?.[sid]?.[k] || null : null;
    const rawStr = String(cell?.raw ?? '');
@@ -350,12 +357,14 @@ export function evaluateArkWidgetsPayload(doc, {actor = null} = {}) {
   });
 
  return {
-  id: doc.id || '',
-  title: doc.title || 'Concept | Ark',
-  activeScenarioId: !guest || doc.scenarios?.[doc.activeScenarioId]?.visibility === 'public-approved' ? doc.activeScenarioId || null : null,
-  baseScenarioId: !guest || doc.scenarios?.[diff.baseId]?.visibility === 'public-approved' ? diff.baseId || null : null,
+  id: effectiveDoc.id || '',
+  title: effectiveDoc.title || 'Concept | Ark',
+  activeScenarioId:
+   !guest || effectiveDoc.scenarios?.[effectiveDoc.activeScenarioId]?.visibility === 'public-approved' ? effectiveDoc.activeScenarioId || null : null,
+  baseScenarioId: !guest || effectiveDoc.scenarios?.[diff.baseId]?.visibility === 'public-approved' ? diff.baseId || null : null,
   scenarios,
   widgets,
-  diffSummary: diff.summary
+  diffSummary: diff.summary,
+  ...(effectiveDoc.demoAnonymized ? {demoAnonymized: true} : {})
  };
 }

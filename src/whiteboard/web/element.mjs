@@ -25,8 +25,57 @@ import {findTwinPairs} from '../twins.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText} from '../../notes/parsers.mjs';
 import {qrSvg} from '../../qr/qr.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
+import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
+import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
+import {transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {
+ bindConceptChipInteractions,
+ convertTokenToPlainText,
+ PERSON_CHIP_VIEWS,
+ PERSON_CHIP_VIEW_LABELS,
+ renderRichConceptHtml,
+ rewritePersonViewsInText,
+ textHasPersonChips
+} from '../../suite/conceptChips.mjs';
+import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
+import {
+ buildWidgetUpdateOp,
+ canVoteInLiveWidgets,
+ computeTimerStateDisplay,
+ createTimerToken,
+ extractSingleTimerToken,
+ formatCountdownMs,
+ parseTimerEditSpec,
+ regenerateLiveWidgetIdsInText
+} from '../../suite/liveWidgets.mjs';
+import {evaluateSyncMathOrBuiltin} from '../../protocol/graph.mjs';
+import {
+ clearActiveClipboardTool,
+ flashCopiedElement,
+ isToolElementActiveForClipboard,
+ markActiveClipboardTool,
+ normalizePasteGroup,
+ openClipboardHistoryModal,
+ pushCanvasSelection,
+ pushClipboardEntry,
+ resolveClipboardEntryForPaste,
+ writeClipboardEntryToNative
+} from '../../suite/clipboardHistory.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
-import {resolveShareInfo} from '../../suite/share.mjs';
+import {syncIdleFooter} from '../../suite/docStats.mjs';
+import {attachUniversalTextFormatShortcuts, toggleMarkdownWholeText} from '../../suite/textFormat.mjs';
+import {buildBoardSampleOps} from '../../suite/sampleGenerators.mjs';
+import {evalGraphExpression, fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
+import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
+import {attachRefPicker} from '../../suite/refPicker.mjs';
+import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
+import {openMediaViewer} from '../../suite/mediaViewer.mjs';
+import {computeResizedDimensions} from '../../suite/resize.mjs';
+import {formatQrHostHint, renderUnifiedQrCardHtml, resolveShareInfo} from '../../suite/share.mjs';
+import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
+import {computeSmartGuides, createVelocityTracker, renderSmartGuidesSvg} from '../../suite/smartGuides.mjs';
+import {computePackLayout, computeSpreadLayout, computeTidyLayout, nextTidyCycleMode} from '../../suite/spatialLayout.mjs';
+import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -50,7 +99,8 @@ import {
  suiteName,
  THEME_PALETTE_SIZE,
  toggleSelection,
- toolFullName
+ toolFullName,
+ toolShortName
 } from '../../suite/tokens.mjs';
 import {isSoundEnabled, playTone, setSoundEnabled} from './audio.mjs';
 import {burst, confetti, countdown, toast} from './fx.mjs';
@@ -75,6 +125,56 @@ const SESSION = globalThis.sessionStorage ?? STORE;
 const DARK_TEXT_COLORS = ['#18181b', '#1d4ed8', '#b91c1c', '#047857', '#b45309', '#6d28d9', '#475569', '#0f172a'];
 const LIGHT_TEXT_COLORS = ['#18181b', '#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#c084fc', '#cbd5e1', '#f8fafc'];
 const computeChecklistHeight = (itemCount, currentH = 220) => Math.max(Number(currentH) || 220, Math.min(920, 120 + Math.max(1, itemCount) * 34));
+const STRUCTURED_CLIP_KINDS = new Set([
+ 'canvas-group',
+ 'deck-block',
+ 'deck-slide',
+ 'board-item',
+ 'note-card',
+ 'note-cards',
+ 'note-block',
+ 'note-blocks',
+ 'mindmap-nodes',
+ 'image'
+]);
+
+function syncSmartGuidesOverlay(hostEl, guideResult, renderOpts = {}) {
+ if (!hostEl) return;
+ const existing = hostEl.querySelector?.('.suite-smart-guides-svg') || null;
+ if (!guideResult) {
+  existing?.remove?.();
+  return;
+ }
+ const markup = renderSmartGuidesSvg(guideResult, renderOpts);
+ if (!markup) {
+  existing?.remove?.();
+  return;
+ }
+ const patched = markup.replace('class="sg-overlay"', 'class="sg-overlay suite-smart-guides-svg"');
+ const doc = hostEl.ownerDocument || globalThis.document;
+ if (typeof doc?.createElement !== 'function') return;
+ const tpl = doc.createElement('template');
+ tpl.innerHTML = patched;
+ const nextSvg = tpl.content?.firstElementChild || null;
+ if (nextSvg) {
+  if (existing?.replaceWith) existing.replaceWith(nextSvg);
+  else {
+   existing?.remove?.();
+   hostEl.append?.(nextSvg);
+  }
+  return;
+ }
+ const wrap = doc.createElement('div');
+ wrap.innerHTML = patched;
+ const fallbackSvg = wrap.firstElementChild || null;
+ if (fallbackSvg) {
+  if (existing?.replaceWith) existing.replaceWith(fallbackSvg);
+  else {
+   existing?.remove?.();
+   hostEl.append?.(fallbackSvg);
+  }
+ }
+}
 const computeTableHeight = (rowCount, currentH = 260, hasGhost = true) =>
  Math.max(Number(currentH) || 220, Math.min(920, 152 + (Math.max(1, rowCount) + (hasGhost ? 1 : 0)) * 34));
 
@@ -165,6 +265,7 @@ export class EmergensWhiteboard extends HTMLElement {
   this.timerPopOpen = false;
   this.timerMinutes = 3;
   this.timerGhost = false;
+  this._editingTimerNoteIds = new Set();
   this.noteEls = new Map();
   this.sectionEls = new Map();
   this.cursorEls = new Map();
@@ -225,8 +326,22 @@ export class EmergensWhiteboard extends HTMLElement {
   this.localScreenPins = new Map();
   this.localQr = null;
   this.localScreenAnonymous = STORE.getItem('emergens.board.anonScreen') === '1';
+  this._lastTidyMode = null;
+  this._lastTidySelSig = '';
+  this._layoutAnimTimer = null;
+  this._lastPasteKey = '';
+  this._pasteRepeatCount = 0;
+  this._lastCopyRecord = null;
+  this._onFocusIn = () => markActiveClipboardTool(this);
   this.localStackedSections = new Set();
   this.sectionDeckIndex = new Map();
+  this.graphResolved = new Map();
+  this._graphPending = new Set();
+  this._graphCatalog = null;
+  this._graphRev = 0;
+  this._unbindChips = null;
+  this._liveTicker = null;
+  this._activeRefDetach = [];
   this.mediaQuery = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
   this.onSystemTheme = () => {
    if (this.getThemePreference() === 'system') this.applyTheme();
@@ -235,6 +350,9 @@ export class EmergensWhiteboard extends HTMLElement {
 
  get server() {
   return (this.getAttribute('server') || location.origin).replace(/\/$/, '');
+ }
+ get apiBase() {
+  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
  }
  get boardId() {
   return this.getAttribute('board');
@@ -246,7 +364,419 @@ export class EmergensWhiteboard extends HTMLElement {
   return this.me?.role === 'admin';
  }
 
+ graphHeaders() {
+  const h = {'content-type': 'application/json'};
+  const tkt = this.getAttribute('ticket') || '';
+  const adm = this.adminKey || '';
+  if (tkt) h.authorization = `Bearer ${tkt}`;
+  if (adm) h['x-admin-key'] = adm;
+  return h;
+ }
+
+ csrfHeaders() {
+  const h = {};
+  const meta = document?.querySelector?.('meta[name="csrf-token"]')?.getAttribute?.('content');
+  if (meta) h['X-CSRF-TOKEN'] = meta;
+  const m = String(document?.cookie || '').match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  if (m?.[1]) {
+   try {
+    h['X-XSRF-TOKEN'] = decodeURIComponent(m[1]);
+   } catch {
+    h['X-XSRF-TOKEN'] = m[1];
+   }
+  }
+  return h;
+ }
+
+ ensureGraphCatalog(force = false) {
+  if (this._graphCatalog && !force) return this._graphCatalog;
+  if (this._catalogLoading) return this._graphCatalog;
+  this._catalogLoading = true;
+  fetchGraphCatalog({
+   server: this.server,
+   getHeaders: () => this.graphHeaders(),
+   queryDocs: queryLiveSpaceDocs(this),
+   force
+  })
+   .then(cat => {
+    this._graphCatalog = cat;
+    this._graphRev++;
+    this.queueRender();
+   })
+   .catch(() => {})
+   .finally(() => {
+    this._catalogLoading = false;
+   });
+  return this._graphCatalog;
+ }
+
+ async resolveGraphTokensAsync(tokens = []) {
+  const missing = tokens.filter(t => !this.graphResolved.has(t) && !this._graphPending.has(t));
+  if (!missing.length) return;
+  for (const t of missing) this._graphPending.add(t);
+  try {
+   let changed = false;
+   const queryDocs = queryLiveSpaceDocs(this);
+   for (const raw of missing) {
+    const isMustache = raw.startsWith('{{') && raw.endsWith('}}');
+    const expr = isMustache ? raw.slice(2, -2) : raw;
+    const data = await evalGraphExpression(expr, {
+     server: this.server,
+     getHeaders: () => this.graphHeaders(),
+     queryDocs
+    }).catch(() => null);
+    if (data?.matched) {
+     this.graphResolved.set(raw, data.display ?? '');
+     changed = true;
+    } else {
+     this.graphResolved.set(raw, raw);
+    }
+   }
+   if (changed) {
+    this._graphRev++;
+    this.queueRender();
+   }
+  } catch {
+   // Ignorera offline-fel
+  } finally {
+   for (const t of missing) this._graphPending.delete(t);
+  }
+ }
+
+ getWidgetStateValue(id) {
+  return (id && this.doc?.liveWidgets?.[id]) || null;
+ }
+
+ getRoomTimerValue(id) {
+  if (id && id !== 'room') return null;
+  const t = this.doc?.settings?.timer;
+  if (!t || !Number.isFinite(Number(t.endsAt))) return null;
+  const rem = Math.max(0, Number(t.endsAt) - Date.now());
+  return {
+   ...t,
+   running: t.running !== undefined ? Boolean(t.running) : rem > 0,
+   durationMs: Number(t.durationMs) || (Number(t.duration) ? Number(t.duration) * 1000 : 0)
+  };
+ }
+
+ getRoomUrl() {
+  return resolveShareInfo({
+   roomId: this.boardId,
+   tool: 'whiteboard',
+   server: this.server,
+   shareUrl: this.getAttribute('share-url') || '',
+   code: this.getAttribute('room-code') || ''
+  }).joinUrl;
+ }
+
+ getRoomContextValue() {
+  const participants = collectParticipants(this.doc, this.rt?.peers, this.me);
+  const onlineCount = Math.max(1, participants.filter(p => p.online).length);
+  const onlineMap = new Map();
+  const addOnline = p => {
+   if (!p) return;
+   const name = String(p.displayName || p.name || p.handle || p.id || '').trim();
+   const id = String(p.id || p.userId || name).trim();
+   if (id && name && !onlineMap.has(id)) onlineMap.set(id, {id, name, online: true});
+  };
+  addOnline(this.me);
+  const peers = Array.isArray(this.rt?.peers) ? this.rt.peers : [...(this.rt?.peers?.values?.() || [])];
+  for (const p of peers) addOnline(p);
+  return {
+   doc: this.doc,
+   actorId: this.me?.id || this.me?.userId || this.me?.name || '',
+   actor: this.me || null,
+   onlineCount,
+   onlineParticipants: [...onlineMap.values()],
+   participants: participants.map(p => ({id: p.id || p.name, name: p.name})),
+   roomUrl: this.getRoomUrl()
+  };
+ }
+
+ updateOnlineChips() {
+  if (!this.root) return;
+  const label = `${this.getRoomContextValue().onlineCount} online`;
+  for (const chip of this.root.querySelectorAll('.c-chip-online')) {
+   const lbl = chip.querySelector('.c-chip-lbl');
+   if (lbl && lbl.textContent !== label) lbl.textContent = label;
+   if (chip.dataset?.chipPlain !== undefined) chip.dataset.chipPlain = label;
+  }
+ }
+
+ handleWidgetAction(act) {
+  if (!act || !this.doc) return;
+  const widgetId = act.id || act.widgetId || '';
+  const isRoomTimer = act.kind === 'room-timer' || (act.kind === 'timer' && (widgetId === 'room' || /^@timer$/i.test(String(act.raw || ''))));
+  if (isRoomTimer) {
+   if (!this.isAdmin) return;
+   const cur = this.doc?.settings?.timer || null;
+   const now = Date.now();
+   if (act.action === 'set') {
+    const parsed = act.spec !== undefined ? parseTimerEditSpec(act.spec, now) : null;
+    const hasMs =
+     act.durationMs !== null &&
+     act.durationMs !== undefined &&
+     act.durationMs !== '' &&
+     typeof act.durationMs !== 'boolean' &&
+     Number.isFinite(Number(act.durationMs));
+    const ms = hasMs ? Number(act.durationMs) : parsed?.durationMs || 180_000;
+    const sec = Math.max(5, Math.round(ms / 1000));
+    const lbl = act.label !== undefined ? String(act.label).trim() : parsed?.label || '';
+    return this.op({type: 'timer.start', seconds: sec, ...(lbl ? {label: lbl} : {})});
+   }
+   if (act.action === 'start') {
+    const curRemSec = cur?.endsAt ? Math.max(0, Math.round((Number(cur.endsAt) - now) / 1000)) : 0;
+    const sec = curRemSec > 0 ? curRemSec : Math.max(5, Math.round((Number(act.durationMs) || 180_000) / 1000));
+    return this.op({type: 'timer.start', seconds: sec, ...(act.label ? {label: act.label} : {})});
+   }
+   if (act.action === 'add') {
+    const deltaSec = Math.round((Number(act.deltaMs) || 60_000) / 1000);
+    if (cur) return this.op({type: 'timer.add', seconds: deltaSec});
+    return this.op({type: 'timer.start', seconds: Math.max(5, deltaSec)});
+   }
+   if (act.action === 'pause' || act.action === 'reset') {
+    if (cur) return this.op({type: 'timer.stop'});
+    return;
+   }
+   return;
+  }
+  const roomCtx = this.getRoomContextValue();
+  const op = buildWidgetUpdateOp(act, roomCtx);
+  if (!op) return;
+  return this.op(op);
+ }
+
+ openBoardTimerEditor(noteId, focusInput = true) {
+  if (!noteId || !this.doc?.notes?.[noteId]) return;
+  if (!this._editingTimerNoteIds) this._editingTimerNoteIds = new Set();
+  this._editingTimerNoteIds.add(noteId);
+  this._forceNoteRenderId = noteId;
+  this.render();
+  if (focusInput) {
+   const inp = this.root.querySelector(`[data-btimer-spec="${noteId}"]`);
+   inp?.focus({preventScroll: true});
+   inp?.select?.();
+  }
+ }
+
+ closeBoardTimerEditor(noteId) {
+  if (!noteId || !this._editingTimerNoteIds?.has(noteId)) return;
+  this._editingTimerNoteIds.delete(noteId);
+  this._forceNoteRenderId = noteId;
+  this.render();
+ }
+
+ async applyBoardTimerEdit(noteId, specInput, labelInput = '', explicitDurationMs = null) {
+  const note = this.doc?.notes?.[noteId];
+  if (!note || !canEdit(this.doc, note, this.me).ok) return false;
+  const tok = extractSingleTimerToken(note.text);
+  if (!tok) return false;
+  const parsed = parseTimerEditSpec(specInput);
+  if (!parsed) {
+   toast(this.boardEl, 'Ange tid som t.ex. 5m, 90s, 14:30 eller antal minuter.', {tone: 'warn'});
+   return false;
+  }
+  const specText = parsed.specText;
+  const cleanLabel = String(labelInput ?? '').trim() || parsed.label || '';
+  const hasExplicitMs =
+   explicitDurationMs !== null &&
+   explicitDurationMs !== undefined &&
+   explicitDurationMs !== '' &&
+   typeof explicitDurationMs !== 'boolean' &&
+   Number.isFinite(Number(explicitDurationMs));
+  const durationMs = hasExplicitMs ? Number(explicitDurationMs) : parsed.durationMs;
+  this._editingTimerNoteIds?.delete(noteId);
+  if (tok.isRoomTimer) {
+   await this.handleWidgetAction({
+    kind: 'room-timer',
+    id: 'room',
+    action: 'set',
+    spec: specText,
+    durationMs,
+    label: cleanLabel
+   });
+   this._forceNoteRenderId = noteId;
+   this.render();
+   return true;
+  }
+  const nextToken = createTimerToken(cleanLabel ? `${specText} ${cleanLabel}` : specText, tok.id);
+  this._forceNoteRenderId = noteId;
+  if (nextToken !== note.text) {
+   await this.op({type: 'note.update', id: noteId, patch: {text: nextToken}});
+  }
+  await this.handleWidgetAction({
+   kind: 'timer',
+   id: tok.id,
+   raw: nextToken,
+   action: 'set',
+   spec: specText,
+   durationMs,
+   label: cleanLabel,
+   keepRunning: true
+  });
+  this._forceNoteRenderId = noteId;
+  this.render();
+  return true;
+ }
+
+ handleBoardTimerClick(e) {
+  const actBtn = e.target.closest?.('[data-btimer-act]');
+  if (actBtn) {
+   e.stopPropagation();
+   const act = actBtn.dataset.btimerAct;
+   const nid = actBtn.dataset.nid || actBtn.closest?.('.note')?.dataset?.id;
+   const note = nid ? this.doc?.notes?.[nid] : null;
+   const tok = note ? extractSingleTimerToken(note.text) : null;
+   if (!note || !tok) return true;
+   if (act === 'edit') {
+    if (!canEdit(this.doc, note, this.me).ok) return true;
+    if (this._editingTimerNoteIds?.has(nid)) this.closeBoardTimerEditor(nid);
+    else this.openBoardTimerEditor(nid, true);
+    return true;
+   }
+   const st = tok.isRoomTimer ? this.getRoomTimerValue('room') : this.getWidgetStateValue(tok.id);
+   const disp = computeTimerStateDisplay(st, tok.specInfo);
+   const base = {
+    kind: tok.isRoomTimer ? 'room-timer' : 'timer',
+    id: tok.id,
+    raw: String(note.text || '').trim(),
+    spec: tok.spec,
+    label: tok.label,
+    durationMs: tok.specInfo?.durationMs
+   };
+   if (act === 'toggle') {
+    void this.handleWidgetAction({...base, action: disp.running ? 'pause' : 'start'});
+   } else if (act === 'sub1m') {
+    void this.handleWidgetAction({...base, action: 'add', deltaMs: -60_000});
+   } else if (act === 'add1m') {
+    void this.handleWidgetAction({...base, action: 'add', deltaMs: 60_000});
+   } else if (act === 'reset') {
+    void this.handleWidgetAction({...base, action: 'reset'});
+   }
+   return true;
+  }
+  const presetBtn = e.target.closest?.('[data-btimer-preset]');
+  if (presetBtn) {
+   e.stopPropagation();
+   const nid = presetBtn.dataset.nid || presetBtn.closest?.('.note')?.dataset?.id;
+   const form = presetBtn.closest?.('.b-timer-editor')?.querySelector?.('[data-btimer-form]');
+   const lblVal = form?.querySelector?.('[data-btimer-label]')?.value ?? '';
+   void this.applyBoardTimerEdit(nid, presetBtn.dataset.btimerPreset, lblVal);
+   return true;
+  }
+  return false;
+ }
+
+ handleBoardTimerSubmit(e) {
+  const form = e.target?.closest?.('[data-btimer-form]');
+  if (!form) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  const nid = form.dataset.btimerForm || form.closest?.('.note')?.dataset?.id;
+  const specVal = form.querySelector('[data-btimer-spec]')?.value ?? '';
+  const labelVal = form.querySelector('[data-btimer-label]')?.value ?? '';
+  void this.applyBoardTimerEdit(nid, specVal, labelVal);
+  return true;
+ }
+
+ handleBoardTimerKeydown(e) {
+  const editor = e.target?.closest?.('.b-timer-editor');
+  if (!editor) return false;
+  if (e.key === 'Escape') {
+   e.preventDefault();
+   e.stopPropagation();
+   const nid = editor.closest?.('.note')?.dataset?.id;
+   this.closeBoardTimerEditor(nid);
+   return true;
+  }
+  e.stopPropagation();
+  return true;
+ }
+
+ renderBoardRichText(raw) {
+  const str = String(raw ?? '');
+  this.ensureGraphCatalog();
+  if (str.includes('{{') || str.includes('[[ref:') || /@(?:konst|const|offices|kontor)\b/i.test(str) || /@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\./i.test(str)) {
+   const uncached = [];
+   const tokenRe =
+    /\{\{[\s\S]*?\}\}|\[\[ref:(?:ark|konst|const|entra):[^\]]+\]\](?:\.[A-Za-zÅÄÖåäö0-9_.-]+)?|@(?:konst|const)\.[a-zA-ZåäöÅÄÖ_][a-zA-Z0-9åäöÅÄÖ_.-]*|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:(?:offices|kontor)(?:\.[A-Za-zÅÄÖåäö0-9_.-]+)*|[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\.(?:KC|CS|team|reports|directReports|medarbetare|manager|chef|office|kontor|email|mail|epost|upn|role|roll|title|jobTitle|department|dept|avdelning|name|displayName|namn|handle))/gi;
+   for (const m of str.matchAll(tokenRe)) {
+    const match = m[0];
+    if (evaluateSyncMathOrBuiltin(match, {constants: this._graphCatalog?.constants})?.matched) continue;
+    if (!this.graphResolved.has(match)) uncached.push(match);
+   }
+   if (uncached.length) void this.resolveGraphTokensAsync(uncached);
+  }
+  return renderRichConceptHtml(str, {
+   graphResolved: this.graphResolved,
+   catalog: this._graphCatalog,
+   getWidgetState: id => this.getWidgetStateValue(id),
+   getRoomTimer: id => this.getRoomTimerValue(id),
+   getRoomContext: () => this.getRoomContextValue()
+  });
+ }
+
+ async uploadWorkspaceImage(file) {
+  if (!file) return null;
+  try {
+   const fd = new FormData();
+   fd.append('file', file);
+   fd.append('title', String(file.name || 'Bild').replace(/\.[^.]+$/, ''));
+   const hdrs = {...this.graphHeaders(), ...this.csrfHeaders()};
+   delete hdrs['content-type'];
+   const res = await fetch(`${this.apiBase}/api/workspace/media`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: hdrs,
+    body: fd
+   });
+   if (!res.ok) return null;
+   const data = await res.json().catch(() => null);
+   const asset = data?.asset || data;
+   if (!asset?.url) return null;
+   globalThis.dispatchEvent?.(new CustomEvent('concept-catalog-dirty'));
+   void this.ensureGraphCatalog(true);
+   return {url: asset.url, title: asset.title || file.name || 'Bild'};
+  } catch {
+   return null;
+  }
+ }
+
+ async createImageCard(item, nearNote = null) {
+  if (!this.doc || !this.me || !item?.url) return;
+  const center = this.screenToWorld(this.viewport.clientWidth / 2, this.viewport.clientHeight / 2);
+  const w = 280;
+  const h = 220;
+  const id = newId('n');
+  const x = nearNote ? Math.round(nearNote.x + (nearNote.w || 220) + 24) : Math.round(center.x - w / 2);
+  const y = nearNote ? Math.round(nearNote.y) : Math.round(center.y - h / 2);
+  await this.op({
+   type: 'note.create',
+   id,
+   kind: 'image',
+   imageUrl: item.url,
+   title: item.title || 'Bild',
+   text: item.title || '',
+   color: 'tone:0',
+   tabId: this.activeTabId || 'tab_main',
+   x,
+   y,
+   w,
+   h
+  });
+ }
+
  getThemePreference() {
+  if (this.hasAttribute('in-studio') || this.dataset?.view === 'embedded') {
+   return normalizeStudioThemeId(
+    this.localThemeOverride ||
+     this.getAttribute('theme') ||
+     this.doc?.settings?.theme ||
+     STORE.getItem('emergens.studio.theme') ||
+     STORE.getItem('emergens.board.theme') ||
+     'space'
+   );
+  }
   return normalizeStudioThemeId(
    this.localThemeOverride ||
     this.doc?.settings?.theme ||
@@ -417,9 +947,7 @@ export class EmergensWhiteboard extends HTMLElement {
  }
 
  connectedCallback() {
-  this.root.innerHTML = `<link rel="stylesheet" href="${new URL('../../suite/suite.css', import.meta.url)}">
-<link rel="stylesheet" href="${new URL('./board.css', import.meta.url)}">
-<div class="suite-docbar"></div>
+  this.root.innerHTML = `<div class="suite-docbar"></div>
 <div class="board" data-state="connecting" data-person-filter="off">
  <div class="theme-backdrop" aria-hidden="true"></div>
  <div class="watermark" aria-hidden="true" hidden><span></span></div>
@@ -452,6 +980,10 @@ export class EmergensWhiteboard extends HTMLElement {
   this.$ = sel => this.root.querySelector(sel);
   this.docBarEl = this.$('.suite-docbar');
   this.boardEl = this.$('.board');
+  attachToolStyles(this.root, {
+   hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./board.css', import.meta.url).href],
+   revealEl: this.boardEl
+  });
   this.viewport = this.$('.viewport');
   this.world = this.$('.world');
   this.pinnedHud = this.$('.pinned-hud');
@@ -492,9 +1024,113 @@ export class EmergensWhiteboard extends HTMLElement {
    const embId = e.target?.closest?.('[data-embed-id]')?.dataset?.embedId;
    if (embId) openEmbedFocus(this, embId);
   });
+  this._onCommandCollect = e => this.handleCommandCollect(e);
+  this.addEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this.addEventListener('focusin', this._onFocusIn);
+  this.root.addEventListener('focusin', this._onFocusIn);
+  this._onCopy = e => this.handleCopyEvent(e);
+  this._onPaste = e => this.handleBoardPasteEvent(e);
+  this._onGlobalClipboardKeyDown = e => {
+   if (isEventInsideSuiteModal(e)) return;
+   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+    if (!isToolElementActiveForClipboard(this, e)) return;
+    const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+    if (!selText.trim()) {
+     this.copySelectedNotes(null);
+    }
+   }
+  };
+  globalThis.addEventListener('copy', this._onCopy, true);
+  globalThis.addEventListener('paste', this._onPaste, true);
+  globalThis.addEventListener('keydown', this._onGlobalClipboardKeyDown, true);
   this.bindCanvas();
   this.bindParticipantsDrawer();
   this.bindStackPeekAndBulk();
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = attachPointerMotionGuard(this.boardEl);
+  this._detachReviewToolbar = attachSelectionReviewToolbar(this.root, {
+   tool: 'whiteboard',
+   hostEl: this,
+   getRoomId: () => this.boardId,
+   getTargetForSelection: sel => {
+    const noteEl = sel.anchorEl?.closest?.('.note[data-id]');
+    const noteId = noteEl?.dataset?.id;
+    const note = noteId ? this.doc?.notes?.[noteId] : null;
+    if (!note) return null;
+    return {
+     targetType: 'board_note',
+     targetId: noteId,
+     anchorLabel: `Board · ${note.title || note.kind || 'Lapp'}`,
+     authorName: note.author || null,
+     authorId: note.authorId || null,
+     currentUserName: this.me?.name || null,
+     currentUserId: this.me?.id || null
+    };
+   }
+  });
+  this._unbindChips = bindConceptChipInteractions(this.root, {
+   getCatalog: () => this._graphCatalog,
+   canEdit: chipEl => {
+    if (!this.doc || !this.me) return false;
+    const noteId = chipEl?.closest?.('.note')?.dataset?.id;
+    const note = noteId ? this.doc.notes?.[noteId] : null;
+    return note ? canEdit(this.doc, note, this.me).ok : Boolean(this.isAdmin);
+   },
+   allowPollVote: () => canVoteInLiveWidgets(this.doc, this.me),
+   getWidgetState: id => this.getWidgetStateValue(id),
+   getRoomTimer: id => this.getRoomTimerValue(id),
+   getRoomContext: () => this.getRoomContextValue(),
+   onWidgetAction: act => this.handleWidgetAction(act),
+   onNavigateRoom: roomUuid => {
+    const ev = new CustomEvent('concept-open-room', {bubbles: true, composed: true, cancelable: true, detail: {roomUuid}});
+    const notCancelled = this.dispatchEvent(ev);
+    if (notCancelled && typeof globalThis.location?.assign === 'function') {
+     globalThis.location.assign(`/c/r/${encodeURIComponent(roomUuid)}`);
+    }
+   },
+   onOpenView: view => {
+    this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}}));
+   },
+   onPingPerson: payload => {
+    this.dispatchEvent(
+     new CustomEvent('concept-chat-ping', {
+      bubbles: true,
+      composed: true,
+      detail: {
+       ...payload,
+       sourceLabel: `Board · ${this.doc?.title || 'Tavla'}`,
+       quote: ''
+      }
+     })
+    );
+   },
+   onConvertToText: ({chipEl, raw, plain, occurrence}) => {
+    const noteEl = chipEl?.closest?.('.note[data-id]');
+    const noteId = noteEl?.dataset?.id;
+    const note = noteId ? this.doc?.notes?.[noteId] : null;
+    if (!note || !canEdit(this.doc, note, this.me).ok) return;
+    if (note.kind === 'ticket' && chipEl.closest?.('.ticket-title')) {
+     this.op({type: 'note.update', id: noteId, patch: {title: convertTokenToPlainText(note.title, raw, plain, occurrence)}});
+    } else {
+     this.op({type: 'note.update', id: noteId, patch: {text: convertTokenToPlainText(note.text, raw, plain, occurrence)}});
+    }
+   },
+   onUpdateToken: ({parentEditable, chipEl, oldRaw, newRaw, occurrence}) => {
+    if (!oldRaw || oldRaw === newRaw) return;
+    if (parentEditable && this.root?.activeElement === parentEditable) return;
+    const noteEl = chipEl?.closest?.('.note[data-id]');
+    const noteId = noteEl?.dataset?.id;
+    const note = noteId ? this.doc?.notes?.[noteId] : null;
+    if (!note || !canEdit(this.doc, note, this.me).ok) return;
+    if (note.kind === 'ticket' && chipEl.closest?.('.ticket-title')) {
+     const nextTitle = convertTokenToPlainText(note.title, oldRaw, newRaw, occurrence);
+     if (nextTitle !== note.title) void this.op({type: 'note.update', id: noteId, patch: {title: nextTitle}});
+    } else {
+     const nextText = convertTokenToPlainText(note.text, oldRaw, newRaw, occurrence);
+     if (nextText !== note.text) void this.op({type: 'note.update', id: noteId, patch: {text: nextText}});
+    }
+   }
+  });
   this._searchCtrl = createSuiteSearchController({
    mountEl: this.boardEl,
    placeholder: 'Sök lappar, tickets, tabeller, sektioner…',
@@ -517,11 +1153,91 @@ export class EmergensWhiteboard extends HTMLElement {
     this.viewport?.focus({preventScroll: true});
    }
   });
+  this._detachTextFormat = attachUniversalTextFormatShortcuts(this.root, {
+   shouldIgnore: isEventInsideSuiteModal,
+   onObjectFormat: kind => {
+    if (!this.doc) return false;
+    const ids = this.selectedIds?.size ? [...this.selectedIds] : this.selected ? [this.selected] : [];
+    let touched = false;
+    for (const id of ids) {
+     const note = this.doc.notes?.[id];
+     if (!note || !canEdit(this.doc, note, this.me).ok || typeof note.text !== 'string') continue;
+     const nextText = toggleMarkdownWholeText(note.text, kind);
+     if (nextText !== note.text) {
+      void this.op({type: 'note.update', id, patch: {text: nextText}});
+      touched = true;
+     }
+    }
+    return touched;
+   }
+  });
+  this.root.addEventListener(
+   'keydown',
+   e => {
+    if (isEventInsideSuiteModal(e)) return;
+    if (e.key === 'Escape') {
+     if (this.root.querySelector('.suite-ref-popover')) return;
+     if (this.root.querySelector('.panel-backdrop, .modal-backdrop')) return;
+     if (this.closeTopPopover()) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.viewport?.focus({preventScroll: true});
+     }
+    }
+   },
+   true
+  );
   this.root.addEventListener('keydown', e => {
+   if (isEventInsideSuiteModal(e)) return;
+   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
+    e.preventDefault();
+    e.stopPropagation();
+    this.openClipboardHistory();
+    return;
+   }
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
     e.stopPropagation();
     this.openSearch();
+    return;
+   }
+   if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const path = e.composedPath ? e.composedPath() : [e.target];
+    const active = this.root.activeElement;
+    const inText =
+     (active && (active.matches?.('input, textarea, select, [contenteditable]') || active.isContentEditable)) ||
+     path.some(n => n instanceof Element && (n.matches?.('input, textarea, select, [contenteditable]') || n.classList?.contains('embed-card')));
+    if (inText) return;
+    if (this.root.querySelector('.suite-ref-popover, .panel-backdrop, .modal-backdrop, .suite-context-menu, .suite-shortcuts-backdrop')) return;
+    if (this.editing || this.editingSection) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openShortcutsModal(this.root, {tool: 'whiteboard'});
+    return;
+   }
+   if (e.key === 'Escape') {
+    if (this.root.querySelector('.suite-ref-popover') || this.root.querySelector('.panel-backdrop, .modal-backdrop')) return;
+    if (this.editing) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.stopEdit();
+     return;
+    }
+    const active = this.root.activeElement;
+    if (active && (active.matches?.('input, textarea, select, [contenteditable]') || active.isContentEditable)) {
+     e.preventDefault();
+     e.stopPropagation();
+     active.blur?.();
+     this.viewport?.focus({preventScroll: true});
+     return;
+    }
+    if (this.selectedIds.size > 0 || this.selected) {
+     this.select(null);
+     this.viewport?.focus({preventScroll: true});
+    } else if (this.activeSectionId) {
+     this.setActiveSection(null);
+     this.viewport?.focus({preventScroll: true});
+    }
    }
   });
   this.root.addEventListener('click', e => {
@@ -552,6 +1268,27 @@ export class EmergensWhiteboard extends HTMLElement {
  }
 
  disconnectedCallback() {
+  clearActiveClipboardTool(this);
+  this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this.removeEventListener('focusin', this._onFocusIn);
+  this.root?.removeEventListener?.('focusin', this._onFocusIn);
+  if (this._onCopy) globalThis.removeEventListener('copy', this._onCopy, true);
+  if (this._onPaste) globalThis.removeEventListener('paste', this._onPaste, true);
+  if (this._onGlobalClipboardKeyDown) globalThis.removeEventListener('keydown', this._onGlobalClipboardKeyDown, true);
+  this._unbindChips?.();
+  this._unbindChips = null;
+  this._liveTicker?.disconnect?.();
+  this._liveTicker = null;
+  this._detachReviewToolbar?.();
+  this._detachReviewToolbar = null;
+  this._detachTextFormat?.();
+  this._detachTextFormat = null;
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = null;
+  if (Array.isArray(this._activeRefDetach)) {
+   for (const fn of this._activeRefDetach) fn?.();
+   this._activeRefDetach = [];
+  }
   this.docBar?.destroy?.();
   this.docBar = null;
   this.rt?.close();
@@ -570,6 +1307,9 @@ export class EmergensWhiteboard extends HTMLElement {
   this._vpResizeObs = null;
   clearInterval(this.clock);
   clearTimeout(this._drawerCloseTimer);
+  clearTimeout(this._layoutAnimTimer);
+  this._layoutAnimTimer = null;
+  syncSmartGuidesOverlay(this.world, null);
   this.mediaQuery?.removeEventListener?.('change', this.onSystemTheme);
  }
 
@@ -623,6 +1363,7 @@ export class EmergensWhiteboard extends HTMLElement {
   const rt = connectRealtime({url: `${this.server.replace(/^http/, 'ws')}/ws`, room: this.boardId, hello, reducer});
   this.rt = rt;
   bindRemoteBatchUndo(rt, this.history, {
+   getActorId: () => this.me?.id,
    onBatch: info => {
     if (info?.label) toast(this.boardEl, `✓ ${info.label} — Ctrl+Z ångrar`);
    }
@@ -677,6 +1418,7 @@ export class EmergensWhiteboard extends HTMLElement {
    this.renderTopbar();
    this.renderTabs();
    this.renderParticipantsDrawer();
+   this.updateOnlineChips();
    this.followTick();
   });
   rt.on('cursors', c => {
@@ -961,6 +1703,7 @@ export class EmergensWhiteboard extends HTMLElement {
 
  updateSaveBtn() {
   this.docBar?.sync();
+  if (this.doc) syncIdleFooter(this.boardEl, this, 'whiteboard');
   const btn = this.$?.('.suite-save-btn');
   if (!btn) return;
   const st = this.saveState || 'saved';
@@ -1151,6 +1894,7 @@ export class EmergensWhiteboard extends HTMLElement {
   color = null,
   pinned = false,
   screenPin = null,
+  sectionId = null,
   edit = true
  } = {}) {
   if (!this.doc || !this.me) return;
@@ -1197,8 +1941,17 @@ export class EmergensWhiteboard extends HTMLElement {
                   : 150);
   const id = newId('n');
   const tabId = this.activeTabId || 'tab_main';
+  const targetSecId = !screenPin
+   ? sectionId ||
+     (x !== undefined && y !== undefined
+      ? Object.values(this.doc.sections || {})
+         .filter(s => (s.tabId || 'tab_main') === tabId && x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h)
+         .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id || null
+      : this.activeSectionId)
+   : null;
+  const targetSec = targetSecId ? this.doc.sections?.[targetSecId] : null;
   // Om en sektion är aktiv och ingen exakt punkt angetts: placera i en ledig ruta inuti sektionen.
-  const secSpot = !screenPin && x === undefined && y === undefined && this.activeSectionId ? findOpenSpotInSection(this.doc, this.activeSectionId, w, h) : null;
+  const secSpot = !screenPin && x === undefined && y === undefined && targetSec ? findOpenSpotInSection(this.doc, targetSec.id, w, h) : null;
   const openSpot = !secSpot && !screenPin && kind === 'qr' && x === undefined && y === undefined ? findOpenSpot(this.doc, tabId, w, h, center) : null;
   // Lite slump så att lappar från dock-knappen inte hamnar exakt på varandra.
   const jitter = () => (x !== undefined ? 0 : Math.round(Math.random() * 60 - 30));
@@ -1207,8 +1960,29 @@ export class EmergensWhiteboard extends HTMLElement {
    : openSpot
      ? {x: Math.round(openSpot.x), y: Math.round(openSpot.y)}
      : {x: Math.round((x ?? center.x + jitter()) - w / 2), y: Math.round((y ?? center.y + jitter()) - h / 2)};
+  if (x !== undefined && y !== undefined && targetSec) {
+   const topPad = targetSec.hint ? 84 : 68;
+   const minX = targetSec.w >= w + 24 ? targetSec.x + 12 : targetSec.x - w / 2 + 2;
+   const maxX = targetSec.w >= w + 24 ? targetSec.x + targetSec.w - w - 12 : targetSec.x + targetSec.w - w / 2 - 2;
+   const minY = targetSec.h >= h + topPad + 12 ? targetSec.y + topPad : targetSec.y - h / 2 + 2;
+   const maxY = targetSec.h >= h + topPad + 12 ? targetSec.y + targetSec.h - h - 12 : targetSec.y + targetSec.h - h / 2 - 2;
+   pos.x = Math.round(Math.max(minX, Math.min(maxX, pos.x)));
+   pos.y = Math.round(Math.max(minY, Math.min(maxY, pos.y)));
+  }
+  const inheritSecColor =
+   targetSec?.color &&
+   targetSec.color !== 'tone:9' &&
+   !(this.doc?.settings?.colorMode === 'assigned' && !this.isAdmin) &&
+   (kind === 'note' || kind === 'ticket');
   const noteColor =
-   color ?? (kind === 'heading' || kind === 'text' ? '#18181b' : kind === 'table' || kind === 'checklist' || kind === 'qr' ? 'tone:0' : this.myColor());
+   color ??
+   (kind === 'heading' || kind === 'text'
+    ? '#18181b'
+    : kind === 'table' || kind === 'checklist' || kind === 'qr'
+      ? 'tone:0'
+      : inheritSecColor
+        ? targetSec.color
+        : this.myColor());
   const opPayload = {
    type: 'note.create',
    id,
@@ -1218,10 +1992,11 @@ export class EmergensWhiteboard extends HTMLElement {
    title,
    color: noteColor,
    pinned,
-   tabId: this.activeTabId || 'tab_main',
+   tabId,
    ...pos,
    w,
    h,
+   ...(targetSec ? {sectionId: targetSec.id} : {}),
    ...(screenPin ? {screenPin} : {})
   };
   if (kind === 'table') {
@@ -1427,6 +2202,7 @@ export class EmergensWhiteboard extends HTMLElement {
   vp.addEventListener('dragstart', e => e.preventDefault());
 
   vp.addEventListener('pointerdown', e => {
+   markActiveClipboardTool(this);
    if (e.target.closest('button, textarea, input, select, .popover, .timer-pop, .theme-pop, .stack-peek-pill')) return;
    if (e.button === 2) return;
    if (e.button === 1) e.preventDefault();
@@ -1480,6 +2256,7 @@ export class EmergensWhiteboard extends HTMLElement {
       kind: 'ctrl-connect',
       fromId,
       isNote: Boolean(noteEl),
+      isSection: Boolean(sectionEl && !noteEl),
       pointerId: e.pointerId,
       captured: false,
       sx: e.clientX,
@@ -1497,9 +2274,47 @@ export class EmergensWhiteboard extends HTMLElement {
      const wPt = this.screenToWorld(e.clientX - vRect.left, e.clientY - vRect.top);
      const stack = notesAtPoint(this.doc?.notes, wPt.x, wPt.y, this.activeTabId || 'tab_main');
      const beneathId = nextStackedNoteId(stack, targetNote.id);
-     if (beneathId && beneathId !== targetNote.id && this.doc?.notes[beneathId]) {
-      this.bringNoteToFront(beneathId);
-      this.select(beneathId);
+     const altStackBeneathId = beneathId && beneathId !== targetNote.id && this.doc?.notes[beneathId] ? beneathId : null;
+     if (
+      !resize &&
+      this.canAddNotes() &&
+      !targetNote.masked &&
+      !this.getScreenPin(targetNote) &&
+      canEdit(this.doc, targetNote, this.me).ok &&
+      !e.target.closest('.c-chip, .c-hover-card') &&
+      this.editing !== targetNote.id
+     ) {
+      if (this.selectedIds.size <= 1 || !this.selectedIds.has(targetNote.id)) {
+       this.select(targetNote.id);
+      }
+      const tabId = this.activeTabId || 'tab_main';
+      const sourceIds =
+       this.selectedIds.size > 1 && this.selectedIds.has(targetNote.id)
+        ? [...this.selectedIds].filter(sid => {
+           const sn = this.doc?.notes?.[sid];
+           return sn && (sn.tabId || 'tab_main') === tabId && !this.getScreenPin(sn) && !sn.masked && canEdit(this.doc, sn, this.me).ok;
+          })
+        : [targetNote.id];
+      this.localDrag = {
+       kind: 'note-clone',
+       id: targetNote.id,
+       sourceIds: sourceIds.length ? sourceIds : [targetNote.id],
+       altStackBeneathId,
+       pointerId: e.pointerId,
+       captured: false,
+       sx: e.clientX,
+       sy: e.clientY,
+       ox: targetNote.x,
+       oy: targetNote.y,
+       x: targetNote.x,
+       y: targetNote.y,
+       moved: false
+      };
+      return;
+     }
+     if (altStackBeneathId) {
+      this.bringNoteToFront(altStackBeneathId);
+      this.select(altStackBeneathId);
       return;
      }
     }
@@ -1513,6 +2328,7 @@ export class EmergensWhiteboard extends HTMLElement {
     if (this.selectedIds.size <= 1 || !this.selectedIds.has(targetNote.id)) {
      this.select(targetNote.id);
     }
+    if (e.target.closest('.c-chip, .c-hover-card, .b-timer-controls, .b-timer-editor')) return;
     if (this.editing === targetNote.id) return;
     const allowed = canEdit(this.doc, targetNote, this.me);
     if (!allowed.ok) {
@@ -1525,6 +2341,7 @@ export class EmergensWhiteboard extends HTMLElement {
     const editableKind = targetNote.kind === 'note' || targetNote.kind === 'ticket' || targetNote.kind === 'heading' || targetNote.kind === 'text';
     this.localDrag = {
      kind: resize ? 'note-resize' : 'note',
+     axis: resizeAxis,
      id: targetNote.id,
      pointerId: e.pointerId,
      captured: false,
@@ -1845,6 +2662,7 @@ export class EmergensWhiteboard extends HTMLElement {
     if (this.selectedIds.size <= 1 || !this.selectedIds.has(targetNote.id)) {
      this.select(targetNote.id);
     }
+    if (e.target.closest('.c-chip, .c-hover-card, .b-timer-controls, .b-timer-editor')) return;
     if (this.editing === targetNote.id) return;
     const allowed = canEdit(this.doc, targetNote, this.me);
     const clickedText = Boolean(e.target.closest('.note-text, .ticket-title'));
@@ -1873,10 +2691,44 @@ export class EmergensWhiteboard extends HTMLElement {
    });
 
    this.pinnedHud.addEventListener('click', e => {
+    if (this.handleBoardTimerClick(e)) return;
     const closeLocalQr = e.target.closest('[data-local-qr-close]');
     if (closeLocalQr) {
      e.stopPropagation();
      void this.toggleQrCard(false);
+     return;
+    }
+    const copyLocalQr = e.target.closest('[data-local-qr-copy]');
+    if (copyLocalQr) {
+     e.stopPropagation();
+     const fallback = resolveShareInfo({
+      roomId: this.boardId,
+      tool: 'whiteboard',
+      server: this.server,
+      shareUrl: this.getAttribute('share-url') || '',
+      code: this.getAttribute('room-code') || ''
+     });
+     const qrUrl = this.meta?.joinUrl || fallback.joinUrl;
+     const qrCode = this.meta?.code || fallback.code;
+     const plain = [this.doc?.title ? `QR · ${this.doc.title}` : 'QR-kod', qrCode ? `Kod: ${qrCode}` : '', qrUrl].filter(Boolean).join('\n');
+     if (plain) void navigator.clipboard?.writeText?.(plain);
+     pushCanvasSelection(
+      [
+       {
+        kind: 'qr',
+        title: this.doc?.title || 'QR-kod',
+        text: '',
+        qrUrl,
+        qrCode,
+        x: 0,
+        y: 0,
+        w: 220,
+        h: 250
+       }
+      ],
+      {sourceTool: 'whiteboard', sourceTitle: this.doc?.title || 'Board'}
+     );
+     toast(this.boardEl, 'QR-länk och kod kopierade till urklipp.');
      return;
     }
     const openQrBtn = e.target.closest('[data-open-qr]');
@@ -1911,10 +2763,16 @@ export class EmergensWhiteboard extends HTMLElement {
     }
    });
 
+   this.pinnedHud.addEventListener('submit', e => {
+    this.handleBoardTimerSubmit(e);
+   });
+   this.pinnedHud.addEventListener('keydown', e => {
+    this.handleBoardTimerKeydown(e);
+   });
    this.pinnedHud.addEventListener('dblclick', e => {
     if (
      e.target.closest(
-      'button:not([data-open-qr]), input, textarea, select, [contenteditable], .note-tools, .reactions, .b-table-wrap, .b-chk-list, .b-card-actions'
+      'button:not([data-open-qr]), input, textarea, select, [contenteditable], .note-tools, .reactions, .b-table-wrap, .b-chk-list, .b-card-actions, .b-timer-controls, .b-timer-editor'
      )
     )
      return;
@@ -1923,6 +2781,16 @@ export class EmergensWhiteboard extends HTMLElement {
     const note = this.doc?.notes?.[noteEl.dataset.id];
     if (note?.collapsed && canEdit(this.doc, note, this.me).ok) {
      this.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
+     return;
+    }
+    if (
+     note &&
+     !note.masked &&
+     (note.kind === 'note' || note.kind === 'text' || note.kind === 'heading') &&
+     extractSingleTimerToken(note.text) &&
+     canEdit(this.doc, note, this.me).ok
+    ) {
+     this.openBoardTimerEditor(note.id, true);
      return;
     }
     if (note && note.kind !== 'table' && note.kind !== 'checklist' && note.kind !== 'qr' && canEdit(this.doc, note, this.me).ok) {
@@ -1939,6 +2807,67 @@ export class EmergensWhiteboard extends HTMLElement {
    if (!d.moved) {
     d.moved = true;
     if (d.kind === 'screen-note') this._suppressHudClick = true;
+    if (d.kind === 'note' || d.kind === 'note-clone') {
+     d.velocityTracker = createVelocityTracker();
+     d.velocityTracker.push(d.sx, d.sy);
+     d.prevSnap = {xKey: null, yKey: null};
+     const tabId = this.activeTabId || 'tab_main';
+     const isClone = d.kind === 'note-clone';
+     const draggedIds = isClone ? new Set() : this.selectedIds.size > 1 && this.selectedIds.has(d.id) ? new Set(this.selectedIds) : new Set([d.id]);
+     const vRect = this._vpRect || (this._vpRect = vp.getBoundingClientRect());
+     const tl = this.screenToWorld(-400, -400);
+     const br = this.screenToWorld((vRect.width || 1200) + 400, (vRect.height || 800) + 400);
+     const cands = [];
+     for (const n of Object.values(this.doc?.notes || {})) {
+      if (!n || (n.tabId || 'tab_main') !== tabId) continue;
+      if (draggedIds.has(n.id) || n.masked || this.getScreenPin(n)) continue;
+      const nw = n.w || 200;
+      const nh = this.noteEls.get(n.id)?.offsetHeight || n.h || 150;
+      if (n.x + nw < tl.x || n.x > br.x || n.y + nh < tl.y || n.y > br.y) continue;
+      cands.push({id: n.id, x: n.x, y: n.y, w: nw, h: nh, kind: 'item'});
+     }
+     for (const sec of Object.values(this.doc?.sections || {})) {
+      if (!sec || (sec.tabId || 'tab_main') !== tabId) continue;
+      const sw = sec.w || 400;
+      const sh = sec.h || 300;
+      if (sec.x + sw < tl.x || sec.x > br.x || sec.y + sh < tl.y || sec.y > br.y) continue;
+      cands.push({id: `sec:${sec.id}`, x: sec.x, y: sec.y, w: sw, h: sh, kind: 'section'});
+     }
+     d.guideCandidates = cands;
+
+     const boxIds = isClone
+      ? d.sourceIds || [d.id]
+      : this.selectedIds.size > 1 && this.selectedIds.has(d.id)
+        ? [...this.selectedIds].filter(sid => {
+           const sn = this.doc?.notes?.[sid];
+           return sn && !this.getScreenPin(sn);
+          })
+        : [d.id];
+     const boxes = boxIds
+      .map(sid => {
+       const sn = this.doc?.notes?.[sid];
+       if (!sn) return null;
+       return {
+        x: sn.x,
+        y: sn.y,
+        w: sn.w || 200,
+        h: this.noteEls.get(sid)?.offsetHeight || sn.h || 150
+       };
+      })
+      .filter(Boolean);
+     if (boxes.length) {
+      const minX = Math.min(...boxes.map(b => b.x));
+      const minY = Math.min(...boxes.map(b => b.y));
+      const maxX = Math.max(...boxes.map(b => b.x + b.w));
+      const maxY = Math.max(...boxes.map(b => b.y + b.h));
+      d.dragBaseBox = {
+       xOffset: minX - d.ox,
+       yOffset: minY - d.oy,
+       w: maxX - minX,
+       h: maxY - minY
+      };
+     }
+    }
     if (!d.captured) {
      d.captured = true;
      try {
@@ -1973,12 +2902,57 @@ export class EmergensWhiteboard extends HTMLElement {
    }
    const dx = (e.clientX - d.sx) / this.view.z;
    const dy = (e.clientY - d.sy) / this.view.z;
-   if (d.kind === 'note' || d.kind === 'section' || d.kind === 'embed' || d.kind === 'checkin') {
+   if (d.kind === 'note' || d.kind === 'note-clone') {
+    d.velocityTracker?.push?.(e.clientX, e.clientY);
+    const rawX = d.ox + dx;
+    const rawY = d.oy + dy;
+    if (d.dragBaseBox) {
+     const altBypass = d.kind === 'note-clone' ? Boolean(e.ctrlKey || e.metaKey) : Boolean(e.altKey || e.ctrlKey || e.metaKey);
+     const velocityPxPerSec = d.velocityTracker?.speedPxPerSec?.() || 0;
+     const rawDragRect = {
+      id: d.kind === 'note-clone' ? '__clone__' : this.selectedIds.size > 1 ? '__group__' : d.id,
+      x: rawX + d.dragBaseBox.xOffset,
+      y: rawY + d.dragBaseBox.yOffset,
+      w: d.dragBaseBox.w,
+      h: d.dragBaseBox.h
+     };
+     const guideRes = computeSmartGuides(rawDragRect, d.guideCandidates || [], {
+      zoom: this.view.z || 1,
+      velocityPxPerSec,
+      altBypass,
+      prevSnap: d.prevSnap,
+      enableDock: true,
+      dockGap: 12
+     });
+     d.prevSnap = guideRes.nextSnap;
+     d.x = Math.round(rawX + guideRes.dx);
+     d.y = Math.round(rawY + guideRes.dy);
+     syncSmartGuidesOverlay(this.world, guideRes, {zoom: this.view.z || 1});
+    } else {
+     d.x = Math.round(rawX);
+     d.y = Math.round(rawY);
+    }
+   } else if (d.kind === 'section' || d.kind === 'embed' || d.kind === 'checkin') {
     d.x = Math.round(d.ox + dx);
     d.y = Math.round(d.oy + dy);
    } else {
-    d.w = d.axis === 'y' ? d.ow : Math.round(Math.max(d.kind === 'note-resize' ? 120 : 200, d.ow + dx));
-    d.h = d.axis === 'x' ? d.oh : Math.round(Math.max(d.kind === 'note-resize' ? 44 : 160, d.oh + dy));
+    const resizeNote = d.kind === 'note-resize' ? this.doc?.notes?.[d.id] : null;
+    const isImgNote = resizeNote?.kind === 'image';
+    const isTimerCard = Boolean(resizeNote && extractSingleTimerToken(resizeNote.text));
+    const dims = computeResizedDimensions({
+     startW: d.ow,
+     startH: d.oh,
+     dw: dx,
+     dh: dy,
+     minW: d.kind === 'note-resize' ? (isTimerCard ? 160 : 120) : 200,
+     maxW: 1600,
+     minH: d.kind === 'note-resize' ? (isTimerCard ? 96 : 44) : 160,
+     maxH: 1400,
+     axis: d.axis || 'both',
+     lockAspect: Boolean(isImgNote && e.shiftKey)
+    });
+    d.w = dims.w;
+    d.h = dims.h;
    }
    if (d.kind === 'note' || d.kind === 'section' || d.kind === 'embed' || d.kind === 'checkin') {
     const now = performance.now();
@@ -2013,6 +2987,7 @@ export class EmergensWhiteboard extends HTMLElement {
    }
    const d = this.localDrag;
    if (!d || d.pointerId !== e.pointerId) return;
+   syncSmartGuidesOverlay(this.world, null);
    if (this._suppressHudClick)
     setTimeout(() => {
      this._suppressHudClick = false;
@@ -2021,10 +2996,14 @@ export class EmergensWhiteboard extends HTMLElement {
     this.localDrag = null;
     if (!d.moved) {
      if (d.isNote) {
-      this.selectedIds = toggleSelection(this.selectedIds, d.fromId, {additive: true});
-      this.selected = this.selectedIds.size ? [...this.selectedIds].at(-1) : null;
-      this.rt?.presence({focusNote: this.selected ?? null});
-      this.queueRender();
+      const idsToCopy = this.selectedIds?.has?.(d.fromId) && this.selectedIds.size > 1 ? [...this.selectedIds] : [d.fromId];
+      if (this.copySelectedNotes(null, {overrideNoteIds: idsToCopy})) {
+       flashCopiedElement(this.noteEls.get(d.fromId) || this.pinnedHud?.querySelector?.(`.note[data-id="${d.fromId}"]`));
+      }
+     } else if (d.isSection) {
+      if (this.copySelectedNotes(null, {overrideSectionId: d.fromId})) {
+       flashCopiedElement(this.world?.querySelector?.(`.section[data-id="${d.fromId}"]`));
+      }
      }
      return;
     }
@@ -2043,6 +3022,14 @@ export class EmergensWhiteboard extends HTMLElement {
    }
    if (!d.moved) {
     this.localDrag = null;
+    if (d.kind === 'note-clone') {
+     if (d.altStackBeneathId && this.doc?.notes[d.altStackBeneathId]) {
+      this.bringNoteToFront(d.altStackBeneathId);
+      this.select(d.altStackBeneathId);
+      return;
+     }
+     return this.queueRender();
+    }
     if ((d.kind === 'note' || d.kind === 'screen-note') && d.clickEdit) {
      this.startEdit(d.id);
      return;
@@ -2052,6 +3039,29 @@ export class EmergensWhiteboard extends HTMLElement {
      return;
     }
     return this.queueRender();
+   }
+   if (d.kind === 'note-clone') {
+    const moveDx = d.x - d.ox;
+    const moveDy = d.y - d.oy;
+    const cloneOps = (d.sourceIds || [])
+     .map(sid => this.doc?.notes?.[sid])
+     .filter(Boolean)
+     .map(sn => this.buildNoteCloneOp(sn, moveDx, moveDy));
+    const newIds = cloneOps.map(o => o.id);
+    this.localDrag = null;
+    this.render();
+    if (cloneOps.length) {
+     void this.commitBatchOps(cloneOps, 'Klona kort').then(ok => {
+      const created = newIds.filter(id => this.doc?.notes?.[id]);
+      if (ok && created.length) {
+       this.selectedIds = new Set(created);
+       this.selected = created[created.length - 1];
+       this.rt?.presence({focusNote: this.selected});
+      }
+      this.render();
+     });
+    }
+    return;
    }
    if (d.kind === 'screen-note' || d.kind === 'screen-note-resize') {
     if (d.id === '__local_qr__') {
@@ -2074,11 +3084,13 @@ export class EmergensWhiteboard extends HTMLElement {
     const multiIds = this.selectedIds.size > 1 && this.selectedIds.has(d.id) ? [...this.selectedIds] : null;
     this.rt?.signal('drag', {id: d.id, end: true, ...(multiIds ? {notes: multiIds} : {})});
     if (multiIds) {
+     const moveOps = [];
      for (const sid of multiIds) {
       const sn = this.doc?.notes[sid];
       if (!sn || !canEdit(this.doc, sn, this.me).ok || this.getScreenPin(sn)) continue;
-      ops.push(this.op({type: 'note.update', id: sid, patch: {x: Math.round(sn.x + moveDx), y: Math.round(sn.y + moveDy)}}));
+      moveOps.push({type: 'note.update', id: sid, patch: {x: Math.round(sn.x + moveDx), y: Math.round(sn.y + moveDy)}});
      }
+     if (moveOps.length) ops.push(this.commitBatchOps(moveOps, 'Flytta kort'));
     } else {
      ops.push(this.op({type: 'note.update', id: d.id, patch: {x: d.x, y: d.y}}));
     }
@@ -2185,7 +3197,7 @@ export class EmergensWhiteboard extends HTMLElement {
    const hit = sel => e.target.closest(sel) || stack.find(el => el.matches?.(sel) || el.closest?.(sel))?.closest?.(sel) || null;
    if (
     hit(
-     'button, input, textarea, select, label, [contenteditable], .note-tools, .reactions, .popover, .timer-pop, .theme-pop, .checkin-box, .embed-card, .embed-body, .embed-head, .b-table-wrap, .b-chk-list, .b-card-actions'
+     'button, input, textarea, select, label, [contenteditable], .note-tools, .reactions, .popover, .timer-pop, .theme-pop, .checkin-box, .embed-card, .embed-body, .embed-head, .b-table-wrap, .b-chk-list, .b-card-actions, .b-timer-controls, .b-timer-editor, .section-deck-bar, .resize, .resize-e, .resize-s'
     )
    )
     return;
@@ -2196,6 +3208,20 @@ export class EmergensWhiteboard extends HTMLElement {
      this.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
      return;
     }
+    if (note?.kind === 'image' && note.imageUrl) {
+     openMediaViewer(this.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
+     return;
+    }
+    if (
+     note &&
+     !note.masked &&
+     (note.kind === 'note' || note.kind === 'text' || note.kind === 'heading') &&
+     extractSingleTimerToken(note.text) &&
+     canEdit(this.doc, note, this.me).ok
+    ) {
+     this.openBoardTimerEditor(note.id, true);
+     return;
+    }
     if (note && note.kind !== 'table' && note.kind !== 'checklist' && note.kind !== 'qr' && canEdit(this.doc, note, this.me).ok) this.startEdit(note.id);
     return;
    }
@@ -2204,46 +3230,12 @@ export class EmergensWhiteboard extends HTMLElement {
    const titleEl = hit('.section-title');
    if (titleEl && this.isAdmin) return this.startSectionEdit(titleEl.closest('.section').dataset.id, 'title');
    if (hit('.section-header')) return;
+   const secEl = hit('.section');
+   const secId = secEl?.dataset?.id || null;
+   if (secId) this.setActiveSection(secId);
    const rect = vp.getBoundingClientRect();
    const w = this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-   this.createNote({x: w.x, y: w.y});
-  });
-
-  vp.addEventListener('paste', e => {
-   const path = e.composedPath ? e.composedPath() : [e.target];
-   if (
-    e.target?.closest?.('input, textarea, select, [contenteditable], .embed-card') ||
-    path.some(el => el instanceof Element && (el.matches?.('input, textarea, select, [contenteditable]') || el.classList?.contains('embed-card')))
-   ) {
-    return;
-   }
-   const raw = e.clipboardData?.getData('text/plain') || '';
-   if (!raw.trim()) return;
-   const center = this.lastCursor?.x !== undefined ? this.lastCursor : this.viewCenter();
-   if (looksLikeChecklist(raw)) {
-    e.preventDefault();
-    e.stopPropagation();
-    const items = parseChecklistText(raw).map(it => ({id: newId('chk'), text: it.text, done: Boolean(it.done), owner: it.owner || ''}));
-    void this.createNote({x: center.x, y: center.y, kind: 'checklist', title: 'Checklista', checklist: items, edit: false});
-    return;
-   }
-   if (raw.includes('\t') || raw.includes('|') || (raw.includes('\n') && raw.includes(','))) {
-    const tbl = parseAnyDataToTable(raw);
-    if (tbl.rows.length >= 1) {
-     e.preventDefault();
-     e.stopPropagation();
-     const clean = v => (v === null || v === undefined ? '' : String(v));
-     void this.createNote({
-      x: center.x,
-      y: center.y,
-      kind: 'table',
-      title: 'Tabell',
-      headers: tbl.headers.map(clean),
-      rows: tbl.rows.map(r => r.map(clean)),
-      edit: false
-     });
-    }
-   }
+   this.createNote({x: w.x, y: w.y, ...(secId ? {sectionId: secId} : {})});
   });
 
   vp.addEventListener('contextmenu', e => {
@@ -2256,13 +3248,26 @@ export class EmergensWhiteboard extends HTMLElement {
    if (noteEl) {
     const note = this.doc?.notes?.[noteEl.dataset.id];
     if (!note) return;
-    this.select(note.id);
+    if (!this.selectedIds.has(note.id)) this.select(note.id);
+    const tabId = this.activeTabId || 'tab_main';
+    const layoutNotes = [...this.selectedIds]
+     .map(id => this.doc?.notes?.[id])
+     .filter(n => n && (n.tabId || 'tab_main') === tabId && !this.getScreenPin(n) && canEdit(this.doc, n, this.me).ok);
     const xferItems = this.noteToTransferItems(note);
     openContextMenu(this.root, {
      x: e.clientX,
      y: e.clientY,
      title: note.title || (note.kind === 'table' ? 'Tabell' : note.kind === 'checklist' ? 'Checklista' : 'Lapp'),
      items: [
+      ...(layoutNotes.length >= 2
+       ? [
+          {header: 'Magisk layout'},
+          {label: '✨ Strukturera', onSelect: () => void this.runBoardSpatialLayout('tidy', layoutNotes)},
+          {label: '🧲 Fös ihop', onSelect: () => void this.runBoardSpatialLayout('pack', layoutNotes)},
+          {label: '↔ Separera', onSelect: () => void this.runBoardSpatialLayout('spread', layoutNotes)},
+          {divider: true}
+         ]
+       : []),
       {header: `Skicka till ${suiteName()}-flik`},
       {label: 'Anteckningar (kopia)', onSelect: () => this.sendBoardItems('notes', 'copy', xferItems)},
       {label: 'Anteckningar (live-länk)', hint: 'live', onSelect: () => this.sendBoardItems('notes', 'live', xferItems)},
@@ -2358,7 +3363,25 @@ export class EmergensWhiteboard extends HTMLElement {
   });
 
   vp.addEventListener('keydown', async e => {
+   if (this.handleBoardTimerKeydown(e)) return;
    const target = e.target;
+   if (
+    target instanceof HTMLInputElement &&
+    (target.dataset.btblCell ||
+     target.dataset.btblGhost ||
+     target.dataset.btblTitle ||
+     target.dataset.btblHdr ||
+     target.dataset.bchkTitle ||
+     target.dataset.bchkText) &&
+    (((e.ctrlKey || e.metaKey) && e.key === 'Enter') || e.key === 'Escape')
+   ) {
+    if (this.root.querySelector('.suite-ref-popover')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    target.blur();
+    this.viewport?.focus({preventScroll: true});
+    return;
+   }
    if (target instanceof HTMLInputElement && target.dataset.btblCell) {
     const nid = target.dataset.btblCell;
     const ri = Number(target.dataset.row);
@@ -2522,7 +3545,12 @@ export class EmergensWhiteboard extends HTMLElement {
    }
   });
 
+  vp.addEventListener('submit', e => {
+   this.handleBoardTimerSubmit(e);
+  });
+
   vp.addEventListener('click', async e => {
+   if (this.handleBoardTimerClick(e)) return;
    const openQrBtn = e.target.closest('[data-open-qr]');
    if (openQrBtn) {
     e.stopPropagation();
@@ -2607,6 +3635,7 @@ export class EmergensWhiteboard extends HTMLElement {
   });
 
   vp.addEventListener('keydown', e => {
+   if (isEventInsideSuiteModal(e)) return;
    this.lastActivityAt = Date.now();
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
@@ -2625,6 +3654,12 @@ export class EmergensWhiteboard extends HTMLElement {
     e.target?.closest?.('.embed-card, textarea, input, select, [contenteditable]') ||
     path.some(n => n instanceof Element && (n.matches?.('textarea, input, select, [contenteditable]') || n.classList?.contains('embed-card')))
    ) {
+    return;
+   }
+   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    e.stopPropagation();
+    void this.duplicateSelectedNotes();
     return;
    }
    const id = this.selected;
@@ -2697,6 +3732,7 @@ export class EmergensWhiteboard extends HTMLElement {
  }
 
  cancelDrag() {
+  syncSmartGuidesOverlay(this.world, null);
   this.localDrag = null;
   this.viewport?.classList.remove('panning');
   this.queueRender();
@@ -2717,6 +3753,383 @@ export class EmergensWhiteboard extends HTMLElement {
 
  openFinder() {
   openInserter(this);
+ }
+
+ copySelectedNotes(e = null, {overrideNoteIds = null, overrideSectionId = null, silentToast = false} = {}) {
+  if (!this.doc || this.editing) return false;
+  const tabId = this.activeTabId || 'tab_main';
+  const rawIds = Array.isArray(overrideNoteIds) ? overrideNoteIds : this.selectedIds?.size ? [...this.selectedIds] : this.selected ? [this.selected] : [];
+  const selectedNotes = rawIds
+   .map(id => this.doc?.notes?.[id])
+   .filter(n => n && (n.tabId || 'tab_main') === tabId && !n.masked && (!n.hidden || canEdit(this.doc, n, this.me).ok));
+  const secId = overrideSectionId || (!rawIds.length ? this.activeSectionId : null);
+  const activeSec = secId ? this.doc?.sections?.[secId] : null;
+  const sectionNotes = activeSec
+   ? Object.values(this.doc?.notes || {}).filter(
+      n => n && (n.tabId || 'tab_main') === tabId && n.sectionId === activeSec.id && !n.masked && (!n.hidden || canEdit(this.doc, n, this.me).ok)
+     )
+   : [];
+  const notesToCopy = selectedNotes.length
+   ? selectedNotes
+   : sectionNotes.length
+     ? sectionNotes
+     : activeSec
+       ? [
+          {
+           id: activeSec.id,
+           kind: 'heading',
+           title: activeSec.title || 'Sektion',
+           text: activeSec.hint || '',
+           color: activeSec.color || '',
+           shape: 'rect',
+           x: activeSec.x || 0,
+           y: activeSec.y || 0,
+           w: activeSec.w || 320,
+           h: 110
+          }
+         ]
+       : [];
+  if (!notesToCopy.length) return false;
+
+  const fallbackShare = resolveShareInfo({
+   roomId: this.boardId,
+   tool: 'whiteboard',
+   server: this.server,
+   shareUrl: this.getAttribute('share-url') || '',
+   code: this.getAttribute('room-code') || ''
+  });
+  const roomQrUrl = this.meta?.joinUrl || fallbackShare.joinUrl;
+  const roomQrCode = this.meta?.code || fallbackShare.code;
+
+  const copyItems = notesToCopy.map(n => {
+   let readableText = n.text || '';
+   const checklistItems = n.kind === 'checklist' ? (Array.isArray(n.items) ? n.items : Array.isArray(n.checklist) ? n.checklist : []) : null;
+   if (!readableText && checklistItems) {
+    readableText = checklistItems.map(it => `${it?.done ? '[x]' : '[ ]'} ${it?.text || ''}`).join('\n');
+   } else if (!readableText && n.kind === 'table') {
+    const hdrs = Array.isArray(n.headers) ? n.headers : [];
+    const rows = Array.isArray(n.rows) ? n.rows : [];
+    readableText = [hdrs.join(' | '), ...rows.map(r => (Array.isArray(r) ? r.join(' | ') : ''))].filter(Boolean).join('\n');
+   }
+   const qrMeta =
+    n.kind === 'qr'
+     ? {
+        title: n.title || this.doc?.title || 'QR-kod',
+        qrUrl: n.qrUrl || roomQrUrl,
+        qrCode: n.qrCode || roomQrCode
+       }
+     : null;
+   return {
+    ...n,
+    ...(qrMeta || {}),
+    text: readableText,
+    ...(checklistItems ? {items: checklistItems.map(it => ({...it}))} : {}),
+    ...(n.kind === 'table'
+     ? {
+        headers: Array.isArray(n.headers) ? [...n.headers] : [],
+        rows: Array.isArray(n.rows) ? n.rows.map(r => (Array.isArray(r) ? [...r] : [])) : []
+       }
+     : {}),
+    ...(n.kind === 'shortcut' && n.shortcut && typeof n.shortcut === 'object' ? {shortcut: {...n.shortcut}} : {}),
+    ...(n.kind === 'person'
+     ? {
+        personName: n.personName || n.title || '',
+        personRole: n.personRole || '',
+        personEmail: n.personEmail || ''
+       }
+     : {}),
+    w: n.w || 200,
+    h: this.noteEls.get(n.id)?.offsetHeight || n.h || 150
+   };
+  });
+  const entry = pushCanvasSelection(copyItems, {
+   sourceTool: 'whiteboard',
+   sourceTitle: this.doc?.title || 'Board'
+  });
+  if (!entry) return false;
+  this._lastCopyRecord = {entry, at: Date.now()};
+  writeClipboardEntryToNative(entry, e?.clipboardData ? e : null);
+  if (!silentToast && this.boardEl) {
+   toast(this.boardEl, notesToCopy.length > 1 ? `Kopierade ${notesToCopy.length} objekt ✓ (Ctrl+V klistrar in)` : 'Kopierade objekt ✓ (Ctrl+V klistrar in)');
+  }
+  return true;
+ }
+
+ handleCopyEvent(e) {
+  if (e && !isToolElementActiveForClipboard(this, e)) return;
+  const now = Date.now();
+  if (e?.clipboardData && this._lastCopyRecord && now - this._lastCopyRecord.at < 260 && this._lastCopyRecord.entry) {
+   const cachedEntry = this._lastCopyRecord.entry;
+   this._lastCopyRecord = null;
+   writeClipboardEntryToNative(cachedEntry, e);
+   return;
+  }
+  const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+  if (selText.trim()) {
+   const entry = pushClipboardEntry({
+    kind: 'text',
+    sourceTool: 'whiteboard',
+    sourceTitle: this.doc?.title || 'Tavla',
+    preview: selText.trim().slice(0, 140),
+    plainText: selText
+   });
+   if (entry) this._lastCopyRecord = {entry, at: now};
+   return;
+  }
+  this.copySelectedNotes(e);
+ }
+
+ handleBoardPasteEvent(e) {
+  if (!this.canAddNotes() || !isToolElementActiveForClipboard(this, e)) return;
+  const resolved = resolveClipboardEntryForPaste(e.clipboardData, {structuredKinds: STRUCTURED_CLIP_KINDS});
+  if (resolved.entry) {
+   e.preventDefault();
+   e.stopPropagation();
+   void this.pasteStructuredClipboardEntry(resolved.entry);
+   return;
+  }
+  const raw = resolved.nativeText || e.clipboardData?.getData('text/plain') || '';
+  const trimmedRaw = String(raw || '').trim();
+  if (!trimmedRaw) return;
+  const center = this.lastCursor?.x !== undefined ? this.lastCursor : this.viewCenter();
+  if (looksLikeChecklist(raw)) {
+   e.preventDefault();
+   e.stopPropagation();
+   const items = parseChecklistText(raw).map(it => ({id: newId('chk'), text: it.text, done: Boolean(it.done), owner: it.owner || ''}));
+   void this.createNote({x: center.x, y: center.y, kind: 'checklist', title: 'Checklista', checklist: items, edit: false});
+   return;
+  }
+  if (raw.includes('\t') || raw.includes('|') || (raw.includes('\n') && raw.includes(','))) {
+   const tbl = parseAnyDataToTable(raw);
+   if (tbl.rows.length >= 1) {
+    e.preventDefault();
+    e.stopPropagation();
+    const clean = v => (v === null || v === undefined ? '' : String(v));
+    void this.createNote({
+     x: center.x,
+     y: center.y,
+     kind: 'table',
+     title: 'Tabell',
+     headers: tbl.headers.map(clean),
+     rows: tbl.rows.map(r => r.map(clean)),
+     edit: false
+    });
+    return;
+   }
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  void this.createNote({x: center.x, y: center.y, kind: 'note', text: regenerateLiveWidgetIdsInText(trimmedRaw), edit: false});
+ }
+
+ async pasteStructuredClipboardEntry(entry) {
+  if (!this.doc || !this.canAddNotes() || !entry) return false;
+  const center = this.lastCursor?.x !== undefined ? this.lastCursor : this.viewCenter();
+  const pasteKey = `${this.activeTabId || 'tab_main'}:${entry.id || entry.copiedAt || entry.plainText || entry.imageUrl || ''}`;
+  if (this._lastPasteKey === pasteKey) this._pasteRepeatCount += 1;
+  else {
+   this._lastPasteKey = pasteKey;
+   this._pasteRepeatCount = 1;
+  }
+  const stageSize = entry.payload?.stageSize || {w: 960, h: 540};
+  const normalized = normalizePasteGroup(entry, {
+   targetTool: 'whiteboard',
+   anchor: center,
+   stageSize,
+   pasteCount: this._pasteRepeatCount
+  });
+  if (!normalized.length) return false;
+  const tabId = this.activeTabId || 'tab_main';
+  const createOps = normalized.map(it => {
+   const id = newId('n');
+   const op = {
+    type: 'note.create',
+    id,
+    kind: it.kind || 'note',
+    shape: it.shape || 'rect',
+    title: regenerateLiveWidgetIdsInText(it.title || ''),
+    text: regenerateLiveWidgetIdsInText(it.text || ''),
+    color: it.color || (it.kind === 'heading' || it.kind === 'text' ? '#18181b' : this.myColor()),
+    tabId,
+    x: Math.round(it.x),
+    y: Math.round(it.y),
+    w: it.w,
+    h: it.h
+   };
+   if (it.imageUrl) op.imageUrl = it.imageUrl;
+   if (it.qrUrl !== undefined) op.qrUrl = String(it.qrUrl ?? '');
+   if (it.qrCode !== undefined) op.qrCode = String(it.qrCode ?? '');
+   if (Array.isArray(it.items)) {
+    op.items = it.items.map(chk => ({
+     id: newId('chk'),
+     text: String(chk?.text ?? ''),
+     done: Boolean(chk?.done),
+     ...(chk?.owner ? {owner: String(chk.owner)} : {})
+    }));
+   }
+   if (Array.isArray(it.headers)) op.headers = it.headers.map(h => String(h ?? ''));
+   if (Array.isArray(it.rows)) op.rows = it.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []));
+   if (it.shortcut && typeof it.shortcut === 'object') op.shortcut = {...it.shortcut};
+   if (it.kind === 'person' || it.personName !== undefined || it.personRole !== undefined || it.personEmail !== undefined) {
+    if (it.personName !== undefined) op.personName = String(it.personName ?? '');
+    if (it.personRole !== undefined) op.personRole = String(it.personRole ?? '');
+    if (it.personEmail !== undefined) op.personEmail = String(it.personEmail ?? '');
+   }
+   return op;
+  });
+  const newIds = createOps.map(o => o.id);
+  const ok = await this.commitBatchOps(createOps, 'Klistra in objekt');
+  const created = newIds.filter(id => this.doc?.notes?.[id]);
+  if (ok && created.length) {
+   this.selectedIds = new Set(created);
+   this.selected = created[created.length - 1];
+   this.rt?.presence({focusNote: this.selected});
+   this.render();
+   if (this.boardEl) {
+    toast(this.boardEl, created.length > 1 ? `Klistrade in ${created.length} objekt ✓` : 'Klistrade in objekt ✓');
+   }
+   return true;
+  }
+  return false;
+ }
+
+ openClipboardHistory() {
+  if (!this.root || !this.doc) return;
+  openClipboardHistoryModal(this.root, {
+   targetTool: 'whiteboard',
+   onPaste: async entry => {
+    const center = this.lastCursor?.x !== undefined ? this.lastCursor : this.viewCenter();
+    if (entry.kind === 'ark-cells' && entry.payload?.matrixValues?.length > 1) {
+     const mat = entry.payload.matrixValues;
+     const clean = v => (v === null || v === undefined ? '' : String(v));
+     await this.createNote({
+      x: center.x,
+      y: center.y,
+      kind: 'table',
+      title: entry.sourceTitle || 'Tabell',
+      headers: mat[0].map(clean),
+      rows: mat.slice(1).map(r => r.map(clean)),
+      edit: false
+     });
+     return;
+    }
+    if (STRUCTURED_CLIP_KINDS.has(entry.kind)) {
+     await this.pasteStructuredClipboardEntry(entry);
+     return;
+    }
+    const text = regenerateLiveWidgetIdsInText(entry.plainText || entry.preview || '');
+    if (text) {
+     await this.createNote({
+      x: center.x,
+      y: center.y,
+      kind: 'note',
+      text,
+      edit: false
+     });
+    }
+   }
+  });
+ }
+
+ handleCommandCollect(e) {
+  const collector = e.detail;
+  if (!collector || !this.doc) return;
+  collector.setCapability('openClipboard', () => this.openClipboardHistory());
+  collector.setCapability('openQr', () => openShare(this));
+  collector.addLiveAction({
+   id: 'open-shortcuts',
+   title: 'Tangentbordsgenvägar (?)',
+   subtitle: 'Visa översikt över kortkommandon och musgester',
+   icon: '⌨️',
+   aliases: ['shortcuts', 'genvägar', 'kortkommandon', 'help', 'hjälp', '?'],
+   run: () => openShortcutsModal(this.root, {tool: 'whiteboard'})
+  });
+  const activeTabLayout = this.activeTabId || 'tab_main';
+  const editableSelected = [...(this.selectedIds || [])]
+   .map(id => this.doc?.notes?.[id])
+   .filter(n => n && (n.tabId || 'tab_main') === activeTabLayout && !this.getScreenPin(n) && canEdit(this.doc, n, this.me).ok);
+  if (editableSelected.length >= 2) {
+   collector.addLiveAction({
+    id: 'board-layout-tidy',
+    title: 'Strukturera markerade kort',
+    subtitle: `${editableSelected.length} kort i rad, kolumn eller rutnät`,
+    icon: '✨',
+    aliases: ['strukturera', 'tidy', 'ordna', 'stada'],
+    run: () => void this.runBoardSpatialLayout('tidy', editableSelected)
+   });
+   collector.addLiveAction({
+    id: 'board-layout-pack',
+    title: 'Fös ihop markerade kort',
+    subtitle: `${editableSelected.length} kort tätare utan överlapp`,
+    icon: '🧲',
+    aliases: ['fos ihop', 'pack', 'samla'],
+    run: () => void this.runBoardSpatialLayout('pack', editableSelected)
+   });
+   collector.addLiveAction({
+    id: 'board-layout-spread',
+    title: 'Separera markerade kort',
+    subtitle: `${editableSelected.length} kort med luft utan överlapp`,
+    icon: '↔',
+    aliases: ['separera', 'sprid', 'spread'],
+    run: () => void this.runBoardSpatialLayout('spread', editableSelected)
+   });
+  }
+  collector.addLiveAction({
+   id: 'board-share',
+   title: 'Helskärms-QR & bjud in',
+   subtitle: 'Visa stor QR-kod, länk och inbjudan för rummet',
+   icon: '📱',
+   aliases: ['qr', 'helskarm', 'bjudin'],
+   run: () => openShare(this)
+  });
+  if (this.isAdmin) {
+   collector.addLiveAction({
+    id: 'facilitate',
+    title: 'Öppna Facilitera-panel',
+    subtitle: 'Timer, faser, tyst runda, magneter och avslut',
+    icon: '🎛',
+    aliases: ['facilitate', 'admin', 'timer', 'runda'],
+    run: () => openAdminDrawer(this)
+   });
+  }
+  if (typeof this.toggleQrCard === 'function') {
+   const visible = Boolean(this.isLocalQrVisible?.() ?? this.getQrPinned?.());
+   collector.addLiveAction({
+    id: 'corner-qr',
+    title: visible ? 'Dölj flyttbar hörn-QR' : 'Visa flyttbar hörn-QR',
+    subtitle: 'Fäst QR-kod direkt på whiteboarden',
+    icon: '📌',
+    badge: visible ? 'PÅ' : 'AV',
+    active: visible,
+    aliases: ['horn-qr', 'pin'],
+    run: () => void this.toggleQrCard(!visible)
+   });
+  }
+
+  const activeTab = this.activeTabId || 'tab_main';
+  const selectedIds = this.selectedIds?.size ? [...this.selectedIds] : this.selected ? [this.selected] : [];
+  const notes = selectedIds.length
+   ? selectedIds.map(id => this.doc.notes?.[id]).filter(Boolean)
+   : Object.values(this.doc.notes || {}).filter(n => (n.tabId || 'tab_main') === activeTab && !n.hidden);
+  const transferItems = notes.flatMap(n => this.noteToTransferItems(n));
+  if (transferItems.length) {
+   const countLabel = selectedIds.length ? `${selectedIds.length} valda lappar` : `${notes.length} lappar`;
+   for (const t of [
+    {tool: 'deck', label: 'Skicka till Deck', aliases: ['deck', 'slides']},
+    {tool: 'notes', label: 'Skicka till Notes', aliases: ['notes']},
+    {tool: 'mindmap', label: 'Skicka till Mind', aliases: ['mind', 'mindmap']},
+    {tool: 'ark', label: 'Skicka till Ark', aliases: ['ark']}
+   ]) {
+    collector.addMoveAction({
+     id: `board-send:${t.tool}`,
+     title: t.label,
+     subtitle: countLabel,
+     icon: '↗',
+     aliases: t.aliases,
+     run: () => this.sendBoardItems(t.tool, 'copy', transferItems)
+    });
+   }
+  }
  }
 
  setActiveSection(id) {
@@ -2767,6 +4180,154 @@ export class EmergensWhiteboard extends HTMLElement {
   this.stackPeek = null;
  }
 
+ canAddNotes() {
+  if (!this.doc || !this.me) return false;
+  if (this.doc.closedAt) return false;
+  if (this.isAdmin) return true;
+  const s = this.doc.settings || {};
+  return Boolean(s.allowMemberCreate && !s.frozen);
+ }
+
+ closeTopPopover() {
+  let closed = false;
+  if (this.openPop) {
+   this.closePopover();
+   closed = true;
+  }
+  if (this.openThemePop) {
+   this.closeThemePop();
+   closed = true;
+  }
+  if (this.openLensPop) {
+   this.closeLensMenu();
+   closed = true;
+  }
+  if (this.openAnonPop) {
+   this.closeAnonPop();
+   closed = true;
+  }
+  if (this.openTimerPop) {
+   this.closeTimerPop();
+   closed = true;
+  }
+  if (this.dockPaletteOpen) {
+   this.dockPaletteOpen = false;
+   this.renderDock();
+   closed = true;
+  }
+  if (this.stackPeek) {
+   this.hideStackPeek();
+   closed = true;
+  }
+  return closed;
+ }
+
+ buildNoteCloneOp(note, dx = 28, dy = 28) {
+  const id = newId('n');
+  const tabId = note.tabId || this.activeTabId || 'tab_main';
+  const op = {
+   type: 'note.create',
+   id,
+   kind: note.kind || 'note',
+   shape: note.shape || 'rect',
+   title: regenerateLiveWidgetIdsInText(note.title ?? ''),
+   text: regenerateLiveWidgetIdsInText(note.text ?? ''),
+   color: note.color,
+   pinned: false,
+   tabId,
+   x: Math.round((note.x ?? 0) + dx),
+   y: Math.round((note.y ?? 0) + dy),
+   w: note.w,
+   h: note.h,
+   cardStyle: note.cardStyle || 'solid',
+   ...(note.font ? {font: note.font} : {}),
+   ...(Array.isArray(note.tags) && note.tags.length ? {tags: [...note.tags]} : {}),
+   ...(note.collapsed ? {collapsed: true} : {}),
+   ...(note.anonymous ? {anonymous: true} : {}),
+   ...(note.liveRef ? {liveRef: {...note.liveRef}} : {})
+  };
+  if (note.kind === 'table') {
+   op.headers = Array.isArray(note.headers) && note.headers.length ? [...note.headers] : ['Kolumn 1', 'Kolumn 2'];
+   op.rows = Array.isArray(note.rows) && note.rows.length ? note.rows.map(r => [...r]) : [['', '']];
+  } else if (note.kind === 'checklist') {
+   const srcItems = Array.isArray(note.items) ? note.items : Array.isArray(note.checklist) ? note.checklist : [];
+   op.items = srcItems.map(it => ({...it, id: newId('chk')}));
+  } else if (note.kind === 'image' && note.imageUrl) {
+   op.imageUrl = note.imageUrl;
+  } else if (note.kind === 'shortcut' && note.shortcut) {
+   op.shortcut = {...note.shortcut};
+  } else if (note.kind === 'person') {
+   op.personName = note.personName || '';
+   op.personRole = note.personRole || '';
+   op.personEmail = note.personEmail || '';
+  }
+  return op;
+ }
+
+ async commitBatchOps(ops, label) {
+  if (!ops.length) return false;
+  if (typeof this.rt?.batch === 'function') {
+   const res = await this.rt.batch(ops, {label});
+   return res?.ok !== false;
+  }
+  const undoEntries = [];
+  let ok = true;
+  for (const op of ops) {
+   const undoEntry = this.buildUndoEntry(op);
+   const r = await this.op(op, {skipHistory: true});
+   if (r?.ok === false) {
+    ok = false;
+   } else if (undoEntry) {
+    undoEntries.push(undoEntry);
+   }
+  }
+  if (undoEntries.length) {
+   this.history.push({
+    label: label || 'Batch',
+    undo: async () => {
+     let allOk = true;
+     for (let i = undoEntries.length - 1; i >= 0; i--) {
+      const r = await undoEntries[i].undo();
+      if (r === false) allOk = false;
+     }
+     return allOk;
+    },
+    redo: async () => {
+     let allOk = true;
+     for (let i = 0; i < undoEntries.length; i++) {
+      const r = await undoEntries[i].redo();
+      if (r === false) allOk = false;
+     }
+     return allOk;
+    }
+   });
+   this.renderTopbar?.();
+  }
+  return ok;
+ }
+
+ async duplicateSelectedNotes() {
+  if (!this.canAddNotes()) return false;
+  const tabId = this.activeTabId || 'tab_main';
+  const rawIds = this.selectedIds?.size ? [...this.selectedIds] : this.selected ? [this.selected] : [];
+  const notes = rawIds
+   .map(id => this.doc?.notes?.[id])
+   .filter(n => n && (n.tabId || 'tab_main') === tabId && !this.getScreenPin(n) && canEdit(this.doc, n, this.me).ok);
+  if (!notes.length) return false;
+  const ops = notes.map(n => this.buildNoteCloneOp(n, 28, 28));
+  const newIds = ops.map(o => o.id);
+  const ok = await this.commitBatchOps(ops, 'Duplicera kort');
+  const created = newIds.filter(id => this.doc?.notes?.[id]);
+  if (ok && created.length) {
+   this.selectedIds = new Set(created);
+   this.selected = created[created.length - 1];
+   this.rt?.presence({focusNote: this.selected});
+   this.render();
+   return true;
+  }
+  return false;
+ }
+
  async bulkDeleteSelected() {
   const ids = [...this.selectedIds].filter(id => {
    const n = this.doc?.notes[id];
@@ -2774,9 +4335,85 @@ export class EmergensWhiteboard extends HTMLElement {
   });
   if (!ids.length) return;
   this.select(null);
-  for (const id of ids) {
-   await this.op({type: 'note.delete', id});
+  const ops = ids.map(id => ({type: 'note.delete', id}));
+  await this.commitBatchOps(ops, 'Ta bort markerade kort');
+ }
+
+ async runBoardSpatialLayout(action, targetNotes = null) {
+  if (!this.doc) return false;
+  const tabId = this.activeTabId || 'tab_main';
+  const rawList = Array.isArray(targetNotes) ? targetNotes : [...this.selectedIds].map(id => this.doc?.notes?.[id]);
+  const notes = rawList.filter(n => n && (n.tabId || 'tab_main') === tabId && !this.getScreenPin(n) && canEdit(this.doc, n, this.me).ok);
+  if (notes.length < 2) return false;
+
+  const items = notes.map((n, idx) => ({
+   id: n.id,
+   x: n.x,
+   y: n.y,
+   w: n.w || 200,
+   h: this.noteEls.get(n.id)?.offsetHeight || n.h || 150,
+   index: idx
+  }));
+
+  let moves = [];
+  let label = 'Ordna kort';
+  if (action === 'tidy') {
+   const selSig = `${tabId}:${notes
+    .map(n => n.id)
+    .sort()
+    .join(',')}`;
+   if (this._lastTidySelSig !== selSig) {
+    this._lastTidyMode = null;
+    this._lastTidySelSig = selSig;
+   }
+   const requestedMode = this._lastTidyMode ? nextTidyCycleMode(this._lastTidyMode) : 'auto';
+   const tidyRes = computeTidyLayout(items, {mode: requestedMode, gap: 24});
+   this._lastTidyMode = tidyRes.mode;
+   moves = tidyRes.moves;
+   label = 'Strukturera kort';
+  } else if (action === 'pack') {
+   this._lastTidyMode = null;
+   moves = computePackLayout(items, {gap: 14});
+   label = 'Fös ihop kort';
+  } else if (action === 'spread') {
+   this._lastTidyMode = null;
+   moves = computeSpreadLayout(items, {gap: 28});
+   label = 'Separera kort';
+  } else {
+   return false;
   }
+
+  const origById = new Map(notes.map(n => [n.id, n]));
+  const ops = [];
+  for (const m of moves) {
+   const orig = origById.get(m.id);
+   if (!orig) continue;
+   const nx = Math.round(m.x);
+   const ny = Math.round(m.y);
+   if (nx !== orig.x || ny !== orig.y) {
+    ops.push({type: 'note.update', id: m.id, patch: {x: nx, y: ny}});
+   }
+  }
+  if (!ops.length) return false;
+
+  clearTimeout(this._layoutAnimTimer);
+  const animEls = [];
+  for (const op of ops) {
+   const el = this.noteEls.get(op.id);
+   if (el && !el.classList.contains('dragging')) {
+    el.classList.add('suite-layout-animating');
+    animEls.push(el);
+   }
+  }
+  const ok = await this.commitBatchOps(ops, label);
+  if (animEls.length) {
+   this._layoutAnimTimer = setTimeout(() => {
+    this._layoutAnimTimer = null;
+    for (const el of animEls) el.classList.remove('suite-layout-animating');
+   }, 185);
+  }
+  this.render();
+  return ok;
  }
 
  renderBulkBar() {
@@ -2796,15 +4433,30 @@ export class EmergensWhiteboard extends HTMLElement {
    return;
   }
   const paletteItems = getThemePalette(this.getThemePreference()).map((p, idx) => ({hex: p.hex, value: `tone:${idx}`, label: p.label}));
-  const sig = `${ids.join(',')}|${paletteItems.map(p => p.hex).join(',')}`;
+  const catalog = this._graphCatalog;
+  const hasPersonChips = ids.some(id => {
+   const n = this.doc?.notes[id];
+   if (!n || !canEdit(this.doc, n, this.me).ok) return false;
+   return (
+    textHasPersonChips(n.text, {catalog}) ||
+    textHasPersonChips(n.title, {catalog}) ||
+    (Array.isArray(n.items) && n.items.some(it => textHasPersonChips(it?.text, {catalog})))
+   );
+  });
+  const sig = `${ids.join(',')}|${paletteItems.map(p => p.hex).join(',')}|${hasPersonChips ? 'p1' : 'p0'}`;
   if (wrap._sig === sig) {
    wrap.hidden = false;
    return;
   }
   wrap._sig = sig;
   const canSend = typeof this.sendBoardItems === 'function';
+  const personSelectHtml = hasPersonChips
+   ? `<select class="suite-bulk-btn" data-bulk-person-view aria-label="Byt visningsläge på personer" title="Byt visningsläge för alla personer i markerade kort"><option value="">Personer: @Handle ▾</option>${PERSON_CHIP_VIEWS.map(v => `<option value="${v}">${esc(PERSON_CHIP_VIEW_LABELS[v])}</option>`).join('')}</select>`
+   : '';
   const actions = [
-   {id: 'spread', label: 'Sprid ut', title: 'Sprid ut markerade kort utan överlapp'},
+   {id: 'tidy', label: 'Strukturera', title: 'Ordna markerade kort i rad, kolumn eller rutnät (klicka igen för att växla)'},
+   {id: 'pack', label: 'Fös ihop', title: 'Fös ihop markerade kort utan överlapp'},
+   {id: 'spread', label: 'Separera', title: 'Separera överlappande eller trånga kort utan överlapp'},
    ...(canSend
     ? [
        {id: 'to-notes', label: '-> Notes', title: `Skicka markerade till ${toolFullName('notes')}`},
@@ -2814,7 +4466,7 @@ export class EmergensWhiteboard extends HTMLElement {
    {id: 'delete', label: 'Ta bort', danger: true, title: 'Ta bort markerade kort'}
   ];
   wrap.hidden = false;
-  wrap.innerHTML = `<div class="suite-bulk-bar">${renderBulkBarHtml({count: ids.length, unitLabel: 'kort markerade', palette: paletteItems, actions})}</div>`;
+  wrap.innerHTML = `<div class="suite-bulk-bar">${renderBulkBarHtml({count: ids.length, unitLabel: 'kort markerade', palette: paletteItems, actions})}${personSelectHtml}</div>`;
  }
 
  bindStackPeekAndBulk() {
@@ -2829,15 +4481,64 @@ export class EmergensWhiteboard extends HTMLElement {
    }
    if (e.target.closest('[data-sp-spread]') && this.stackPeek?.length) {
     const stackNotes = this.stackPeek.map(id => this.doc?.notes[id]).filter(Boolean);
-    const placements = computeSpreadPositions(stackNotes);
     this.hideStackPeek();
-    for (const p of placements) {
-     const n = this.doc?.notes[p.id];
-     if (n && canEdit(this.doc, n, this.me).ok) {
-      await this.op({type: 'note.update', id: p.id, patch: {x: p.x, y: p.y}});
+    if (stackNotes.length >= 2) {
+     await this.runBoardSpatialLayout('spread', stackNotes);
+    } else {
+     const placements = computeSpreadPositions(stackNotes);
+     const ops = [];
+     for (const p of placements) {
+      const n = this.doc?.notes[p.id];
+      if (n && canEdit(this.doc, n, this.me).ok) {
+       ops.push({type: 'note.update', id: p.id, patch: {x: p.x, y: p.y}});
+      }
      }
+     if (ops.length) await this.commitBatchOps(ops, 'Separera stapel');
     }
    }
+  });
+
+  this.$('.bulk-bar-wrap')?.addEventListener('change', async e => {
+   const sel = e.target.closest('[data-bulk-person-view]');
+   if (!sel) return;
+   e.stopPropagation();
+   const viewMode = sel.value;
+   sel.value = '';
+   if (!viewMode) return;
+   const catalog = this._graphCatalog;
+   const tabId = this.activeTabId || 'tab_main';
+   const ops = [];
+   for (const id of this.selectedIds) {
+    const n = this.doc?.notes[id];
+    if (!n || (n.tabId || 'tab_main') !== tabId || !canEdit(this.doc, n, this.me).ok) continue;
+    const patch = {};
+    if (typeof n.text === 'string' && n.text) {
+     const nextText = rewritePersonViewsInText(n.text, viewMode, {catalog});
+     if (nextText !== n.text) patch.text = nextText;
+    }
+    if (typeof n.title === 'string' && n.title) {
+     const nextTitle = rewritePersonViewsInText(n.title, viewMode, {catalog});
+     if (nextTitle !== n.title) patch.title = nextTitle;
+    }
+    if (Array.isArray(n.items)) {
+     let changedItems = false;
+     const nextItems = n.items.map(it => {
+      if (typeof it?.text !== 'string' || !it.text) return it;
+      const nextItText = rewritePersonViewsInText(it.text, viewMode, {catalog});
+      if (nextItText !== it.text) {
+       changedItems = true;
+       return {...it, text: nextItText};
+      }
+      return it;
+     });
+     if (changedItems) patch.items = nextItems;
+    }
+    if (Object.keys(patch).length > 0) {
+     ops.push({type: 'note.update', id, patch});
+    }
+   }
+   if (!ops.length) return;
+   await this.commitBatchOps(ops, 'Byt visningsläge på personer');
   });
 
   this.$('.bulk-bar-wrap')?.addEventListener('click', async e => {
@@ -2847,33 +4548,28 @@ export class EmergensWhiteboard extends HTMLElement {
     const tone = resolveColorTone(color);
     const nextColor = tone !== null ? `tone:${tone}` : color;
     const textPalette = this.activeTextColors();
+    const ops = [];
     for (const id of this.selectedIds) {
      const n = this.doc?.notes[id];
      if (n && canEdit(this.doc, n, this.me).ok) {
       const c = n.kind === 'heading' || n.kind === 'text' ? (tone !== null ? textPalette[tone % textPalette.length] : color) : nextColor;
-      await this.op({type: 'note.update', id, patch: {color: c}});
+      ops.push({type: 'note.update', id, patch: {color: c}});
      }
     }
+    if (ops.length) await this.commitBatchOps(ops, 'Färga markerade kort');
     return;
    }
    const act = e.target.closest('[data-bulk-act]')?.dataset.bulkAct;
    if (!act) return;
    if (act === 'clear') return this.select(null);
    if (act === 'delete') return this.bulkDeleteSelected();
-   if (act === 'spread') {
-    const list = [...this.selectedIds].map(id => this.doc?.notes[id]).filter(Boolean);
-    for (const p of computeSpreadPositions(list)) {
-     const n = this.doc?.notes[p.id];
-     if (n && canEdit(this.doc, n, this.me).ok) {
-      await this.op({type: 'note.update', id: p.id, patch: {x: p.x, y: p.y}});
-     }
-    }
+   if (act === 'tidy' || act === 'pack' || act === 'spread') {
+    await this.runBoardSpatialLayout(act);
     return;
    }
    if (act === 'to-notes' || act === 'to-deck') {
     const items = [...this.selectedIds].flatMap(id => this.noteToTransferItems(this.doc?.notes[id]));
-    this.sendBoardItems(act === 'to-notes' ? 'notes' : 'deck', 'copy', items);
-    toast(this.boardEl, `${items.length} kort skickade till ${act === 'to-notes' ? 'Notes' : 'Deck'}.`);
+    await this.sendBoardItems(act === 'to-notes' ? 'notes' : 'deck', 'copy', items);
    }
   });
  }
@@ -2976,6 +4672,41 @@ export class EmergensWhiteboard extends HTMLElement {
   area.focus({preventScroll: true});
   area.setSelectionRange(area.value.length, area.value.length);
   this.resetContainerScroll();
+  if (Array.isArray(this._activeRefDetach)) {
+   for (const fn of this._activeRefDetach) fn?.();
+   this._activeRefDetach = [];
+  }
+  const pickerOpts = {
+   server: this.server,
+   getHeaders: () => this.graphHeaders(),
+   shadowRoot: this.root,
+   enableSlash: true,
+   getExtraItems: mode =>
+    mode === '/'
+     ? [{kind: 'slash-action', actionId: 'board-sample', payload: 'konsulter', label: '/sample · Generera Consid | Sample-lappar', detail: 'Syntetisk demo'}]
+     : [],
+   onAction: item => {
+    if (item.actionId === 'board-sample') {
+     for (const sop of buildBoardSampleOps(this.doc, {schema: item.payload || 'konsulter', count: 4})) {
+      this.op(sop);
+     }
+    }
+   },
+   onOpenView: view => {
+    this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}}));
+   },
+   onInsertImage: item => {
+    void this.createImageCard(item, note);
+   },
+   onUploadImage: async file => {
+    const uploaded = await this.uploadWorkspaceImage(file);
+    if (uploaded) await this.createImageCard(uploaded, note);
+   }
+  };
+  this._activeRefDetach.push(attachRefPicker(area, pickerOpts));
+  if (titleInput) {
+   this._activeRefDetach.push(attachRefPicker(titleInput, pickerOpts));
+  }
   let touched = false;
   let lastCommitAt = 0;
   const commit = () => {
@@ -2998,6 +4729,12 @@ export class EmergensWhiteboard extends HTMLElement {
    else this.editTimer = setTimeout(commit, wait);
   };
   const onKey = e => {
+   if (
+    this.root.querySelector('.suite-ref-popover') &&
+    (e.key === 'Enter' || e.key === 'Escape' || e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Tab')
+   ) {
+    return;
+   }
    if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -3005,7 +4742,7 @@ export class EmergensWhiteboard extends HTMLElement {
     this.stopEdit({discard: fresh && !touched && emptyBoth});
     return;
    }
-   if (titleInput && e.target === titleInput && e.key === 'Enter') {
+   if (titleInput && e.target === titleInput && e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
     e.stopPropagation();
     area.focus({preventScroll: true});
@@ -3023,6 +4760,7 @@ export class EmergensWhiteboard extends HTMLElement {
   const onBlur = () => {
    setTimeout(() => {
     if (this.editing !== id) return;
+    if (this.root.querySelector('.suite-ref-popover')) return;
     const active = this.root.activeElement;
     if (active === area || (titleInput && active === titleInput)) return;
     this.stopEdit();
@@ -3043,6 +4781,10 @@ export class EmergensWhiteboard extends HTMLElement {
   if (!this.editing) return;
   const id = this.editing;
   this.editing = null;
+  if (Array.isArray(this._activeRefDetach)) {
+   for (const fn of this._activeRefDetach) fn?.();
+   this._activeRefDetach = [];
+  }
   if (discard) {
    clearTimeout(this.editTimer);
    this.editTimer = null;
@@ -3057,6 +4799,10 @@ export class EmergensWhiteboard extends HTMLElement {
   this.commitEdit?.();
   this.commitEdit = null;
   this.rt?.presence({editing: null});
+  if (this.doc?.notes?.[id] && this.selected !== id && !this.selectedIds.has(id)) {
+   this.selected = id;
+   this.selectedIds = new Set([id]);
+  }
   const el = this.noteEls.get(id);
   if (el) el._note = null;
   this.queueRender();
@@ -3175,6 +4921,42 @@ export class EmergensWhiteboard extends HTMLElement {
     return this.toggleScreenPin(id);
    case 'edit':
     return this.startEdit(id);
+   case 'enlarge':
+    if (note?.imageUrl) {
+     openMediaViewer(this.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
+    }
+    return;
+   case 'copy':
+    if (note) {
+     const fallback =
+      note.kind === 'qr'
+       ? resolveShareInfo({
+          roomId: this.boardId,
+          tool: 'whiteboard',
+          server: this.server,
+          shareUrl: this.getAttribute('share-url') || '',
+          code: this.getAttribute('room-code') || ''
+         })
+       : null;
+     const qrUrl = note.kind === 'qr' ? note.qrUrl || this.meta?.joinUrl || fallback?.joinUrl || '' : '';
+     const qrCode = note.kind === 'qr' ? note.qrCode || this.meta?.code || fallback?.code || '' : '';
+     const plain =
+      note.kind === 'qr'
+       ? [note.title || 'QR-kod', qrCode ? `Kod: ${qrCode}` : '', qrUrl].filter(Boolean).join('\n')
+       : note.imageUrl || [note.title, note.text].filter(Boolean).join('\n');
+     if (plain) void navigator.clipboard?.writeText?.(plain);
+     const entryPayload = note.kind === 'qr' ? {...note, title: note.title || this.doc?.title || 'QR-kod', qrUrl, qrCode} : note;
+     pushClipboardEntry({
+      kind: note.kind === 'image' ? 'image' : 'board-item',
+      sourceTool: 'whiteboard',
+      sourceTitle: this.doc?.title || 'Tavla',
+      preview: note.title || note.text || (note.kind === 'qr' ? `QR · ${qrCode || 'rum'}` : note.imageUrl ? 'Bild' : 'Lapp'),
+      plainText: plain,
+      imageUrl: note.imageUrl || '',
+      payload: entryPayload
+     });
+    }
+    return;
    case 'merge-twin':
     return openTwinMerge(this, id, btn.dataset.other);
    case 'pts': {
@@ -3486,7 +5268,8 @@ ${
     .join('')}</div>
 <label class="timer-custom"><span>Minuter:</span><input type="number" min="1" max="60" value="${this.timerMinutes}" aria-label="Antal minuter"></label>
 <label class="check"><input type="checkbox" name="tghost" ${this.timerGhost ? 'checked' : ''}> Dölj text under timern (tyst runda)</label>
-<button type="button" class="btn primary" data-tstart>${icon('play', 14)} Starta</button>`;
+<button type="button" class="btn primary" data-tstart>${icon('play', 14)} Starta rumstimer</button>
+<button type="button" class="btn" data-tnew-card>${icon('clock', 14)} + Fristående timer på tavlan</button>`;
   };
   renderPop();
   this.boardEl.append(pop);
@@ -3505,6 +5288,13 @@ ${
    if (preset) {
     this.timerMinutes = Number(preset);
     renderPop();
+    return;
+   }
+   if (e.target.closest('[data-tnew-card]')) {
+    const mins = Math.max(1, Math.min(180, Number(pop.querySelector('input[type=number]').value) || this.timerMinutes));
+    this.timerMinutes = mins;
+    this.closeTimerPop();
+    await this.createNote({kind: 'note', w: 260, h: 154, text: createTimerToken(`${mins}m`), edit: false});
     return;
    }
    if (e.target.closest('[data-tstart]')) {
@@ -3840,6 +5630,7 @@ ${
    this.viewInit = true;
    this.applyView();
   }
+  syncIdleFooter(this.boardEl, this, 'whiteboard');
  }
 
  bindParticipantsDrawer() {
@@ -4343,6 +6134,9 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
   const highlightPerson = !boardAnon && this.highlightPersonId ? this.getParticipantsList().find(p => p.id === this.highlightPersonId) : null;
   const forceNoteId = this._forceNoteRenderId || null;
   this._forceNoteRenderId = null;
+  const liveWidgetsSig = this.doc?.liveWidgets ? JSON.stringify(this.doc.liveWidgets) : '';
+  const liveOnlineSig = `${this.rt?.peers?.size ?? 0}`;
+  const liveTimerSig = s.timer ? `${s.timer.startedAt}:${s.timer.endsAt}` : '';
 
   // Beräkna kortleksplacering för ihopfällda sektioner utan att röra sparade koordinater.
   const deckLayout = new Map();
@@ -4434,6 +6228,22 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
    el.classList.toggle('deck-peek', deck?.role === 'peek');
    el.classList.toggle('deck-hidden', deck?.role === 'hidden');
    const canWriteCard = canEdit(this.doc, n, this.me).ok;
+   const singleTimer = !n.masked && !n.collapsed && (n.kind === 'note' || n.kind === 'text' || n.kind === 'heading') ? extractSingleTimerToken(n.text) : null;
+   el.classList.toggle('is-timer-card', Boolean(singleTimer));
+   if (singleTimer) {
+    const tw = Math.max(160, Number(w) || 260);
+    const th = Math.max(96, Number(h) || 154);
+    const scale = Math.max(0.62, Math.min(3.8, Math.min(tw / 230, th / 138)));
+    el.style.setProperty('--timer-w', `${tw}px`);
+    el.style.setProperty('--timer-h', `${th}px`);
+    el.style.setProperty('--timer-scale', scale.toFixed(3));
+    el.dataset.timerCompact = tw < 210 || th < 126 ? '1' : '0';
+   } else {
+    el.style.removeProperty('--timer-w');
+    el.style.removeProperty('--timer-h');
+    el.style.removeProperty('--timer-scale');
+    delete el.dataset.timerCompact;
+   }
    if (n.kind === 'checklist' && d?.kind !== 'note-resize' && sd?.kind !== 'screen-note-resize' && !sp && !n.collapsed) {
     const chkLen = (n.items || n.checklist || []).length;
     el.style.height = 'auto';
@@ -4486,6 +6296,9 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
    el.dataset.resonant = n.coAuthors?.length || commentCount > 0 || n.picks.length > 0 || totalPts > 0 ? '1' : '0';
    el.dataset.unowned = n.claimedBy ? '0' : '1';
    // VIKTIGT: Ta inte med this.selected i sig — då behålls DOM-noden mellan klick 1 och 2 vid dubbelklick!
+   const hasRichLive =
+    (typeof n.text === 'string' && (n.text.includes('[[') || n.text.includes('@'))) ||
+    (typeof n.title === 'string' && (n.title.includes('[[') || n.title.includes('@')));
    const sig = [
     n,
     commentCount,
@@ -4504,7 +6317,10 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
     ptsLeft,
     mergedFresh,
     boardAnon,
-    Boolean(sp)
+    Boolean(sp),
+    this._graphRev,
+    this._editingTimerNoteIds?.has(n.id) ? 'te1' : 'te0',
+    hasRichLive ? `${liveWidgetsSig}|${liveOnlineSig}|${liveTimerSig}|${n.text?.includes('[[progress:') ? this.doc.seq : ''}` : ''
    ].join('|');
    if (this.editing === n.id) continue;
    if (el._note === n && el._sig === sig && !fresh && forceNoteId !== n.id) continue;
@@ -4549,6 +6365,10 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
       el._sig = sig;
       continue;
      }
+    } else if (singleTimer && this._editingTimerNoteIds?.has(n.id)) {
+     el._note = n;
+     el._sig = sig;
+     continue;
     }
    }
    el._note = n;
@@ -4629,6 +6449,10 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
     tools.push(
      `<button type="button" data-act="screen-pin" class="${sp ? 'on' : ''}" aria-label="${sp ? 'Lossa från din skärm' : 'Fäst på din skärm'}" title="${sp ? 'Lossa från din skärm (följer med ytan igen)' : 'Fäst lokalt på din skärm (stannar vid pan/zoom)'}">${icon('monitor', 14)}</button>`
     );
+    if (n.kind === 'image' && n.imageUrl) {
+     tools.push(`<button type="button" data-act="enlarge" aria-label="Förstora bild" title="Förstora bild (dubbelklick)">${icon('maximize', 14)}</button>`);
+    }
+    tools.push(`<button type="button" data-act="copy" aria-label="Kopiera objekt" title="Kopiera objekt till Urklippshistorik">⧉</button>`);
     if (n.kind !== 'heading' && n.kind !== 'text' && n.kind !== 'qr')
      tools.push(`<button type="button" data-act="react" aria-label="Reagera" title="Reagera">${icon('smile', 14)}</button>`);
     if (lock.ok) {
@@ -4647,7 +6471,7 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
       );
      if (this.isAdmin && n.kind !== 'heading' && n.kind !== 'text' && n.kind !== 'qr')
       tools.push(
-       `<button type="button" data-act="pin" aria-label="${n.pinned ? 'Lossa' : 'Nåla fast'}" title="${n.pinned ? 'Lossa' : 'Nåla fast (låst för deltagare)'}">${icon('pin', 14)}</button>`
+       `<button type="button" data-act="pin" class="${n.pinned ? 'on' : ''}" aria-label="${n.pinned ? 'Lossa' : 'Nåla fast'}" title="${n.pinned ? 'Lossa' : 'Nåla fast (låst för deltagare)'}">${icon('pin', 14)}</button>`
       );
      tools.push(`<button type="button" data-act="delete" aria-label="Ta bort" title="Ta bort">${icon('trash', 14)}</button>`);
     }
@@ -4680,10 +6504,10 @@ ${this.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">
      shareUrl: this.getAttribute('share-url') || '',
      code: this.getAttribute('room-code') || ''
     });
-    const qrUrl = this.meta?.joinUrl || fallback.joinUrl;
-    const qrCode = this.meta?.code || fallback.code;
-    const qrHost = qrUrl.replace(/^https?:\/\//, '').replace(/\/(b|tools)\/.*$/, '');
-    bodyHtml = `<button type="button" class="b-qr-wrap" data-open-qr aria-label="Visa QR-kod i stort" title="Klicka för stor QR-kod &amp; länk">${qrSvg(qrUrl, 180)}</button><div class="b-qr-meta"><small>Gå med på <b>${esc(qrHost)}/j/</b></small><b class="code">${esc(qrCode)}</b></div>`;
+    const qrUrl = n.qrUrl || this.meta?.joinUrl || fallback.joinUrl;
+    const qrCode = n.qrCode || this.meta?.code || fallback.code;
+    const qrHost = formatQrHostHint(qrUrl);
+    bodyHtml = `<button type="button" class="b-qr-wrap" data-open-qr aria-label="Visa QR-kod i stort" title="Klicka för stor QR-kod &amp; länk">${renderUnifiedQrCardHtml({joinUrl: qrUrl, code: qrCode, label: n.title || '', hostHint: qrHost, size: 172, compact: true})}</button>`;
    } else if (n.kind === 'image' && n.imageUrl) {
     bodyHtml = `<img class="b-image-card-img" src="${esc(n.imageUrl)}" alt="${esc(safeStr(n.title || 'Bild'))}"><div class="b-image-cap">${esc(safeStr(n.title || n.text || 'Bild'))}</div>`;
    } else if (n.kind === 'person') {
@@ -4708,8 +6532,48 @@ ${lock.ok ? `<div class="b-card-actions"><button type="button" class="btn sm" da
     bodyHtml = `<div class="b-card-head"><input type="text" class="b-card-title-inp" data-bchk-title="${n.id}" value="${esc(safeStr(n.title || 'Checklista'))}" ${lock.ok ? '' : 'readonly'} aria-label="Checklistrubrik"></div>
 <div class="b-chk-list">${list.map(it => `<div class="b-chk-row${it.done ? ' done' : ''}"><input type="checkbox" data-bchk-toggle="${n.id}" data-item-id="${esc(it.id)}" ${it.done ? 'checked' : ''} ${lock.ok ? '' : 'disabled'}><input type="text" class="b-chk-inp" data-bchk-text="${n.id}" data-item-id="${esc(it.id)}" placeholder="Lägg till rad (Enter = ny)…" value="${esc(safeStr(it.text))}" ${lock.ok ? '' : 'readonly'}>${lock.ok && list.length > 1 ? `<button type="button" class="b-mini-del" data-bcard-act="chk-del" data-nid="${n.id}" data-item-id="${esc(it.id)}" title="Ta bort rad">×</button>` : ''}</div>`).join('')}</div>
 ${lock.ok ? `<div class="b-card-actions"><button type="button" class="btn sm" data-bcard-act="chk-add" data-nid="${n.id}">+ Lägg till</button></div>` : ''}`;
+   } else if (singleTimer) {
+    const tState = singleTimer.isRoomTimer ? this.getRoomTimerValue('room') : this.getWidgetStateValue(singleTimer.id);
+    const disp = computeTimerStateDisplay(tState, singleTimer.specInfo, now);
+    const clockText = formatCountdownMs(disp.remainingMs);
+    const durMs =
+     Number(tState?.durationMs) || (Number(tState?.duration) ? Number(tState.duration) * 1000 : 0) || Number(singleTimer.specInfo?.durationMs || 0);
+    const pct = durMs > 0 ? Math.max(0, Math.min(100, Math.round((disp.remainingMs / durMs) * 100))) : 100;
+    const urgent = disp.remainingMs > 0 && disp.remainingMs <= 10_000;
+    const labelText = String(tState?.label || singleTimer.label || (singleTimer.isRoomTimer ? 'Rumstimer' : 'Timer'));
+    const statusText = disp.done ? 'Klar' : disp.running ? 'Pågår' : tState ? 'Pausad' : 'Redo';
+    const isEditingTimer = Boolean(this._editingTimerNoteIds?.has(n.id) && lock.ok);
+    const canControl = singleTimer.isRoomTimer ? this.isAdmin : true;
+    const presetSpecs = ['1m', '3m', '5m', '10m', '15m'];
+    bodyHtml = `<div class="b-timer-card">
+ <div class="b-timer-head"><span class="b-timer-label">${esc(labelText)}</span><span class="b-timer-badge${disp.running ? ' is-running' : ''}${disp.done ? ' is-done' : ''}">${esc(statusText)}</span></div>
+ <div class="b-timer-display${disp.running ? ' is-running' : ''}${disp.done ? ' is-done' : ''}" data-live-timer="${esc(singleTimer.id)}" data-timer-spec="${esc(singleTimer.spec || '')}" data-timer-clock-only="1" data-chip-raw="${esc(String(n.text || '').trim())}"><span class="c-chip-lbl">${esc(clockText)}</span></div>
+ <div class="b-timer-bar" aria-hidden="true"><span class="b-timer-bar-fill${urgent ? ' is-urgent' : ''}" style="width:${pct}%"></span></div>
+ ${
+  canControl || lock.ok
+   ? `<div class="b-timer-controls">${
+      canControl
+       ? `<button type="button" class="b-timer-btn primary" data-btimer-act="toggle" data-nid="${n.id}" title="${disp.running ? 'Pausa timer' : 'Starta timer'}" aria-label="${disp.running ? 'Pausa' : 'Starta'}">${disp.running ? '⏸' : '▶'}</button><button type="button" class="b-timer-btn" data-btimer-act="sub1m" data-nid="${n.id}" title="Minska 1 minut">-1m</button><button type="button" class="b-timer-btn" data-btimer-act="add1m" data-nid="${n.id}" title="Lägg till 1 minut">+1m</button><button type="button" class="b-timer-btn" data-btimer-act="reset" data-nid="${n.id}" title="Återställ timer">↺</button>`
+       : ''
+     }${lock.ok ? `<button type="button" class="b-timer-btn${isEditingTimer ? ' on' : ''}" data-btimer-act="edit" data-nid="${n.id}" title="Ändra tid eller etikett">✎ Tid</button>` : ''}</div>`
+   : ''
+ }
+ ${
+  isEditingTimer
+   ? `<div class="b-timer-editor">
+   <div class="b-timer-presets">${presetSpecs.map(spSpec => `<button type="button" class="b-timer-preset${singleTimer.spec === spSpec ? ' on' : ''}" data-btimer-preset="${spSpec}" data-nid="${n.id}">${spSpec}</button>`).join('')}</div>
+   <form class="b-timer-form" data-btimer-form="${n.id}">
+    <input type="text" class="b-timer-inp" data-btimer-spec="${n.id}" value="${esc(singleTimer.spec || '5m')}" placeholder="5m, 90s, 14:30" aria-label="Tid">
+    <input type="text" class="b-timer-inp" data-btimer-label="${n.id}" value="${esc(tState?.label || singleTimer.label || '')}" placeholder="Etikett (valfri)" aria-label="Etikett">
+    <button type="submit" class="b-timer-save">Spara</button>
+   </form>
+  </div>`
+   : ''
+ }
+</div>`;
    } else {
-    bodyHtml = `${n.kind === 'ticket' && n.title ? `<div class="ticket-title">${esc(n.title)}</div>` : ''}<div class="note-text">${esc(n.text) || `<span class="placeholder">${lock.ok ? placeholder : ''}</span>`}</div>`;
+    const richBody = n.text ? this.renderBoardRichText(n.text) : `<span class="placeholder">${lock.ok ? placeholder : ''}</span>`;
+    bodyHtml = `${n.kind === 'ticket' && n.title ? `<div class="ticket-title">${this.renderBoardRichText(n.title)}</div>` : ''}<div class="note-text">${richBody}</div>`;
    }
    const authorColor = isAnon
     ? '#64748b'
@@ -4727,7 +6591,7 @@ ${lock.ok ? `<div class="b-card-actions"><button type="button" class="btn sm" da
 ${reactions ? `<div class="reactions">${reactions}</div>` : ''}
 ${editor ? `<div class="typing" style="--pc:${isAnon ? '#64748b' : editor.color}">${icon('pencil', 11)} ${esc(typingLabel)}</div>` : ''}
 ${tools.length ? `<div class="note-tools" role="toolbar" aria-label="Lappverktyg">${tools.join('')}</div>` : ''}
-${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div>${sp ? '<div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>' : ''}` : ''}`;
+${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div><div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>` : ''}`;
   }
   for (const [id, el] of this.noteEls) {
    if (!seen.has(id)) {
@@ -4735,6 +6599,47 @@ ${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div>$
     this.noteEls.delete(id);
     setTimeout(() => el.remove(), 200);
     if (this.selected === id) this.selected = null;
+   }
+  }
+  const cloneDrag = this.localDrag?.kind === 'note-clone' && this.localDrag.moved ? this.localDrag : null;
+  const activeGhosts = new Set();
+  if (cloneDrag) {
+   const moveDx = cloneDrag.x - cloneDrag.ox;
+   const moveDy = cloneDrag.y - cloneDrag.oy;
+   for (const sid of cloneDrag.sourceIds || []) {
+    const sn = this.doc?.notes?.[sid];
+    const srcEl = this.noteEls.get(sid);
+    if (!sn || !srcEl) continue;
+    activeGhosts.add(sid);
+    let ghost = layer.querySelector(`[data-clone-ghost="${sid}"]`);
+    if (!ghost) {
+     ghost = srcEl.cloneNode(true);
+     ghost.removeAttribute('data-id');
+     ghost.dataset.cloneGhost = sid;
+     ghost.style.pointerEvents = 'none';
+     ghost.style.opacity = '0.78';
+     ghost.style.zIndex = '9999';
+     ghost.classList.add('dragging');
+     layer.append(ghost);
+    }
+    const gx = Math.round(sn.x + moveDx);
+    const gy = Math.round(sn.y + moveDy);
+    ghost.style.transform = `translate(${gx}px, ${gy}px)`;
+    ghost.style.setProperty('--nx', `${gx}px`);
+    ghost.style.setProperty('--ny', `${gy}px`);
+   }
+  }
+  for (const ghost of layer.querySelectorAll('[data-clone-ghost]')) {
+   if (!activeGhosts.has(ghost.dataset.cloneGhost)) ghost.remove();
+  }
+  if (this.root) {
+   if (!this._liveTicker) {
+    this._liveTicker = attachLiveTokenTicker(this.root, {
+     getWidgetState: id => this.getWidgetStateValue(id),
+     getRoomTimer: id => this.getRoomTimerValue(id)
+    });
+   } else {
+    this._liveTicker.refresh();
    }
   }
  }
@@ -4776,8 +6681,8 @@ ${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div>$
   const sig = `${qrUrl}|${qrCode}`;
   if (el._sig === sig) return;
   el._sig = sig;
-  const qrHost = qrUrl.replace(/^https?:\/\//, '').replace(/\/(b|tools)\/.*$/, '');
-  el.innerHTML = `<button type="button" class="b-qr-wrap" data-open-qr aria-label="Visa QR-kod i stort" title="Klicka för stor QR-kod &amp; länk">${qrSvg(qrUrl, 180)}</button><div class="b-qr-meta"><small>Gå med på <b>${esc(qrHost)}/j/</b></small><b class="code">${esc(qrCode)}</b></div><div class="note-tools" role="toolbar" aria-label="QR-verktyg"><button type="button" data-local-qr-close aria-label="Dölj lokal QR-kod" title="Dölj från din skärm">${icon('x', 14)}</button></div><div class="resize" aria-hidden="true"></div><div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>`;
+  const qrHost = formatQrHostHint(qrUrl);
+  el.innerHTML = `<button type="button" class="b-qr-wrap" data-open-qr aria-label="Visa QR-kod i stort" title="Klicka för stor QR-kod &amp; länk">${renderUnifiedQrCardHtml({joinUrl: qrUrl, code: qrCode, hostHint: qrHost, size: 172, compact: true})}</button><div class="note-tools" role="toolbar" aria-label="QR-verktyg"><button type="button" data-local-qr-copy aria-label="Kopiera QR-länk" title="Kopiera QR-länk och kod till urklipp">⧉</button><button type="button" data-local-qr-close aria-label="Dölj lokal QR-kod" title="Dölj från din skärm">${icon('x', 14)}</button></div><div class="resize" aria-hidden="true"></div><div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>`;
  }
 
  renderClusters() {
@@ -4876,10 +6781,10 @@ ${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div>$
   if (bar._sig !== sig) {
    bar._sig = sig;
    const timerHtml = timer
-    ? `<div class="top-timer"><div class="timer-pill" data-timer-pill>${icon('clock', 13)}<span class="timer-time">${formatClock(Math.max(0, Math.ceil((timer.endsAt - Date.now()) / 1000)))}</span>${
+    ? `<div class="top-timer"><div class="timer-pill" data-timer-pill>${icon('clock', 13)}${
        this.isAdmin
-        ? `<button type="button" data-top="timer-add" title="Lägg till 1 minut">+1m</button><button type="button" data-top="timer-stop" aria-label="Stoppa timer" title="Stoppa timer">${icon('square', 11)}</button>`
-        : ''
+        ? `<button type="button" class="timer-time timer-time-btn" data-top="timer-menu" title="Klicka för att ändra timer-tid">${formatClock(Math.max(0, Math.ceil((timer.endsAt - Date.now()) / 1000)))}</button><button type="button" data-top="timer-add" title="Lägg till 1 minut">+1m</button><button type="button" data-top="timer-stop" aria-label="Stoppa timer" title="Stoppa timer">${icon('square', 11)}</button>`
+        : `<span class="timer-time">${formatClock(Math.max(0, Math.ceil((timer.endsAt - Date.now()) / 1000)))}</span>`
       }</div></div>`
     : this.isAdmin
       ? `<div class="top-timer"><button class="btn rail" data-top="timer-menu" title="Starta timer">${icon('clock', 15)}<span>Timer</span></button></div>`
@@ -5184,6 +7089,7 @@ ${roomRate > 0 ? `<span class="energy-chip${roomRate >= 6 ? ' hot' : ''}" title=
   <button type="button" class="dock-shape-btn" data-dock="ticket" ${canCreate ? '' : 'disabled'}>${icon('ticket', 14)} Ticket</button>
   <button type="button" class="dock-shape-btn" data-dock-shape="cloud" ${canCreate ? '' : 'disabled'}>${icon('cloud', 14)} Moln</button>
   <button type="button" class="dock-shape-btn" data-dock-shape="diamond" ${canCreate ? '' : 'disabled'}>${icon('diamond', 14)} Romb</button>
+  <button type="button" class="dock-shape-btn" data-dock="timer-card" ${canCreate ? '' : 'disabled'}>${icon('clock', 14)} Timer</button>
   <button type="button" class="dock-shape-btn" data-dock="qr" ${canCreate ? '' : 'disabled'}>${icon('qrCode', 14)} QR-kod</button>
  </div>
 </div>
@@ -5243,6 +7149,7 @@ ${voteInfo ? `<span class="dock-sep" aria-hidden="true"></span>${voteInfo}` : ''
    if (act === 'text') this.createNote({kind: 'text'});
    if (act === 'table') this.createNote({kind: 'table', edit: false});
    if (act === 'checklist') this.createNote({kind: 'checklist', edit: false});
+   if (act === 'timer-card') this.createNote({kind: 'note', w: 260, h: 154, text: createTimerToken('5m'), edit: false});
    if (act === 'qr') this.createNote({kind: 'qr', edit: false});
    if (act === 'section') this.createSection();
    if (act === 'insert') openInserter(this);
@@ -5275,15 +7182,150 @@ ${voteInfo ? `<span class="dock-sep" aria-hidden="true"></span>${voteInfo}` : ''
   return [{...base, kind: note.kind || 'note', title: safeStr(note.title), text: safeStr(note.text)}];
  }
 
- sendBoardItems(targetTool, mode, items) {
-  if (!items?.length) return;
-  this.dispatchEvent(
-   new CustomEvent('studio-transfer', {
-    bubbles: true,
-    composed: true,
-    detail: {sourceTool: 'whiteboard', sourceRoomId: this.boardId, sourceTitle: this.doc?.title || 'Board', targetTool, mode, items}
-   })
-  );
+ async sendBoardItems(targetTool, mode, items) {
+  if (!items?.length) return null;
+  let hostPromise = null;
+  const ev = new CustomEvent('studio-transfer', {
+   bubbles: true,
+   composed: true,
+   cancelable: true,
+   detail: {
+    sourceTool: 'whiteboard',
+    sourceRoomId: this.boardId,
+    sourceTitle: this.doc?.title || 'Board',
+    targetTool,
+    mode,
+    items,
+    setResult: promiseOrRes => {
+     hostPromise = promiseOrRes;
+    }
+   }
+  });
+  const notCancelled = this.dispatchEvent(ev);
+  const labelShort = toolShortName(targetTool) || targetTool;
+  const labelFull = toolFullName(targetTool) || targetTool;
+
+  const openTargetResult = res => {
+   if (typeof res?.open === 'function') {
+    res.open();
+    return;
+   }
+   const roomUuid = res?.roomId || res?.uuid || '';
+   const targetUrl = res?.url || '';
+   if (roomUuid && !res?.standalone) {
+    const openEv = new CustomEvent('concept-open-room', {
+     bubbles: true,
+     composed: true,
+     cancelable: true,
+     detail: {roomUuid, roomId: roomUuid, url: targetUrl, tool: targetTool, title: res?.title || ''}
+    });
+    const unhandled = this.dispatchEvent(openEv);
+    if (!unhandled) return;
+   }
+   if (targetUrl && typeof globalThis.open === 'function') {
+    const opened = globalThis.open(targetUrl, '_blank', 'noopener');
+    if (opened) return;
+   }
+   if (targetUrl && typeof globalThis.location?.assign === 'function') {
+    globalThis.location.assign(targetUrl);
+   }
+  };
+
+  if (!notCancelled || hostPromise !== null) {
+   try {
+    const res = hostPromise !== null ? await Promise.resolve(hostPromise) : null;
+    if (res && res.ok === false) {
+     toast(this.boardEl, res.error || `Kunde inte skicka till ${labelFull}.`, {tone: 'warn'});
+     return res;
+    }
+    const targetName = res?.title ? `${labelShort} (${res.title})` : labelShort;
+    const canOpen = Boolean(res?.open || res?.url || res?.roomId || res?.uuid);
+    toast(this.boardEl, `${items.length} kort skickade till ${targetName}.`, {
+     ...(canOpen
+      ? {
+         actionLabel: `Öppna ${labelShort} ↗`,
+         actionHref: res?.url || '',
+         onAction: () => openTargetResult(res)
+        }
+      : {})
+    });
+    return res || {ok: true};
+   } catch {
+    toast(this.boardEl, `Kunde inte skicka till ${labelFull}.`, {tone: 'warn'});
+    return {ok: false};
+   }
+  }
+
+  // Fristående läge (utan Space/C3-värd): skapa ett riktigt måldokument via /api/docs + /batch
+  try {
+   const targetTitle = `${this.doc?.title || 'Board'} (${labelShort})`;
+   const hdrs = {'content-type': 'application/json', Accept: 'application/json', ...this.graphHeaders()};
+   const createRes = await fetch(`${this.server}/api/docs`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: hdrs,
+    body: JSON.stringify({tool: targetTool, title: targetTitle})
+   });
+   if (createRes.ok) {
+    const created = await createRes.json().catch(() => null);
+    if (created?.id) {
+     if (created.adminKey && typeof STORE?.setItem === 'function') {
+      STORE.setItem(`emergens.board.admin.${created.id}`, created.adminKey);
+     }
+     const ops = transferItemsToTargetOps(targetTool, items, {liveLink: mode === 'live'});
+     if (ops.length) {
+      await fetch(`${this.server}/api/docs/${encodeURIComponent(created.id)}/batch`, {
+       method: 'POST',
+       credentials: 'same-origin',
+       headers: {
+        ...hdrs,
+        ...(created.adminKey ? {'x-admin-key': created.adminKey} : {})
+       },
+       body: JSON.stringify({ops, label: 'Från Board'})
+      });
+     }
+     const fallback = resolveShareInfo({roomId: created.id, tool: targetTool, server: this.server});
+     const targetUrl = created.adminUrl || created.joinUrl || fallback.joinUrl;
+     const result = {
+      ok: true,
+      standalone: true,
+      roomId: created.id,
+      title: created.title || targetTitle,
+      url: targetUrl
+     };
+     toast(this.boardEl, `${items.length} kort skickade till ${labelFull}.`, {
+      actionLabel: `Öppna ${labelShort} ↗`,
+      actionHref: targetUrl,
+      onAction: () => openTargetResult(result)
+     });
+     return result;
+    }
+   }
+  } catch {
+   // Faller vidare till urklippsfallback nedan
+  }
+
+  // Fallback om ingen server svarar: kopiera som läsbar Markdown så inget innehåll går förlorat
+  const mdLines = items.map(it => {
+   if (it.kind === 'checklist' && Array.isArray(it.items)) {
+    const head = it.title ? `## ${it.title}\n` : '';
+    return `${head}${it.items.map(r => `- [${r.done ? 'x' : ' '}] ${r.text || ''}`).join('\n')}`;
+   }
+   if (it.kind === 'table' && Array.isArray(it.items)) {
+    const head = `| ${it.items.join(' | ')} |\n| ${it.items.map(() => '---').join(' | ')} |`;
+    const rows = (it.rows || []).map(r => `| ${r.join(' | ')} |`).join('\n');
+    return `${it.title ? `## ${it.title}\n` : ''}${head}${rows ? `\n${rows}` : ''}`;
+   }
+   return [it.title ? `**${it.title}**` : '', it.text || ''].filter(Boolean).join('\n');
+  });
+  const mdText = mdLines.filter(Boolean).join('\n\n');
+  try {
+   await globalThis.navigator?.clipboard?.writeText?.(mdText);
+  } catch {
+   // Ignorera om urklipp inte är tillgängligt
+  }
+  toast(this.boardEl, `Kunde inte nå ${labelFull} — kopierade ${items.length} kort som Markdown till urklipp.`, {tone: 'warn'});
+  return {ok: false, fallbackCopied: true};
  }
 
  renderQr() {
@@ -6023,6 +8065,20 @@ ${
     this.embedEls.delete(id);
    }
   }
+ }
+
+ applySuggestedEdit(review) {
+  if (!review?.targetId || typeof review.suggestedText !== 'string') return false;
+  const note = this.doc?.notes?.[review.targetId];
+  if (!note) return false;
+  const selTxt = String(review.selectedText || '');
+  const curText = String(note.text || '');
+  const curTitle = String(note.title || '');
+  if (note.kind === 'ticket' && selTxt && !curText.includes(selTxt) && curTitle.includes(selTxt)) {
+   return Boolean(this.op({type: 'note.update', id: note.id, patch: {title: curTitle.replace(selTxt, review.suggestedText)}}));
+  }
+  const nextText = selTxt && curText.includes(selTxt) ? curText.replace(selTxt, review.suggestedText) : review.suggestedText;
+  return Boolean(this.op({type: 'note.update', id: note.id, patch: {text: nextText}}));
  }
 }
 

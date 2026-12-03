@@ -1,9 +1,11 @@
 // Datamodell och reducer för Studio | Notes (<emergens-notes>):
 // Kombinerar Google Keep-snabbkort och OneNote-anteckningsbok (sektioner -> sidor -> block) + live datakällor.
 
+import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
+
 export const NOTES_TEMPLATES = ['blank', 'meeting_notes', 'project_keep'];
 export const NOTES_VIEW_MODES = ['keep', 'notebook'];
-export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'table', 'data_source', 'embed'];
+export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'bullets', 'table', 'data_source', 'embed', 'image'];
 
 export function createNotesState({
  id = `n_${Date.now().toString(36)}`,
@@ -23,6 +25,7 @@ export function createNotesState({
   theme,
   watermark: watermark || {preset: 'none', text: '', imageUrl: ''},
   timer: null,
+  liveWidgets: {},
   permissions: {
    editMode: 'collab' // 'collab' | 'add_only' | 'admin'
   },
@@ -211,6 +214,22 @@ function nextId(prefix) {
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
+function sanitizeNoteImageUrl(raw) {
+ const s = safeStr(raw).trim();
+ if (!s) return '';
+ if (/^(https?:\/\/|\/|data:image\/)/i.test(s)) return s.slice(0, 1000);
+ return '';
+}
+
+const NOTES_BLOCK_ALIGNS = ['left', 'center', 'right'];
+
+function sanitizeBlockDim(raw, min, max) {
+ if (raw === null || raw === undefined || raw === '') return null;
+ const n = Number(raw);
+ if (!Number.isFinite(n)) return null;
+ return Math.max(min, Math.min(max, Math.round(n)));
+}
+
 function normalizeChecklistItems(items = [], fallbackText = '') {
  if (!Array.isArray(items) || items.length === 0) {
   return fallbackText ? [{id: nextId('chk'), text: safeStr(fallbackText), done: false, owner: '', deadline: ''}] : [];
@@ -221,6 +240,16 @@ function normalizeChecklistItems(items = [], fallbackText = '') {
   done: Boolean(it?.done),
   owner: safeStr(it?.owner),
   deadline: safeStr(it?.deadline)
+ }));
+}
+
+function normalizeBulletItems(items = [], fallbackText = '') {
+ if (!Array.isArray(items) || items.length === 0) {
+  return fallbackText ? [{id: nextId('bul'), text: safeStr(fallbackText)}] : [];
+ }
+ return items.map(it => ({
+  id: it?.id || nextId('bul'),
+  text: typeof it === 'string' ? safeStr(it) : safeStr(it?.text)
  }));
 }
 
@@ -240,7 +269,19 @@ function normalizeBlockData(b) {
  const out = {...b, id: b.id || nextId('blk')};
  if (out.liveRef && typeof out.liveRef === 'object') out.liveRef = {...out.liveRef};
  if (out.kind === 'heading' || out.kind === 'paragraph') out.text = safeStr(out.text);
- else if (out.kind === 'checklist') out.items = normalizeChecklistItems(out.items, '');
+ else if (out.kind === 'image') {
+  out.imageUrl = sanitizeNoteImageUrl(out.imageUrl);
+  out.text = safeStr(out.text);
+  const w = sanitizeBlockDim(out.w, 120, 1200);
+  const h = sanitizeBlockDim(out.h, 80, 900);
+  if (w !== null) out.w = w;
+  else delete out.w;
+  if (h !== null) out.h = h;
+  else delete out.h;
+  if (NOTES_BLOCK_ALIGNS.includes(out.align)) out.align = out.align;
+  else delete out.align;
+ } else if (out.kind === 'checklist') out.items = normalizeChecklistItems(out.items, '');
+ else if (out.kind === 'bullets') out.items = normalizeBulletItems(out.items, '');
  else if (out.kind === 'table' || out.kind === 'data_source') {
   const tbl = normalizeTableData(
    out.headers,
@@ -262,9 +303,9 @@ function normalizeTag(raw) {
   .slice(0, 32);
 }
 
-export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role: 'participant'}) {
+export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role: 'participant'}, at = Date.now()) {
  if (!doc || !op || typeof op.type !== 'string') return doc;
- const now = Date.now();
+ const now = Number.isFinite(Number(at)) ? Number(at) : Date.now();
  const isAdmin = actor?.role === 'admin';
  const next = structuredClone(doc);
 
@@ -440,7 +481,11 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    const kind = NOTES_BLOCK_KINDS.includes(op.kind) ? op.kind : 'paragraph';
    const block = {
     id: op.id || nextId('blk'),
-    kind
+    kind,
+    authorId: safeStr(actor?.id),
+    authorName: safeStr(actor?.name),
+    updatedById: safeStr(actor?.id),
+    updatedByName: safeStr(actor?.name)
    };
    if (op.liveRef && typeof op.liveRef === 'object') block.liveRef = {...op.liveRef};
    if (kind === 'heading') {
@@ -450,6 +495,8 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     block.text = safeStr(op.text);
    } else if (kind === 'checklist') {
     block.items = normalizeChecklistItems(op.items, 'Ny uppgift');
+   } else if (kind === 'bullets') {
+    block.items = Array.isArray(op.items) ? normalizeBulletItems(op.items, '') : [{id: nextId('bul'), text: safeStr(op.text)}];
    } else if (kind === 'table') {
     const tbl = normalizeTableData(op.headers, op.rows);
     block.headers = tbl.headers;
@@ -468,6 +515,14 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     block.embedTool = op.embedTool || 'pulse';
     block.embedRoomId = safeStr(op.embedRoomId);
     block.text = safeStr(op.text);
+   } else if (kind === 'image') {
+    block.imageUrl = sanitizeNoteImageUrl(op.imageUrl);
+    block.text = safeStr(op.text);
+    const w = sanitizeBlockDim(op.w, 120, 1200);
+    const h = sanitizeBlockDim(op.h, 80, 900);
+    if (w !== null) block.w = w;
+    if (h !== null) block.h = h;
+    if (NOTES_BLOCK_ALIGNS.includes(op.align)) block.align = op.align;
    }
    const idx = typeof op.index === 'number' ? Math.max(0, Math.min(page.blocks.length, op.index)) : page.blocks.length;
    page.blocks.splice(idx, 0, block);
@@ -482,9 +537,12 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    if (op.kind && NOTES_BLOCK_KINDS.includes(op.kind)) block.kind = op.kind;
    if (op.level !== undefined) block.level = op.level === 2 ? 2 : 1;
    if (op.text !== undefined) block.text = safeStr(op.text);
-   if (op.liveRef !== undefined) block.liveRef = op.liveRef && typeof op.liveRef === 'object' ? {...op.liveRef} : undefined;
+   if (op.liveRef !== undefined) {
+    if (op.liveRef && typeof op.liveRef === 'object') block.liveRef = {...op.liveRef};
+    else delete block.liveRef;
+   }
    if (Array.isArray(op.items)) {
-    block.items = normalizeChecklistItems(op.items);
+    block.items = block.kind === 'bullets' ? normalizeBulletItems(op.items) : normalizeChecklistItems(op.items);
    }
    if (Array.isArray(op.headers) || Array.isArray(op.rows)) {
     const tbl = normalizeTableData(Array.isArray(op.headers) ? op.headers : block.headers, Array.isArray(op.rows) ? op.rows : block.rows);
@@ -499,9 +557,32 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    if (block.kind === 'checklist' && !Array.isArray(block.items)) {
     block.items = normalizeChecklistItems([], safeStr(block.text) || '');
    }
+   if (block.kind === 'bullets' && !Array.isArray(block.items)) {
+    block.items = normalizeBulletItems([], safeStr(block.text) || '');
+   }
+   if ((op.kind === 'paragraph' || op.kind === 'heading') && op.items === undefined) {
+    delete block.items;
+   }
    if (op.sourceConfig) block.sourceConfig = {...(block.sourceConfig || {}), ...op.sourceConfig};
    if (op.embedTool !== undefined) block.embedTool = safeStr(op.embedTool);
    if (op.embedRoomId !== undefined) block.embedRoomId = safeStr(op.embedRoomId);
+   if (op.imageUrl !== undefined) block.imageUrl = sanitizeNoteImageUrl(op.imageUrl);
+   if (op.w !== undefined) {
+    const w = sanitizeBlockDim(op.w, 120, 1200);
+    if (w !== null) block.w = w;
+    else delete block.w;
+   }
+   if (op.h !== undefined) {
+    const h = sanitizeBlockDim(op.h, 80, 900);
+    if (h !== null) block.h = h;
+    else delete block.h;
+   }
+   if (op.align !== undefined) {
+    if (NOTES_BLOCK_ALIGNS.includes(op.align)) block.align = op.align;
+    else delete block.align;
+   }
+   if (actor?.id) block.updatedById = safeStr(actor.id);
+   if (actor?.name) block.updatedByName = safeStr(actor.name);
    page.updatedAt = now;
    return next;
   }
@@ -576,6 +657,42 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    page.updatedAt = now;
    return next;
   }
+  case 'block:addBulletItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || block.kind !== 'bullets') return doc;
+   block.items = block.items || [];
+   const newItem = {
+    id: op.itemId || nextId('bul'),
+    text: safeStr(op.text)
+   };
+   const afterIdx = op.afterItemId ? block.items.findIndex(i => i.id === op.afterItemId) : -1;
+   if (afterIdx >= 0) block.items.splice(afterIdx + 1, 0, newItem);
+   else block.items.push(newItem);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:updateBulletItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || block.kind !== 'bullets') return doc;
+   const item = block.items?.find(i => i.id === op.itemId);
+   if (!item) return doc;
+   if (op.text !== undefined) item.text = safeStr(op.text);
+   page.updatedAt = now;
+   return next;
+  }
+  case 'block:deleteBulletItem': {
+   const page = next.pages?.[op.pageId];
+   if (!page || !canEditNotes(next, actor, page)) return doc;
+   const block = page.blocks.find(b => b.id === op.blockId);
+   if (!block || block.kind !== 'bullets' || !block.items) return doc;
+   block.items = block.items.filter(i => i.id !== op.itemId);
+   page.updatedAt = now;
+   return next;
+  }
   case 'block:addTableCol': {
    const page = next.pages?.[op.pageId];
    if (!page || !canEditNotes(next, actor, page)) return doc;
@@ -607,6 +724,20 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     lastSyncAt: now
    };
    page.updatedAt = now;
+   return next;
+  }
+
+  case 'widget.update': {
+   const isLockedOrFrozen = Boolean(next.locked || next.frozen || next.closedAt || next.settings?.frozen);
+   const isGuest = !actor || actor.role === 'guest' || actor.isGuest === true || actor.via === 'name' || String(actor.id ?? '').startsWith('g:');
+   const isViewer = actor?.role === 'viewer';
+   const targetPage = op.pageId ? next.pages?.[op.pageId] : null;
+   const canEdit = isAdmin || (!isLockedOrFrozen && !isGuest && !isViewer && canEditNotes(next, actor, targetPage));
+   const allowGuestPoll = !isLockedOrFrozen && !isViewer;
+   const prevWidgets = next.liveWidgets && typeof next.liveWidgets === 'object' && !Array.isArray(next.liveWidgets) ? next.liveWidgets : {};
+   const res = applyLiveWidgetUpdate(prevWidgets, op, actor, now, {canEdit, allowGuestPoll, participants: []});
+   if (!res.ok) return doc;
+   next.liveWidgets = res.state;
    return next;
   }
 

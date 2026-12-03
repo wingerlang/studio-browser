@@ -6,6 +6,7 @@
 // dolda picks i blindläge).
 
 import {clusterNotes, layoutClusters} from './cluster.mjs';
+import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 
 /** @typedef {{id: string, name: string, role: 'admin' | 'member', color?: string}} Actor */
 /** @typedef {{id: string, name: string, at: number}} Claim */
@@ -116,6 +117,7 @@ export function createBoardState({id, title = 'Nytt board', createdAt = Date.now
   capsule: null,
   embeds: {},
   people: {},
+  liveWidgets: {},
   closedAt: null
  };
 }
@@ -379,6 +381,8 @@ function noteFromInput(state, input, actor, at) {
   ...(checklistItems ? {items: checklistItems} : {}),
   ...(imageUrl ? {imageUrl} : {}),
   ...(shortcut ? {shortcut} : {}),
+  ...(kind === 'qr' && input.qrUrl ? {qrUrl: clampText(safeStr(input.qrUrl), 512)} : {}),
+  ...(kind === 'qr' && input.qrCode ? {qrCode: clampText(safeStr(input.qrCode), 64)} : {}),
   ...(screenPin ? {screenPin} : {}),
   ...(kind === 'person'
    ? {
@@ -1293,7 +1297,16 @@ const OPS = {
  'board.load'(state, op, actor, at) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan ladda mallar.');
   const tpl = op.template ?? {};
-  let next = op.replace ? {...state, sections: {}, notes: {}, connectors: {}, clusters: []} : state;
+  let next = op.replace
+   ? {
+      ...state,
+      sections: {},
+      notes: {},
+      connectors: {},
+      clusters: [],
+      liveWidgets: tpl.liveWidgets && typeof tpl.liveWidgets === 'object' && !Array.isArray(tpl.liveWidgets) ? tpl.liveWidgets : {}
+     }
+   : state;
   const offsetX = num(op.offsetX, 0);
   const offsetY = num(op.offsetY, 0);
   const sections = {...next.sections};
@@ -1907,6 +1920,20 @@ const OPS = {
    ...(cleanData && Object.keys(cleanData).length ? {data: cleanData} : {})
   };
   return {ok: true, state: {...state, settings: {...state.settings, lastFx}}, touched: {settings: true}};
+ },
+
+ 'widget.update'(state, op, actor, at) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Boardet är stängt.');
+  const isLockedOrFrozen = Boolean(state.locked || state.frozen || state.settings?.frozen);
+  const isGuest = !actor || actor.role === 'guest' || actor.isGuest === true || actor.via === 'name' || String(actor.id ?? '').startsWith('g:');
+  const isViewer = actor?.role === 'viewer';
+  const canEdit = actor?.role === 'admin' || (!isLockedOrFrozen && !isGuest && !isViewer && actor?.role === 'member');
+  const allowGuestPoll = !state.closedAt && !isLockedOrFrozen && !isViewer;
+  const participants = Object.values(state.people || {});
+  const prevWidgets = state.liveWidgets && typeof state.liveWidgets === 'object' && !Array.isArray(state.liveWidgets) ? state.liveWidgets : {};
+  const res = applyLiveWidgetUpdate(prevWidgets, op, actor, at, {canEdit, allowGuestPoll, participants});
+  if (!res.ok) return fail(res.error);
+  return {ok: true, state: {...state, liveWidgets: res.state}, touched: {widgets: true}};
  }
 };
 
@@ -2091,7 +2118,8 @@ export function needsProjection(state) {
 
 /** @param {BoardState} state @param {string} viewerId */
 export function projectState(state, viewerId) {
- if (!needsProjection(state)) return state;
+ const liveWidgets = state?.liveWidgets && typeof state.liveWidgets === 'object' && !Array.isArray(state.liveWidgets) ? state.liveWidgets : {};
+ if (!needsProjection(state)) return state?.liveWidgets === liveWidgets ? state : {...state, liveWidgets};
  const notes = {};
  for (const n of Object.values(state.notes)) notes[n.id] = projectNote(n, viewerId, state.settings);
  const embeds = {};
@@ -2099,7 +2127,7 @@ export function projectState(state, viewerId) {
  const people = state.settings.anonymous
   ? Object.fromEntries(Object.entries(state.people ?? {}).map(([pid, p]) => [pid, {...p, name: 'Anonym'}]))
   : state.people;
- return {...state, notes, embeds, people};
+ return {...state, liveWidgets, notes, embeds, people};
 }
 
 /** Bygg en patch (ändrade entiteter) som klienter kan applicera utan reducer. */
@@ -2132,6 +2160,7 @@ export function patchFor(state, touched, viewerId) {
  if (touched.capsule) patch.capsule = state.capsule;
  if (touched.settings) patch.settings = state.settings;
  if (touched.clusters) patch.clusters = state.clusters;
+ if (touched.widgets) patch.liveWidgets = state.liveWidgets ?? {};
  if (touched.historyEvent && state.history?.length) patch.historyEvent = state.history.at(-1);
  if (touched.meta) {
   patch.title = state.title;
@@ -2182,6 +2211,7 @@ export function applyPatch(state, patch) {
  if ('capsule' in patch) next.capsule = patch.capsule;
  if (patch.settings) next.settings = patch.settings;
  if (patch.clusters) next.clusters = patch.clusters;
+ if (patch.liveWidgets && typeof patch.liveWidgets === 'object') next.liveWidgets = patch.liveWidgets;
  if (patch.historyEvent) next.history = [...(state.history ?? []), patch.historyEvent].slice(-200);
  if ('title' in patch) next.title = patch.title;
  if ('closedAt' in patch) next.closedAt = patch.closedAt;

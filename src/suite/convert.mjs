@@ -272,17 +272,44 @@ function formatTableRowLines(rows = []) {
   .filter(l => l.trim() !== '');
 }
 
-function makeLiveRef(item, field, itemIndex = 0) {
+function makeLiveRef(item, field, itemIndex = 0, extra = {}) {
  if (!item?.sourceRoomId || (!item?.sourcePageId && !item?.sourceEntityId)) return null;
- return {
+ const out = {
   sourceTool: String(item.sourceTool || 'notes'),
   sourceRoomId: String(item.sourceRoomId),
   sourcePageId: item.sourcePageId ? String(item.sourcePageId) : '',
   sourceBlockId: item.sourceBlockId ? String(item.sourceBlockId) : '',
   sourceEntityId: item.sourceEntityId ? String(item.sourceEntityId) : '',
+  ...(item.sourceTitle || item.title
+   ? {
+      sourceTitle: safeStr(item.sourceTitle || item.title)
+       .trim()
+       .slice(0, 120)
+     }
+   : {}),
   field,
   itemIndex
  };
+ if (extra && typeof extra === 'object') {
+  if (Number.isInteger(Number(extra.rowIndex))) out.rowIndex = Number(extra.rowIndex);
+  if (Number.isInteger(Number(extra.colIndex))) out.colIndex = Number(extra.colIndex);
+  if (extra.itemId) out.itemId = safeStr(extra.itemId);
+ }
+ return out;
+}
+
+function nextArkStartRow(targetDoc, sheetId) {
+ const cells = targetDoc?.sheets?.[sheetId]?.cells;
+ if (!cells || typeof cells !== 'object') return 0;
+ let maxRow = -1;
+ for (const [k, cell] of Object.entries(cells)) {
+  if (!cell) continue;
+  const hasContent = safeStr(cell.raw).trim() !== '' || Boolean(cell.liveRef || cell.kpi);
+  if (!hasContent) continue;
+  const parsed = parseCellKey(k);
+  if (parsed && parsed.row > maxRow) maxRow = parsed.row;
+ }
+ return maxRow < 0 ? 0 : maxRow + 2;
 }
 
 function nextBoardStartPos(targetDoc, tabId) {
@@ -295,15 +322,15 @@ function nextBoardStartPos(targetDoc, tabId) {
 
 /**
  * Universal Block Bus: konvertera StudioTransferItem[] till konkreta realtime-operationer för målverktyget.
- * @param {'deck'|'whiteboard'|'mindmap'|'notes'|'pulse'} targetTool
+ * @param {'deck'|'whiteboard'|'mindmap'|'notes'|'pulse'|'ark'} targetTool
  * @param {Array<object>} items
- * @param {{targetDoc?: object, liveLink?: boolean, tabId?: string, targetPageId?: string}} opts
+ * @param {{targetDoc?: object, liveLink?: boolean, tabId?: string, targetPageId?: string, sheetId?: string|null, startCol?: number, startRow?: number|null}} opts
  * @returns {Array<object>}
  */
 export function transferItemsToTargetOps(
  targetTool,
  items = [],
- {targetDoc = null, liveLink = false, tabId = null, targetPageId = null, sheetId = null, startCol = 0, startRow = 0} = {}
+ {targetDoc = null, liveLink = false, tabId = null, targetPageId = null, sheetId = null, startCol = 0, startRow = null} = {}
 ) {
  const ops = [];
  if (!Array.isArray(items) || items.length === 0) return ops;
@@ -631,7 +658,19 @@ export function transferItemsToTargetOps(
   const blocks = [];
   for (const item of items) {
    const liveRef = liveLink
-    ? makeLiveRef(item, item.kind === 'table' ? 'table' : item.kind === 'checklist' ? 'checklist' : item.sourceEntityId ? 'entity' : 'block', 0)
+    ? makeLiveRef(
+       item,
+       item.kind === 'table'
+        ? 'table'
+        : item.kind === 'checklist'
+          ? 'checklist'
+          : item.kind === 'bullets'
+            ? 'bullets'
+            : item.sourceEntityId
+              ? 'entity'
+              : 'block',
+       0
+      )
     : null;
    if (item.kind === 'heading') {
     blocks.push({
@@ -645,11 +684,11 @@ export function transferItemsToTargetOps(
     blocks.push({
      id: `b_tr_${stamp}_${seq++}`,
      kind: 'table',
-     headers: (item.items || ['Kolumn 1']).map(safeStr),
+     headers: (item.headers || item.items || ['Kolumn 1']).map(safeStr),
      rows: (item.rows || []).map(r => (Array.isArray(r) ? r.map(safeStr) : [safeStr(r)])),
      ...(liveRef ? {liveRef} : {})
     });
-   } else if (item.kind === 'checklist' || item.kind === 'bullets') {
+   } else if (item.kind === 'checklist') {
     const rawList = Array.isArray(item.checklistItems)
      ? item.checklistItems.map(it => ({
         id: it?.id || `c_tr_${stamp}_${seq++}`,
@@ -671,11 +710,23 @@ export function transferItemsToTargetOps(
      items: rawList,
      ...(liveRef ? {liveRef} : {})
     });
+   } else if (item.kind === 'bullets') {
+    const bulletList = (item.items || []).map(t => ({
+     id: `bul_tr_${stamp}_${seq++}`,
+     text: safeStr(t).replace(/^[-*•]\s*/, '')
+    }));
+    blocks.push({
+     id: `b_tr_${stamp}_${seq++}`,
+     kind: 'bullets',
+     items: bulletList,
+     ...(liveRef ? {liveRef} : {})
+    });
    } else {
+    const rawLines = Array.isArray(item.items) ? item.items.map(safeStr) : item.text !== undefined ? [safeStr(item.text)] : [safeStr(item.title || '')];
     blocks.push({
      id: `b_tr_${stamp}_${seq++}`,
      kind: 'paragraph',
-     text: (item.items || [item.title || '']).map(safeStr).filter(Boolean).join('\n'),
+     text: rawLines.length === 1 ? rawLines[0] : rawLines.filter(Boolean).join('\n'),
      ...(liveRef ? {liveRef} : {})
     });
    }
@@ -728,7 +779,7 @@ export function transferItemsToTargetOps(
  if (targetTool === 'ark') {
   const sid = sheetId || targetDoc?.activeSheetId || targetDoc?.sheetOrder?.[0] || 'sheet_1';
   const changes = [];
-  let rowCursor = Math.max(0, Math.trunc(Number(startRow) || 0));
+  let rowCursor = startRow !== null && startRow !== undefined ? Math.max(0, Math.trunc(Number(startRow) || 0)) : nextArkStartRow(targetDoc, sid);
   const baseCol = Math.max(0, Math.trunc(Number(startCol) || 0));
 
   for (const item of items) {
@@ -736,30 +787,41 @@ export function transferItemsToTargetOps(
     const headers = (item.headers || item.items || []).map(safeStr);
     if (headers.length > 0) {
      headers.forEach((h, ci) => {
+      const liveRef = liveLink ? makeLiveRef(item, 'tableHeader', ci, {colIndex: ci}) : null;
       changes.push({
        key: cellKey(baseCol + ci, rowCursor),
        raw: h,
-       bold: true
+       bold: true,
+       ...(liveRef ? {liveRef} : {})
       });
      });
      rowCursor++;
     }
-    for (const r of item.rows || []) {
+    (item.rows || []).forEach((r, ri) => {
      const arr = Array.isArray(r) ? r : [r];
      arr.forEach((val, ci) => {
+      const liveRef = liveLink ? makeLiveRef(item, 'tableCell', ri, {rowIndex: ri, colIndex: ci}) : null;
       changes.push({
        key: cellKey(baseCol + ci, rowCursor),
-       raw: safeStr(val)
+       raw: safeStr(val),
+       ...(liveRef ? {liveRef} : {})
       });
      });
      rowCursor++;
-    }
+    });
     rowCursor++;
-   } else if (item.kind === 'checklist' && Array.isArray(item.checklistItems)) {
+   } else if (item.kind === 'checklist') {
+    const rawChecklist = Array.isArray(item.checklistItems)
+     ? item.checklistItems
+     : Array.isArray(item.items)
+       ? item.items.map(it => (it && typeof it === 'object' ? it : {text: safeStr(it), done: /^✅/.test(safeStr(it))}))
+       : [];
+    const titleRef = liveLink ? makeLiveRef(item, item.sourcePageId ? 'title' : 'entityTitle', 0) : null;
     changes.push({
      key: cellKey(baseCol, rowCursor),
      raw: safeStr(item.title) || 'Uppgift',
-     bold: true
+     bold: true,
+     ...(titleRef ? {liveRef: titleRef} : {})
     });
     changes.push({
      key: cellKey(baseCol + 1, rowCursor),
@@ -767,32 +829,56 @@ export function transferItemsToTargetOps(
      bold: true
     });
     rowCursor++;
-    for (const it of item.checklistItems) {
+    rawChecklist.forEach((it, idx) => {
+     const txtRef = liveLink ? makeLiveRef(item, 'checklistText', idx, {itemId: it?.id || ''}) : null;
+     const statusRef = liveLink ? makeLiveRef(item, 'checklistStatus', idx, {itemId: it?.id || ''}) : null;
      changes.push({
       key: cellKey(baseCol, rowCursor),
-      raw: safeStr(it.text)
+      raw: safeStr(it?.text),
+      ...(txtRef ? {liveRef: txtRef} : {})
      });
      changes.push({
       key: cellKey(baseCol + 1, rowCursor),
-      raw: it.done ? 'Klart' : 'Att göra'
+      raw: it?.done ? 'Klart' : 'Att göra',
+      ...(statusRef ? {liveRef: statusRef} : {})
      });
      rowCursor++;
-    }
+    });
+    rowCursor++;
+   } else if (item.kind === 'heading') {
+    const headingVal = safeStr(item.title || item.items?.[0] || item.text || 'Rubrik');
+    const headingField = item.sourceBlockId ? 'block' : item.sourceEntityId && item.sourceTool !== 'notes' ? 'entity' : 'title';
+    const liveRef = liveLink ? makeLiveRef(item, headingField, 0) : null;
+    changes.push({
+     key: cellKey(baseCol, rowCursor),
+     raw: headingVal,
+     bold: true,
+     ...(liveRef ? {liveRef} : {})
+    });
     rowCursor++;
    } else {
     const lines = item.items?.length ? item.items.map(safeStr) : [safeStr(item.title || item.text)];
     if (item.title && lines[0] !== item.title) {
+     const titleField = item.sourcePageId ? 'title' : item.sourceEntityId ? 'entityTitle' : 'title';
+     const titleRef = liveLink ? makeLiveRef(item, titleField, 0) : null;
      changes.push({
       key: cellKey(baseCol, rowCursor),
       raw: safeStr(item.title),
-      bold: true
+      bold: true,
+      ...(titleRef ? {liveRef: titleRef} : {})
      });
      rowCursor++;
     }
-    for (const line of lines) {
-     changes.push({key: cellKey(baseCol, rowCursor), raw: line});
+    lines.forEach((line, lineIdx) => {
+     const field = lines.length === 1 ? (item.sourceBlockId ? 'block' : item.sourceEntityId ? 'entity' : 'title') : 'item';
+     const liveRef = liveLink ? makeLiveRef(item, field, lineIdx) : null;
+     changes.push({
+      key: cellKey(baseCol, rowCursor),
+      raw: line,
+      ...(liveRef ? {liveRef} : {})
+     });
      rowCursor++;
-    }
+    });
    }
   }
   if (changes.length > 0) ops.push({type: 'cell:batch', sheetId: sid, changes});
@@ -948,6 +1034,17 @@ export function docToTransferItems(sourceTool, doc, sourceRoomId = '') {
       sourcePageId: page.id,
       sourceBlockId: b.id
      });
+    } else if (b.kind === 'bullets') {
+     items.push({
+      kind: 'bullets',
+      title: page.title,
+      items: (b.items || []).map(i => safeStr(i.text)).filter(Boolean),
+      color: page.color,
+      sourceTool,
+      sourceRoomId,
+      sourcePageId: page.id,
+      sourceBlockId: b.id
+     });
     } else if (b.text?.trim()) {
      items.push({
       kind: b.kind === 'heading' ? 'heading' : 'quote',
@@ -1025,6 +1122,9 @@ function resolveNotesBlockLines(blk) {
  if (blk.kind === 'checklist') {
   return (blk.items || []).map(i => `${i.done ? '✅ ' : ''}${safeStr(i.text)}`);
  }
+ if (blk.kind === 'bullets') {
+  return (blk.items || []).map(i => safeStr(i.text)).filter(Boolean);
+ }
  if (blk.kind === 'table' || blk.kind === 'data_source') {
   return formatTableRowLines(blk.rows);
  }
@@ -1037,14 +1137,17 @@ function resolveSourceEntity(sourceDoc, liveRef) {
   const page = sourceDoc.pages[liveRef.sourcePageId];
   if (!page) return null;
   const blk = liveRef.sourceBlockId ? (page.blocks || []).find(b => b.id === liveRef.sourceBlockId) : null;
-  if (liveRef.field === 'table' && (blk?.kind === 'table' || blk?.kind === 'data_source')) {
+  if (
+   (liveRef.field === 'table' || liveRef.field === 'tableHeader' || liveRef.field === 'tableCell') &&
+   (blk?.kind === 'table' || blk?.kind === 'data_source')
+  ) {
    return {
     title: page.title || 'Tabell',
     headers: (blk.headers || []).map(safeStr),
     rows: (blk.rows || []).map(r => (Array.isArray(r) ? r.map(safeStr) : [safeStr(r)]))
    };
   }
-  if (liveRef.field === 'checklist' && blk?.kind === 'checklist') {
+  if ((liveRef.field === 'checklist' || liveRef.field === 'checklistText' || liveRef.field === 'checklistStatus') && blk?.kind === 'checklist') {
    return {
     title: page.title || 'Checklista',
     items: (blk.items || []).map(it => ({
@@ -1055,19 +1158,28 @@ function resolveSourceEntity(sourceDoc, liveRef) {
     }))
    };
   }
-  if (liveRef.field === 'title') {
+  if (liveRef.field === 'bullets' && blk?.kind === 'bullets') {
+   return {
+    title: page.title || 'Punktlista',
+    items: (blk.items || []).map(it => ({
+     id: it.id,
+     text: safeStr(it.text)
+    }))
+   };
+  }
+  if (liveRef.field === 'title' || liveRef.field === 'entityTitle') {
    return {
     title: page.title || 'Anteckning',
     text: page.title || 'Anteckning'
    };
   }
   if (liveRef.field === 'block') {
-   const val = safeStr(blk?.text) || page.title || 'Anteckning';
-   return {title: val, text: val};
+   const val = blk ? (blk.kind === 'bullets' ? resolveNotesBlockLines(blk).join('\n') : safeStr(blk.text)) : page.title || 'Anteckning';
+   return {title: val || page.title || 'Anteckning', text: val};
   }
   if (liveRef.field === 'item') {
    const lines = resolveNotesBlockLines(blk);
-   const val = lines[liveRef.itemIndex ?? 0] ?? lines[0] ?? page.title ?? '';
+   const val = lines[liveRef.itemIndex ?? 0] ?? lines[0] ?? '';
    return {title: page.title || '', text: val};
   }
   if (liveRef.field === 'slide') {
@@ -1151,10 +1263,11 @@ function resolveSourceEntity(sourceDoc, liveRef) {
     const colHdr = sheet.cells?.[cellKey(parsed.col, 0)]?.raw || sheet.columns?.[String(parsed.col)]?.title || '';
     const rowLbl = sheet.cells?.[cellKey(0, parsed.row)]?.raw || '';
     const title = cell?.kpiLabel || [rowLbl, colHdr].filter(Boolean).join(' · ') || `${sheet.name} ${parsed.key}`;
-    const val = rec?.display ?? cell?.raw ?? '';
+    const val = rec?.error ? safeStr(rec.error) : safeStr(rec?.display ?? cell?.raw ?? '');
     return {title, text: val, body: val};
    }
    const tbl = extractArkRangeTable(sourceDoc, sid, addr);
+   if (!tbl.headers.length) return null;
    return {
     title: `${tbl.title} (${addr})`,
     headers: tbl.headers,
@@ -1165,10 +1278,11 @@ function resolveSourceEntity(sourceDoc, liveRef) {
   }
   if (sourceDoc.sheets?.[entityId]) {
    const tbl = extractArkRangeTable(sourceDoc, entityId);
+   const headers = tbl.headers.length > 0 ? tbl.headers : [safeStr(sourceDoc.sheets[entityId]?.columns?.['0']?.title || 'A')];
    return {
     title: tbl.title,
-    headers: tbl.headers,
-    rows: tbl.rows,
+    headers,
+    rows: tbl.headers.length > 0 ? tbl.rows : [],
     text: formatTableSlideBody(tbl),
     body: formatTableSlideBody(tbl)
    };
@@ -1179,7 +1293,7 @@ function resolveSourceEntity(sourceDoc, liveRef) {
 
 /**
  * Beräkna minimala realtime-uppdateringar för live-länkade mål när valfri källflik ändras.
- * @param {'mindmap'|'whiteboard'|'deck'|'notes'} targetTool
+ * @param {'mindmap'|'whiteboard'|'deck'|'notes'|'ark'} targetTool
  * @param {object} targetDoc
  * @param {string} sourceRoomId
  * @param {object} sourceDoc
@@ -1266,14 +1380,60 @@ export function computeLiveLinkUpdateOps(targetTool, targetDoc, sourceRoomId, so
        items: resolved.items
       });
      }
-    } else if ((resolved.body ?? resolved.text) !== undefined && (resolved.body ?? resolved.text) !== b.text) {
-     ops.push({
-      type: 'block:update',
-      pageId: page.id,
-      blockId: b.id,
-      text: resolved.body ?? resolved.text
-     });
+    } else if (b.kind === 'bullets' && Array.isArray(resolved.items)) {
+     const nextBullets = resolved.items.map(it => ({id: it?.id || '', text: safeStr(it?.text ?? it)}));
+     if (JSON.stringify(nextBullets) !== JSON.stringify((b.items || []).map(it => ({id: it?.id || '', text: safeStr(it?.text)})))) {
+      ops.push({
+       type: 'block:update',
+       pageId: page.id,
+       blockId: b.id,
+       items: resolved.items
+      });
+     }
+    } else if ((resolved.body ?? resolved.text) !== undefined) {
+     const nextText = safeStr(resolved.body ?? resolved.text ?? '');
+     if (nextText !== safeStr(b.text)) {
+      ops.push({
+       type: 'block:update',
+       pageId: page.id,
+       blockId: b.id,
+       text: nextText
+      });
+     }
     }
+   }
+  }
+  return ops;
+ }
+
+ if (targetTool === 'ark') {
+  for (const [sid, sheet] of Object.entries(targetDoc.sheets || {})) {
+   const changes = [];
+   for (const [key, cell] of Object.entries(sheet?.cells || {})) {
+    const lr = cell?.liveRef;
+    if (!lr || lr.sourceRoomId !== sourceRoomId) continue;
+    const resolved = resolveSourceEntity(sourceDoc, lr);
+    if (!resolved) continue;
+    let nextRaw = safeStr(cell.raw);
+    if (lr.field === 'tableHeader') {
+     nextRaw = safeStr(resolved.headers?.[lr.colIndex ?? lr.itemIndex ?? 0] ?? '');
+    } else if (lr.field === 'tableCell') {
+     nextRaw = safeStr(resolved.rows?.[lr.rowIndex ?? 0]?.[lr.colIndex ?? 0] ?? '');
+    } else if (lr.field === 'checklistText' || lr.field === 'checklistStatus') {
+     const list = Array.isArray(resolved.items) ? resolved.items : [];
+     const it = (lr.itemId && list.find(x => x?.id === lr.itemId)) || list[lr.itemIndex ?? 0] || null;
+     nextRaw = lr.field === 'checklistText' ? safeStr(it?.text ?? '') : it ? (it.done ? 'Klart' : 'Att göra') : '';
+    } else if (lr.field === 'title' || lr.field === 'entityTitle') {
+     nextRaw = safeStr(resolved.title ?? resolved.text ?? '');
+    } else {
+     nextRaw = safeStr(resolved.text ?? resolved.body ?? resolved.title ?? '');
+    }
+    if (nextRaw !== safeStr(cell.raw)) {
+     changes.push({key, raw: nextRaw});
+    }
+   }
+   if (changes.length > 0) {
+    ops.push({type: 'cell:batch', sheetId: sid, changes});
    }
   }
   return ops;

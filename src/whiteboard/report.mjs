@@ -3,6 +3,7 @@
 // En värd kan koppla in en AI-sammanfattning via summarize-kroken i servern.
 
 import {buildCompositeReport, compositeToMarkdown} from '../protocol/contract.mjs';
+import {renderLiveWidgetsToPlainText} from '../suite/liveWidgets.mjs';
 import {clusterNotes, tokenize} from './cluster.mjs';
 import {notePoints} from './model.mjs';
 
@@ -27,6 +28,16 @@ export function buildReport(
  {now = Date.now(), activity = [], childReports = [], include = {}, sectionIds = null, anonymize = Boolean(state.settings?.anonymous)} = {}
 ) {
  const inc = {...DEFAULT_REPORT_INCLUDE, ...include};
+ const roomTimer = state?.timer || state?.settings?.timer || null;
+ const widgetCtx = {
+  doc: state,
+  now,
+  widgets: state?.liveWidgets && typeof state.liveWidgets === 'object' ? state.liveWidgets : {},
+  ...(roomTimer
+   ? {getRoomTimer: id => (id === 'room' ? {running: true, durationMs: roomTimer.durationMs ?? roomTimer.duration ?? 0, ...roomTimer} : null)}
+   : {})
+ };
+ const plain = val => renderLiveWidgetsToPlainText(val, widgetCtx);
  const secFilter = sectionIds ? new Set(sectionIds) : null;
  const notes = Object.values(state.notes).filter(n => !n.pinned || n.text);
  const userNotes = notes.filter(n => !n.pinned && n.kind !== 'heading');
@@ -42,17 +53,22 @@ export function buildReport(
   const hideAuthor = anonymize || Boolean(n.anonymous);
   return {
    id: n.id,
-   title: n.title || '',
-   text: n.text,
+   title: plain(n.title || ''),
+   text: plain(n.text),
    kind: n.kind,
-   ...(n.kind === 'table' ? {headers: n.headers ?? [], rows: n.rows ?? []} : {}),
-   ...(n.kind === 'checklist' ? {items: n.items ?? []} : {}),
-   section: n.sectionId ? (state.sections[n.sectionId]?.title ?? '') : '',
+   ...(n.kind === 'table'
+    ? {
+       headers: (n.headers ?? []).map(plain),
+       rows: (n.rows ?? []).map(r => (Array.isArray(r) ? r.map(plain) : []))
+      }
+    : {}),
+   ...(n.kind === 'checklist' ? {items: (n.items ?? []).map(it => ({...it, text: plain(it.text)}))} : {}),
+   section: n.sectionId ? plain(state.sections[n.sectionId]?.title ?? '') : '',
    author: hideAuthor ? 'Anonym' : n.coAuthors?.length ? n.coAuthors.join(' & ') : n.authorName,
    picks: pickCount(n),
    points: notePoints(n),
    reactions: Object.fromEntries(Object.entries(n.reactions).map(([e, list]) => [e, list.length])),
-   comments: inc.comments ? (n.comments ?? []).filter(c => c.visibility === 'all').map(c => ({author: maskName(c.authorName), text: c.text})) : [],
+   comments: inc.comments ? (n.comments ?? []).filter(c => c.visibility === 'all').map(c => ({author: maskName(c.authorName), text: plain(c.text)})) : [],
    claimedBy: n.claimedBy ? maskName(n.claimedBy.name, n.anonymous) : null,
    cluster: n.cluster ? (state.clusters.find(c => c.id === n.cluster)?.label ?? null) : null
   };
@@ -60,7 +76,7 @@ export function buildReport(
 
  const bySection = sections.map(s => ({
   id: s.id,
-  title: s.title,
+  title: plain(s.title),
   notes: visibleNotes
    .filter(n => n.sectionId === s.id)
    .sort((a, b) => scoreOf(b) - scoreOf(a) || a.y - b.y)
@@ -132,20 +148,20 @@ export function buildReport(
   highlights.push(`${actions.length} saker har en ansvarig: ${anonymize ? 'Anonymiserat' : [...new Set(actions.map(a => a.claimedBy))].join(', ')}.`);
  if (openActions.length) highlights.push(`${openActions.length} actions saknar fortfarande ansvarig.`);
  const allAgree = ranked.find(n => pickCount(n) >= Math.max(3, Math.ceil(participants.length * 0.6)));
- if (allAgree) highlights.push(`Nästan alla är överens om ”${short(allAgree.text)}”.`);
+ if (allAgree) highlights.push(`Nästan alla är överens om ”${short(plain(allAgree.text))}”.`);
 
  const fallbackChildren = Object.values(state.embeds ?? {}).map(e => ({
   kind: e.tool || e.entityType || e.kind,
   id: e.id,
-  title: e.title,
+  title: plain(e.title),
   summary: e.snapshot?.summary ?? (e.frozenAt ? 'Fryst ögonblicksbild' : 'Live-inbäddning'),
   markdown: e.snapshot?.markdown ?? '',
   itemCount: Number(e.snapshot?.itemCount) || 1
  }));
- const timeline = (state.history ?? []).map(ev => ({...ev, actorName: maskName(ev.actorName)}));
+ const timeline = (state.history ?? []).map(ev => ({...ev, actorName: maskName(ev.actorName), summary: plain(ev.summary)}));
  return buildCompositeReport(
   {
-   board: {id: state.id, title: state.title, createdAt: state.createdAt, closedAt: state.closedAt},
+   board: {id: state.id, title: plain(state.title), createdAt: state.createdAt, closedAt: state.closedAt},
    generatedAt: now,
    durationMin,
    totals,

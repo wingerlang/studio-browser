@@ -14,6 +14,8 @@ export {
 } from './brand.mjs';
 
 export {findIdsInRect, normalizeRect, rectsIntersect, renderBulkBarHtml, toggleSelection} from './multiSelect.mjs';
+export {openMediaViewer} from './mediaViewer.mjs';
+export {computeResizedDimensions, startCornerResize} from './resize.mjs';
 export {createSuiteSearchController, matchesSearchFilter} from './searchBar.mjs';
 export {
  applyStudioTheme,
@@ -127,18 +129,42 @@ export function renderWatermarkMarkup(wm) {
  }
  return `<span>${escHtml(wm.text)}</span>`;
 }
+export function formatRelativeTimeSv(ts, now = Date.now()) {
+ const num = typeof ts === 'number' ? ts : ts ? Date.parse(String(ts)) : NaN;
+ if (!Number.isFinite(num) || num <= 0) return '';
+ const diffSec = Math.max(0, Math.round((now - num) / 1000));
+ if (diffSec < 12) return 'just nu';
+ if (diffSec < 60) return `${diffSec} s sedan`;
+ const diffMin = Math.round(diffSec / 60);
+ if (diffMin < 60) return `${diffMin} min sedan`;
+ const d = new Date(num);
+ const cur = new Date(now);
+ const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+ if (d.toDateString() === cur.toDateString()) return hhmm;
+ const yest = new Date(cur);
+ yest.setDate(yest.getDate() - 1);
+ if (d.toDateString() === yest.toDateString()) return `igår ${hhmm}`;
+ return `${d.getDate()}/${d.getMonth() + 1} ${hhmm}`;
+}
+
 export function createHistoryStack(limit = 50) {
  const undoStack = [];
  const redoStack = [];
  return {
   push(entry) {
    if (!entry || typeof entry.undo !== 'function' || typeof entry.redo !== 'function') return;
-   undoStack.push(entry);
+   undoStack.push({...entry, at: entry.at || Date.now()});
    if (undoStack.length > limit) undoStack.shift();
    redoStack.length = 0;
   },
   canUndo: () => undoStack.length > 0,
   canRedo: () => redoStack.length > 0,
+  list() {
+   return {
+    past: undoStack.map((e, index) => ({index, label: e.label || 'Ändring', at: e.at || 0})),
+    future: redoStack.map((e, index) => ({index, label: e.label || 'Ändring', at: e.at || 0}))
+   };
+  },
   async undo() {
    const entry = undoStack.pop();
    if (!entry) return false;
@@ -168,10 +194,12 @@ export function createHistoryStack(limit = 50) {
  };
 }
 
-export function bindRemoteBatchUndo(rt, history, {onBatch} = {}) {
+export function bindRemoteBatchUndo(rt, history, {onBatch, getActorId} = {}) {
  if (!rt?.on || !history?.push) return () => {};
  return rt.on('batch', info => {
   if (!info?.batchId) return;
+  const actorId = typeof getActorId === 'function' ? getActorId() : '';
+  if (actorId && info?.by && info.by !== actorId) return;
   history.push({
    label: info.label || 'Batch',
    batchId: info.batchId,
@@ -235,3 +263,31 @@ export {
  registerFinderProvider,
  unregisterFinderProvider
 } from './magicFinder.mjs';
+
+export {
+ BUILTIN_MASTER_COMMANDS,
+ COMMAND_COLLECT_EVENT,
+ clearCustomGlobalCommands,
+ filterSubItems,
+ foldSv,
+ listGlobalCommands,
+ matchMasterCommands,
+ parsePaletteInput,
+ registerGlobalCommand,
+ resolveAvailableCommands,
+ unregisterGlobalCommand
+} from './commands.mjs';
+
+export {
+ collectCommandContext,
+ consumePendingPaletteIntent,
+ isCommandPaletteOpen,
+ isEventInsideSuiteModal,
+ isSuiteModalOpen,
+ listRegisteredCommandHosts,
+ openCommandPalette,
+ openPaletteForActiveHost,
+ openPaletteForHost,
+ registerCommandHost,
+ trackOpenSuiteModal
+} from './commandPalette.mjs';

@@ -26,6 +26,27 @@
     "./source/element": "./src/source/web/element.mjs",
     "./studio/element": "./src/studio/web/element.mjs",
     "./realtime/client": "./src/realtime/client.mjs",
-    "./suite/brand": "./src/suite/brand.mjs"
+    "./suite/brand": "./src/suite/brand.mjs",
+    "./suite/graphClient": "./src/suite/graphClient.mjs",
+    "./core/browser": "./src/core/browser.mjs",
+    "./core/node": "./src/core/node.mjs",
+    "./core/provenance": "./src/core/provenance.mjs",
+    "./core/security": "./src/core/security.mjs",
+    "./core/projection": "./src/core/projection.mjs",
+    "./core/actions": "./src/core/actions.mjs",
+    "./core/session": "./src/core/session.mjs",
+    "./core/toolBridge": "./src/core/toolBridge.mjs",
+    "./core/metrics": "./src/core/metrics.mjs",
+    "./source/calendar": "./src/source/connectors/calendarConnector.mjs",
+    "./suite/myInbox": "./src/suite/myInbox.mjs",
+    "./suite/shell": "./src/suite/shell.mjs",
+    "./suite/startView": "./src/suite/startView.mjs",
+    "./suite/liveStage": "./src/suite/liveStage.mjs",
+    "./suite/dailyLenses": "./src/suite/dailyLenses.mjs",
+    "./protocol/aiPlanner": "./src/protocol/aiPlanner.mjs",
+    "./protocol/geminiPlanner": "./src/protocol/geminiPlanner.mjs",
+    "./protocol/registry": "./src/protocol/registry.mjs",
+    "./deck/manifest": "./src/deck/manifest.mjs",
+    "./suite/suite.css": "./src/suite/suite.css"
   }
 }

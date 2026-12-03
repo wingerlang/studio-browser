@@ -265,14 +265,26 @@ function penalty(modules, size) {
  return score;
 }
 
+function sanitizeSvgColor(raw, fallback) {
+ const s = String(raw ?? '').trim();
+ if (/^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(s) || /^[a-zA-Z]{1,24}$/.test(s) || /^(?:rgb|hsl)a?\(\s*[0-9.,%\s/]+\)$/i.test(s)) {
+  return s;
+ }
+ return fallback;
+}
+
 /** SVG-sträng med tyst zon och garanterad 1:1-kvadrat. */
 export function qrSvg(text, opts = {}) {
  const resolved = typeof opts === 'number' ? {size: opts} : opts || {};
  const {ecl = 'M', border = 4, dark = '#111', light = '#fff', size = 200} = resolved;
+ const safeBorder = Number.isFinite(Number(border)) && Number(border) >= 0 ? Math.round(Number(border)) : 4;
+ const safeDark = sanitizeSvgColor(dark, '#111');
+ const safeLight = sanitizeSvgColor(light, '#fff');
  const {size: modSize, modules} = encodeQr(text, {ecl});
- const full = modSize + border * 2;
- const dim = Number(size) > 0 ? Math.round(Number(size)) : full;
+ const full = modSize + safeBorder * 2;
+ const numSize = Number(size);
+ const dim = Number.isFinite(numSize) && numSize > 0 ? Math.round(numSize) : full;
  let path = '';
- for (let y = 0; y < modSize; y++) for (let x = 0; x < modSize; x++) if (modules[y][x]) path += `M${x + border},${y + border}h1v1h-1z`;
- return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}" width="${dim}" height="${dim}" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges" style="display:block;aspect-ratio:1/1"><rect width="100%" height="100%" fill="${light}"/><path d="${path}" fill="${dark}"/></svg>`;
+ for (let y = 0; y < modSize; y++) for (let x = 0; x < modSize; x++) if (modules[y][x]) path += `M${x + safeBorder},${y + safeBorder}h1v1h-1z`;
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${full} ${full}" width="${dim}" height="${dim}" preserveAspectRatio="xMidYMid meet" shape-rendering="crispEdges" style="display:block;aspect-ratio:1/1"><rect width="100%" height="100%" fill="${safeLight}"/><path d="${path}" fill="${safeDark}"/></svg>`;
 }

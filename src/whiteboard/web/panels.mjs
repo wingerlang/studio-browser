@@ -6,7 +6,7 @@ import {findOpenSpot, newId} from '../model.mjs';
 import {buildReport, reportToCsv, reportToHtml, reportToMarkdown} from '../report.mjs';
 import {TEMPLATES} from '../templates.mjs';
 import {qrSvg} from '../../qr/qr.mjs';
-import {resolveShareInfo} from '../../suite/share.mjs';
+import {formatQrHostHint, renderUnifiedQrCardHtml, resolveShareInfo} from '../../suite/share.mjs';
 import {confetti, toast} from './fx.mjs';
 import {icon} from './icons.mjs';
 
@@ -145,7 +145,7 @@ export function openShare(board) {
   board,
   `<h2>Bjud in till ${esc(board.doc.title)}</h2>
 <div class="share-grid">
- <div class="qr-big">${qrSvg(joinUrl, 196)}</div>
+ <div class="qr-big">${renderUnifiedQrCardHtml({joinUrl, code, hostHint: formatQrHostHint(joinUrl), size: 196, showMeta: false})}</div>
  <div class="share-info">
   <p class="muted">Skanna, öppna länken eller skriv koden på startsidan.</p>
   <div class="bigcode" aria-label="Kod ${esc(code)}">${esc(code).split('').join('<i></i>')}</div>

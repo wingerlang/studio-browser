@@ -1,6 +1,8 @@
 // Säker, beroendefri formel- och formateringsmotor för Concept | Ark.
 // ZERO eval / new Function. Stöder svenska och engelska funktionsnamn, bladreferenser och cykelskydd.
 
+import {createPrng, deriveCellSeed, pickSyntheticValue} from '../suite/datasets.mjs';
+
 export const ARK_ERRORS = Object.freeze(['#DIV/0!', '#CYCLE!', '#NAME?', '#VALUE!', '#REF!', '#N/A', '#AUTH!', '#ERR!']);
 
 export class ArkFormulaError extends Error {
@@ -60,6 +62,53 @@ export function parseCellKey(ref) {
   absRow: m[3] === '$',
   key: `${colIndexToLabel(col)}${row + 1}`
  };
+}
+
+/** Tolkar en ren kolumnreferens ('D', '$D', '$AA') till {col, absCol, label}. */
+export function parseColumnOnlyRef(ref) {
+ const m = String(ref ?? '')
+  .trim()
+  .match(/^(\$?)([A-Za-z]{1,2})$/);
+ if (!m) return null;
+ const col = colLabelToIndex(m[2]);
+ if (col < 0 || col > 701) return null;
+ return {
+  col,
+  absCol: m[1] === '$',
+  label: colIndexToLabel(col)
+ };
+}
+
+/** Tolkar ett helkolumnsintervall med valfritt bladnamn ('D', '$D', 'D:D', 'B:F', 'Blad2!D:E'). */
+export function parseColumnRangeRef(ref, defaultSheetName = null) {
+ const raw = String(ref ?? '').trim();
+ if (!raw) return null;
+ let sheetName = defaultSheetName;
+ let addr = raw;
+ const bang = raw.lastIndexOf('!');
+ if (bang > 0) {
+  sheetName = unquoteSheetName(raw.slice(0, bang));
+  addr = raw.slice(bang + 1).trim();
+ }
+ const parts = addr.split(':');
+ if (parts.length === 1) {
+  const c = parseColumnOnlyRef(parts[0]);
+  if (!c) return null;
+  return {sheetName, col1: c.col, col2: c.col, absCol1: c.absCol, absCol2: c.absCol};
+ }
+ if (parts.length === 2) {
+  const c1 = parseColumnOnlyRef(parts[0]);
+  const c2 = parseColumnOnlyRef(parts[1]);
+  if (!c1 || !c2) return null;
+  return {
+   sheetName,
+   col1: Math.min(c1.col, c2.col),
+   col2: Math.max(c1.col, c2.col),
+   absCol1: c1.absCol,
+   absCol2: c2.absCol
+  };
+ }
+ return null;
 }
 
 function unquoteSheetName(raw) {
@@ -184,11 +233,77 @@ export function shiftFormulaReferences(formula, dCol = 0, dRow = 0, {minCol = -1
      continue;
     }
    }
+   // Kolumn-kolumn-intervall som D:D, $D:$D, B:D
+   const colRangeM = sub.match(/^(\$?)([A-Za-z]{1,2}):(\$?)([A-Za-z]{1,2})(?![A-Za-z0-9_(])/);
+   if (colRangeM) {
+    const abs1 = colRangeM[1] === '$';
+    const c1 = colLabelToIndex(colRangeM[2]);
+    const abs2 = colRangeM[3] === '$';
+    const c2 = colLabelToIndex(colRangeM[4]);
+    if (c1 >= 0 && c1 <= 701 && c2 >= 0 && c2 <= 701) {
+     const next1 = dCol !== 0 && (!ignoreAbsolute || !abs1) && c1 >= minCol ? c1 + dCol : c1;
+     const next2 = dCol !== 0 && (!ignoreAbsolute || !abs2) && c2 >= minCol ? c2 + dCol : c2;
+     if (next1 < 0 || next2 < 0) {
+      out += '#REF!';
+     } else {
+      out += `${abs1 ? '$' : ''}${colIndexToLabel(next1)}:${abs2 ? '$' : ''}${colIndexToLabel(next2)}`;
+     }
+     i += colRangeM[0].length;
+     continue;
+    }
+   }
+   // Enskild helkolumn t.ex. =SUM(D) eller =SUM($D) eller =SUM($AA)
+   const singleColM = sub.match(/^(\$?)([A-Za-z]{1,2})(?=$|[,);+\-*/^&<>\s])/);
+   if (singleColM && (singleColM[1] === '$' || singleColM[2].length === 1)) {
+    const absC = singleColM[1] === '$';
+    const cIdx = colLabelToIndex(singleColM[2]);
+    if (cIdx >= 0 && cIdx <= 701) {
+     const nextC = dCol !== 0 && (!ignoreAbsolute || !absC) && cIdx >= minCol ? cIdx + dCol : cIdx;
+     out += nextC < 0 ? '#REF!' : `${absC ? '$' : ''}${colIndexToLabel(nextC)}`;
+     i += singleColM[0].length;
+     continue;
+    }
+   }
   }
   out += ch;
   i++;
  }
  return out;
+}
+
+/**
+ * Växlar $A$1-låsning (F4) på cell- eller kolumnreferensen vid markörpositionen i en formel.
+ * Cyklar: A1 -> $A$1 -> A$1 -> $A1 -> A1 respektive D -> $D -> D.
+ */
+export function cycleRefLockAtCursor(formula, cursorPos = 0) {
+ const raw = String(formula ?? '');
+ if (!raw.startsWith('=')) return {value: raw, cursorStart: cursorPos, cursorEnd: cursorPos};
+ const pos = Math.max(0, Math.min(raw.length, Number(cursorPos) || 0));
+ const rx = /(^|[^A-Za-z0-9_.])(\$?[A-Za-z]{1,4}\$?[1-9][0-9]{0,5}|\$?[A-Za-z]{1,2})(?=$|[:),;+\-*/^&<>\s])/g;
+ for (const m of raw.matchAll(rx)) {
+  const lead = m[1] || '';
+  const tok = m[2];
+  const start = (m.index ?? 0) + lead.length;
+  const end = start + tok.length;
+  if (pos < start || pos > end) continue;
+  const cellP = parseCellKey(tok);
+  let nextTok = tok;
+  if (cellP) {
+   const col = colIndexToLabel(cellP.col);
+   const row = String(cellP.row + 1);
+   if (!cellP.absCol && !cellP.absRow) nextTok = `$${col}$${row}`;
+   else if (cellP.absCol && cellP.absRow) nextTok = `${col}$${row}`;
+   else if (!cellP.absCol && cellP.absRow) nextTok = `$${col}${row}`;
+   else nextTok = `${col}${row}`;
+  } else {
+   const colP = parseColumnOnlyRef(tok);
+   if (!colP || (tok.length > 1 && !colP.absCol)) continue;
+   nextTok = colP.absCol ? colP.label : `$${colP.label}`;
+  }
+  const value = `${raw.slice(0, start)}${nextTok}${raw.slice(end)}`;
+  return {value, cursorStart: start, cursorEnd: start + nextTok.length};
+ }
+ return {value: raw, cursorStart: pos, cursorEnd: pos};
 }
 
 /** Tolka svenskt/internationellt talformat ('1 250,50', '42.5', '15%', '1200 kr'). */
@@ -369,12 +484,18 @@ function tokenizeFormula(expr) {
    }
    const rest = expr.slice(j);
    const refMatch = rest.match(/^!(\$?[A-Za-z]{1,4}\$?[1-9][0-9]{0,5}(?::\$?[A-Za-z]{1,4}\$?[1-9][0-9]{0,5})?)/);
-   if (!refMatch) {
-    throw new ArkFormulaError('#REF!');
+   if (refMatch) {
+    tokens.push({type: 'ref', value: `'${sheet.replace(/'/g, "''")}'!${refMatch[1]}`});
+    i = j + refMatch[0].length;
+    continue;
    }
-   tokens.push({type: 'ref', value: `'${sheet.replace(/'/g, "''")}'!${refMatch[1]}`});
-   i = j + refMatch[0].length;
-   continue;
+   const colRefMatch = rest.match(/^!(\$?[A-Za-z]{1,2}(?::\$?[A-Za-z]{1,2})?)(?![A-Za-z0-9_(])/);
+   if (colRefMatch) {
+    tokens.push({type: 'colref', value: `'${sheet.replace(/'/g, "''")}'!${colRefMatch[1]}`});
+    i = j + colRefMatch[0].length;
+    continue;
+   }
+   throw new ArkFormulaError('#REF!');
   }
 
   // Tal (inkl. decimalpunkt och procenttecken)
@@ -441,13 +562,19 @@ function tokenizeFormula(expr) {
    continue;
   }
 
-  // Bladreferens utan citat, t.ex. Blad2!A1:B5
+  // Bladreferens utan citat, t.ex. Blad2!A1:B5 eller Blad2!D:E / Blad2!D
   const sheetRefMatch = expr
    .slice(i)
    .match(/^([A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)!(\$?[A-Za-z]{1,4}\$?[1-9][0-9]{0,5}(?::\$?[A-Za-z]{1,4}\$?[1-9][0-9]{0,5})?)/);
   if (sheetRefMatch) {
    tokens.push({type: 'ref', value: sheetRefMatch[0]});
    i += sheetRefMatch[0].length;
+   continue;
+  }
+  const sheetColMatch = expr.slice(i).match(/^([A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)!(\$?[A-Za-z]{1,2}(?::\$?[A-Za-z]{1,2})?)(?![A-Za-z0-9_(])/);
+  if (sheetColMatch && parseColumnRangeRef(sheetColMatch[0])) {
+   tokens.push({type: 'colref', value: sheetColMatch[0]});
+   i += sheetColMatch[0].length;
    continue;
   }
 
@@ -568,8 +695,50 @@ const FUNC_ALIASES = Object.freeze({
  PASSA: 'MATCH',
  LETARAD: 'VLOOKUP',
  IDAG: 'TODAY',
- NU: 'NOW'
+ NU: 'NOW',
+ SLUMP: 'RANDOM',
+ RAND: 'RANDOM',
+ RANDBETWEEN: 'RANDOM',
+ 'SLUMP.MELLAN': 'RANDOM',
+ VAL: 'PICK',
+ CHOOSE_RANDOM: 'PICK',
+ EXEMPEL: 'SAMPLE',
+ SERIE: 'SEQUENCE'
 });
+
+function resolveRngForCell(ctx, modeOrGroup = '') {
+ const baseSeed = ctx?.docRandomSeed || 'ark_seed';
+ const sid = ctx?.currentSheetId || 'sheet_1';
+ const ck = ctx?.currentCellKey || 'A1';
+ const mode = modeOrGroup !== undefined && modeOrGroup !== null ? String(modeOrGroup).trim() : '';
+ if (mode.toLowerCase() === 'renew') {
+  return createPrng(deriveCellSeed(baseSeed, sid, ck, `renew:${Number(ctx?.sheetEvalNonce) || 0}`));
+ }
+ if (mode) {
+  const groupSeed = ctx?.docRandomSeeds?.[mode] || `${baseSeed}:g:${mode}`;
+  return createPrng(deriveCellSeed(groupSeed, sid, ck, `group:${mode}`));
+ }
+ return createPrng(deriveCellSeed(baseSeed, sid, ck, ''));
+}
+
+/** Expandera en SERIE/SEQUENCE-specifikation till en 2D-matris av tal. */
+export function expandSequenceArgs(count = 1, cols = 1, start = 1, step = 1) {
+ const rMax = Math.max(1, Math.min(500, Math.trunc(Number(count) || 1)));
+ const cMax = Math.max(1, Math.min(26, Math.trunc(Number(cols) || 1)));
+ const s0 = Number(start) || 0;
+ const st = Number.isFinite(Number(step)) ? Number(step) : 1;
+ const matrix = [];
+ let cur = s0;
+ for (let r = 0; r < rMax; r++) {
+  const row = [];
+  for (let c = 0; c < cMax; c++) {
+   row.push(cur);
+   cur += st;
+  }
+  matrix.push(row);
+ }
+ return matrix;
+}
 
 function flattenArgValues(arg) {
  if (arg && arg.__range) {
@@ -847,6 +1016,60 @@ function callBuiltinFunction(rawName, evalArgNodes, ctx) {
    const d = ctx?.now instanceof Date ? ctx.now : new Date();
    return `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)}`;
   }
+  case 'RANDOM': {
+   if (args.length === 0) {
+    return Math.round(resolveRngForCell(ctx, '').next() * 10000) / 10000;
+   }
+   if (args.length === 1) {
+    const a0 = args[0];
+    if (typeof a0 === 'string' && !parseNumericInput(a0)) {
+     return Math.round(resolveRngForCell(ctx, a0).next() * 10000) / 10000;
+    }
+    const maxVal = toNumber(a0);
+    const prng = resolveRngForCell(ctx, '');
+    return Number.isInteger(maxVal) && maxVal >= 1 ? prng.int(1, maxVal) : prng.float(0, maxVal, 2);
+   }
+   const lo = toNumber(args[0]);
+   const hi = toNumber(args[1]);
+   const mode = args[2] !== undefined ? String(args[2]) : '';
+   const prng = resolveRngForCell(ctx, mode);
+   if (Number.isInteger(lo) && Number.isInteger(hi)) {
+    return prng.int(lo, hi);
+   }
+   return prng.float(lo, hi, 2);
+  }
+  case 'PICK': {
+   if (args.length === 0) throw new ArkFormulaError('#VALUE!');
+   let modeOrGroup = '';
+   let poolArgs = args;
+   if (args.length >= 2 && typeof args[args.length - 1] === 'string') {
+    const tail = args[args.length - 1].trim();
+    const lowTail = tail.toLowerCase();
+    if (lowTail === 'renew') {
+     modeOrGroup = 'renew';
+     poolArgs = args.slice(0, -1);
+    } else if (lowTail.startsWith('group:')) {
+     modeOrGroup = tail.slice(6).trim();
+     poolArgs = args.slice(0, -1);
+    }
+   }
+   const candidates = poolArgs.flatMap(flattenArgValues).filter(v => v !== '' && v !== null && v !== undefined);
+   if (candidates.length === 0) throw new ArkFormulaError('#VALUE!');
+   return resolveRngForCell(ctx, modeOrGroup).pick(candidates);
+  }
+  case 'SAMPLE': {
+   if (args.length === 0) throw new ArkFormulaError('#VALUE!');
+   const category = String(args[0] ?? '').trim();
+   const mode = args[1] !== undefined ? String(args[1]) : '';
+   const val = pickSyntheticValue(category, resolveRngForCell(ctx, mode));
+   if (val === null) throw new ArkFormulaError('#VALUE!');
+   return val;
+  }
+  case 'SEQUENCE': {
+   if (args.length === 0) throw new ArkFormulaError('#VALUE!');
+   const start = args[2] !== undefined ? toNumber(args[2]) : 1;
+   return start;
+  }
   default:
    throw new ArkFormulaError('#NAME?');
  }
@@ -1020,10 +1243,34 @@ function evalExpressionTokens(tokens, ctx) {
    throw new ArkFormulaError('#REF!');
   }
 
+  if (tok.type === 'colref') {
+   consume();
+   const p = parseColumnRangeRef(tok.value);
+   if (p && typeof ctx.resolveColumnRange === 'function') {
+    return ctx.resolveColumnRange(p.col1, p.col2, p.sheetName);
+   }
+   throw new ArkFormulaError('#REF!');
+  }
+
   if (tok.type === 'ident') {
    consume();
    const named = ctx.resolveNamedRange(tok.value);
    if (named !== undefined) return named;
+   const c1 = parseColumnOnlyRef(tok.value);
+   if (c1 && typeof ctx.resolveColumnRange === 'function') {
+    if (peek()?.type === 'colon' && tokens[pos + 1]?.type === 'ident') {
+     const c2 = parseColumnOnlyRef(tokens[pos + 1].value);
+     if (c2) {
+      consume();
+      consume();
+      return ctx.resolveColumnRange(c1.col, c2.col, null);
+     }
+    }
+    const maxColLimit = Math.max(ctx.currentColCount || 26, 26);
+    if (c1.col < maxColLimit && (tok.value.startsWith('$') || tok.value.length === 1 || c1.col < (ctx.currentColCount || 26))) {
+     return ctx.resolveColumnRange(c1.col, c1.col, null);
+    }
+   }
    throw new ArkFormulaError('#NAME?');
   }
 
@@ -1061,6 +1308,39 @@ export function evaluateWorkbook(doc, opts = {}) {
   if (!nameOrId) return fallbackSheetId;
   const hit = byName.get(String(nameOrId).trim().toLowerCase());
   return hit || null;
+ }
+
+ function cellFormulaDependsOn(sheetId, startKey, targetKey, seen = new Set()) {
+  if (seen.has(startKey) || seen.size > 40) return false;
+  seen.add(startKey);
+  const sh = sheets[sheetId];
+  const raw = String(sh?.cells?.[startKey]?.raw || '');
+  if (!raw.startsWith('=')) return false;
+  for (const tok of extractFormulaRefTokens(raw)) {
+   const r = tok.ref;
+   const bang = r.lastIndexOf('!');
+   if (bang > 0) {
+    const pre = unquoteSheetName(r.slice(0, bang)).toLowerCase();
+    if (pre !== String(sh?.name || '').toLowerCase() && pre !== String(sheetId).toLowerCase()) continue;
+   }
+   const addr = bang > 0 ? r.slice(bang + 1) : r;
+   const pr = parseRangeRef(addr);
+   if (pr) {
+    const t = parseCellKey(targetKey);
+    if (t && t.col >= pr.start.col && t.col <= pr.end.col && t.row >= pr.start.row && t.row <= pr.end.row) return true;
+    for (const item of expandRange(pr.start, pr.end, 120)) {
+     if (item.key !== startKey && cellFormulaDependsOn(sheetId, item.key, targetKey, seen)) return true;
+    }
+   } else {
+    const cr = parseColumnRangeRef(addr);
+    const t = parseCellKey(targetKey);
+    if (cr && t && t.col >= cr.col1 && t.col <= cr.col2 && startKey !== targetKey) {
+     // Helkolumnsberoende exkluderas redan via självexkludering
+     continue;
+    }
+   }
+  }
+  return false;
  }
 
  function evalCell(sid, key) {
@@ -1127,6 +1407,12 @@ export function evaluateWorkbook(doc, opts = {}) {
    const tokens = tokenizeFormula(rawStr.slice(1));
    const ctx = {
     now,
+    docRandomSeed: doc?.randomSeed || doc?.id || 'ark_seed',
+    docRandomSeeds: doc?.randomSeeds && typeof doc.randomSeeds === 'object' ? doc.randomSeeds : {},
+    sheetEvalNonce: Number(sheet?.evalNonce) || 0,
+    currentSheetId: sid,
+    currentCellKey: canon,
+    currentColCount: sheet?.colCount || 26,
     resolveCell(refStr) {
      const parsed = parseRangeRef(refStr, null);
      if (!parsed) throw new ArkFormulaError('#REF!');
@@ -1156,6 +1442,39 @@ export function evaluateWorkbook(doc, opts = {}) {
       matrix.push(rowArr);
      }
      return {__range: true, rows, cols, matrix, values};
+    },
+    resolveColumnRange(colA, colB, sheetName = null) {
+     const targetSid = sheetName ? resolveSheetId(sheetName, null) : sid;
+     if (!targetSid || !sheets[targetSid]) throw new ArkFormulaError('#REF!');
+     const targetSheet = sheets[targetSid];
+     const c1 = Math.min(colA, colB);
+     const c2 = Math.max(colA, colB);
+     let maxRow = Math.max(0, (targetSheet.rowCount || 25) - 1);
+     const entries = [];
+     for (const k of Object.keys(targetSheet.cells || {})) {
+      const p = parseCellKey(k);
+      if (!p || p.col < c1 || p.col > c2) continue;
+      if (p.row > maxRow) maxRow = p.row;
+      const cellRec = targetSheet.cells[k];
+      if (!cellRec || cellRec.raw === undefined || cellRec.raw === null || cellRec.raw === '') continue;
+      entries.push({c: p.col, r: p.row, key: p.key});
+     }
+     entries.sort((a, b) => a.r - b.r || a.c - b.c);
+     const values = [];
+     const matrix = [];
+     for (const ent of entries) {
+      // Exkludera sig själv (t.ex. D12 med =SUM(D)) samt aktiva/nedströms beroende celler så #CYCLE! inte uppstår
+      if (targetSid === sid && ent.key === canon) continue;
+      const entFull = `${targetSid}!${ent.key}`;
+      const entVisit = docId ? `${docId}:${entFull}` : entFull;
+      if (visiting.has(entVisit)) continue;
+      if (targetSid === sid && cellFormulaDependsOn(targetSid, ent.key, canon)) continue;
+      const res = evalCell(targetSid, ent.key);
+      const val = res.error ? res.error : res.value;
+      values.push(val);
+      matrix.push([val]);
+     }
+     return {__range: true, rows: Math.max(1, maxRow + 1), cols: c2 - c1 + 1, matrix, values};
     },
     resolveNamedRange(name) {
      const low = String(name ?? '')
@@ -1293,7 +1612,24 @@ export const ARK_FUNCTION_CATALOG = Object.freeze([
  {name: 'IDAG', syntax: 'IDAG()', desc: 'Dagens datum (ÅÅÅÅ-MM-DD)', category: 'Datum'},
  {name: 'TODAY', syntax: 'TODAY()', desc: 'Engelskt alias för IDAG', category: 'Datum', aliasOf: 'IDAG'},
  {name: 'NU', syntax: 'NU()', desc: 'Dagens datum och tid', category: 'Datum'},
- {name: 'NOW', syntax: 'NOW()', desc: 'Engelskt alias för NU', category: 'Datum', aliasOf: 'NU'}
+ {name: 'NOW', syntax: 'NOW()', desc: 'Engelskt alias för NU', category: 'Datum', aliasOf: 'NU'},
+ {name: 'SLUMP', syntax: 'SLUMP([min]; [max]; [grupp])', desc: 'Deterministiskt slumptal eller heltal i intervall', category: 'Data & Slump', popular: true},
+ {name: 'RANDOM', syntax: 'RANDOM([min]; [max]; [group])', desc: 'Engelskt alias för SLUMP', category: 'Data & Slump', aliasOf: 'SLUMP'},
+ {
+  name: 'VAL',
+  syntax: 'VAL(alt1; alt2; … | område)',
+  desc: 'Väljer deterministiskt ett alternativ eller från cellområde',
+  category: 'Data & Slump',
+  popular: true
+ },
+ {
+  name: 'EXEMPEL',
+  syntax: 'EXEMPEL(kategori; [grupp])',
+  desc: 'Genererar syntetiskt svenskt värde (namn, stad, roll, kund, lorem)',
+  category: 'Data & Slump',
+  popular: true
+ },
+ {name: 'SERIE', syntax: 'SERIE(antal; [kol]; [start]; [steg])', desc: 'Skapar en talsekvens', category: 'Data & Slump'}
 ]);
 
 /** Matcha formelfunktioner och namngivna områden för autocomplete vid markörpositionen. */
@@ -1420,6 +1756,15 @@ export function extractFormulaRefTokens(formula) {
      i += ref.length;
      continue;
     }
+   }
+   const colMatch = rest.match(/^(?:[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*!)?(\$?[A-Za-z]{1,2}:\$?[A-Za-z]{1,2}|\$?[A-Za-z])(?![A-Za-z0-9_(])/);
+   if (colMatch && parseColumnRangeRef(colMatch[0])) {
+    const ref = colMatch[0];
+    const key = ref.toUpperCase();
+    if (!colorByRef.has(key)) colorByRef.set(key, colorByRef.size % 6);
+    out.push({ref, start: i, end: i + ref.length, colorIdx: colorByRef.get(key)});
+    i += ref.length;
+    continue;
    }
   }
   i++;

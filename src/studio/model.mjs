@@ -126,7 +126,7 @@ export function applyStudioOp(doc, op) {
    const needed = getVisiblePaneCount(layout);
    const panes = [...(next.panes || [])];
    while (panes.length < needed) {
-    const unused = next.tabs.find(t => !panes.includes(t.tabId)) || next.tabs[0];
+    const unused = next.tabs.find(t => !panes.includes(t.tabId)) || (panes.length === 0 ? next.tabs[0] : null);
     if (!unused) break;
     panes.push(unused.tabId);
    }
@@ -219,8 +219,23 @@ export function applyStudioOp(doc, op) {
   case 'studio:activateTab': {
    const tab = next.tabs.find(t => t.tabId === op.tabId);
    if (!tab) return doc;
-   const idx = typeof op.paneIndex === 'number' ? op.paneIndex : next.activePaneIndex || 0;
-   next.panes[Math.max(0, Math.min(next.panes.length - 1, idx))] = tab.tabId;
+   const existingIdx = next.panes.indexOf(tab.tabId);
+   if (typeof op.paneIndex !== 'number') {
+    if (existingIdx >= 0) {
+     next.activePaneIndex = existingIdx;
+     return next;
+    }
+    const idx = Math.max(0, Math.min(next.panes.length - 1, next.activePaneIndex || 0));
+    next.panes[idx] = tab.tabId;
+    next.activePaneIndex = idx;
+    return next;
+   }
+   const targetIdx = Math.max(0, Math.min(next.panes.length - 1, op.paneIndex));
+   if (existingIdx >= 0 && existingIdx !== targetIdx) {
+    next.panes[existingIdx] = next.panes[targetIdx];
+   }
+   next.panes[targetIdx] = tab.tabId;
+   next.activePaneIndex = targetIdx;
    return next;
   }
   case 'studio:closePane': {
@@ -245,7 +260,35 @@ export function applyStudioOp(doc, op) {
   case 'studio:moveTabToPane': {
    const tab = next.tabs.find(t => t.tabId === op.tabId);
    if (!tab) return doc;
-   if (op.splitDirection) {
+   const sourceIdx = next.panes.indexOf(tab.tabId);
+   const shouldSplitLayout = Boolean(op.splitDirection) && (sourceIdx < 0 || next.panes.length <= 1);
+   if (shouldSplitLayout) {
+    if (next.panes.length <= 1 && sourceIdx === 0) {
+     const fallbackOther = next.tabs.find(t => t.tabId !== tab.tabId);
+     if (!fallbackOther) return doc;
+     if (op.splitDirection === 'left' || op.splitDirection === 'right') {
+      if (next.layout === '1') next.layout = '2-col';
+      else if (next.layout === '2-col') next.layout = '3-col';
+     } else if (op.splitDirection === 'top' || op.splitDirection === 'bottom') {
+      next.layout = '2x2';
+     }
+     const needed = getVisiblePaneCount(next.layout);
+     const moveToStart = op.splitDirection === 'left' || op.splitDirection === 'top';
+     const targetIdx = moveToStart ? 0 : Math.min(needed - 1, 1);
+     const otherIdx = moveToStart ? 1 : 0;
+     const panes = new Array(needed).fill(null);
+     panes[targetIdx] = tab.tabId;
+     panes[otherIdx] = fallbackOther.tabId;
+     for (let i = 0; i < needed; i++) {
+      if (!panes[i]) {
+       const unused = next.tabs.find(t => !panes.includes(t.tabId));
+       if (unused) panes[i] = unused.tabId;
+      }
+     }
+     next.panes = panes.filter(Boolean);
+     next.activePaneIndex = Math.min(targetIdx, next.panes.length - 1);
+     return next;
+    }
     if (op.splitDirection === 'left' || op.splitDirection === 'right') {
      if (next.layout === '1') next.layout = '2-col';
      else if (next.layout === '2-col') next.layout = '3-col';
@@ -254,15 +297,36 @@ export function applyStudioOp(doc, op) {
     }
    }
    const needed = getVisiblePaneCount(next.layout);
+   if (sourceIdx < 0 && next.panes.length < needed && typeof op.paneIndex !== 'number') {
+    while (next.panes.length < needed - 1) {
+     const unused = next.tabs.find(t => !next.panes.includes(t.tabId) && t.tabId !== tab.tabId);
+     if (!unused) break;
+     next.panes.push(unused.tabId);
+    }
+    if (op.splitDirection === 'left' || op.splitDirection === 'top') {
+     next.panes.unshift(tab.tabId);
+     next.activePaneIndex = 0;
+    } else {
+     next.panes.push(tab.tabId);
+     next.activePaneIndex = next.panes.length - 1;
+    }
+    next.panes = next.panes.slice(0, needed);
+    return next;
+   }
    while (next.panes.length < needed) {
-    next.panes.push(next.tabs[0].tabId);
+    const unused = next.tabs.find(t => !next.panes.includes(t.tabId) && t.tabId !== tab.tabId);
+    if (!unused) break;
+    next.panes.push(unused.tabId);
    }
    const paneIdx =
     typeof op.paneIndex === 'number'
-     ? Math.max(0, Math.min(needed - 1, op.paneIndex))
+     ? Math.max(0, Math.min(next.panes.length - 1, op.paneIndex))
      : op.splitDirection === 'left' || op.splitDirection === 'top'
        ? 0
-       : needed - 1;
+       : next.panes.length - 1;
+   if (sourceIdx >= 0 && sourceIdx !== paneIdx) {
+    next.panes[sourceIdx] = next.panes[paneIdx];
+   }
    next.panes[paneIdx] = tab.tabId;
    next.activePaneIndex = paneIdx;
    return next;

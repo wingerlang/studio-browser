@@ -207,7 +207,7 @@ input, textarea, select { user-select: text; }
 .note.leave { opacity: 0; scale: 0.86; }
 .note.locked { cursor: not-allowed; }
 .note.shake { animation: shake 0.35s; }
-.note.pinned { border: 1px dashed var(--line-strong); background: var(--surface); color: var(--ink); cursor: default; box-shadow: var(--shadow-sm); }
+.note.pinned { border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line-strong)); background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%); color: var(--ink); cursor: default; box-shadow: var(--shadow-sm); }
 .note.pinned .note-text { font-size: 13.5px; color: var(--muted); }
 .note.picked { box-shadow: 0 0 0 2px var(--vote), 0 10px 22px -8px rgba(217, 119, 6, 0.38); }
 
@@ -403,8 +403,11 @@ input, textarea, select { user-select: text; }
 .note-tools::before {
  content: ''; position: absolute; left: -12px; right: -12px; top: -10px; bottom: -16px; z-index: -1; pointer-events: auto;
 }
-.note:hover .note-tools, .note.selected .note-tools, .note:focus-within .note-tools, .note-tools:hover {
+.board:not(.is-pointer-moving) .note:hover .note-tools, .note.selected .note-tools, .note:focus-within .note-tools, .note-tools:hover {
  opacity: 1; pointer-events: auto; transform: none; transition-delay: 0s;
+}
+.board.is-pointer-moving .note:not(.selected):not(:focus-within):hover .note-tools {
+ opacity: 0; pointer-events: none; transition-delay: 0.2s;
 }
 .note-tools button {
  border: 0; background: transparent; width: 28px; height: 28px; border-radius: var(--r-sm);
@@ -419,8 +422,17 @@ input, textarea, select { user-select: text; }
  border-radius: var(--r-xs); background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 700;
  display: grid; place-items: center; font-variant-numeric: tabular-nums;
 }
-.note .resize { position: absolute; right: 3px; bottom: 3px; width: 13px; height: 13px; cursor: nwse-resize; opacity: 0; }
-.note:hover .resize { opacity: 0.5; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); }
+.note .resize { position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; cursor: nwse-resize; opacity: 0; transition: opacity 0.14s ease; }
+.note .resize-e { position: absolute; right: 0; top: 10px; bottom: 16px; width: 8px; cursor: ew-resize; opacity: 0; transition: opacity 0.14s ease; }
+.note .resize-s { position: absolute; left: 10px; right: 16px; bottom: 0; height: 8px; cursor: ns-resize; opacity: 0; transition: opacity 0.14s ease; }
+.board:not(.is-pointer-moving) .note:hover .resize,
+.note.selected .resize { opacity: 0.85; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); }
+.board:not(.is-pointer-moving) .note:hover .resize-e,
+.board:not(.is-pointer-moving) .note:hover .resize-s,
+.note.selected .resize-e,
+.note.selected .resize-s { opacity: 0.6; }
+.note .resize-e:hover { opacity: 0.9; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.note .resize-s:hover { opacity: 0.9; background: color-mix(in srgb, var(--accent) 25%, transparent); }
 
 /* Tyst runda: suddiga lappar */
 .note.masked { cursor: default; }
@@ -481,6 +493,8 @@ input, textarea, select { user-select: text; }
 .timer-pill.urgent { background: #b42318; color: #fff; }
 .timer-pill.urgent::after { background: #fecaca; }
 .timer-time { min-width: 42px; text-align: center; }
+.timer-pill .timer-time-btn { background: transparent; padding: 2px 6px; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; cursor: pointer; }
+.timer-pill .timer-time-btn:hover { background: rgba(255, 255, 255, 0.22); }
 .timer-pill button {
  border: 0; background: rgba(128, 128, 128, 0.22); color: inherit; border-radius: var(--r-xs);
  padding: 2px 6px; font-size: 11.5px; font-weight: 650; display: inline-flex; align-items: center; justify-content: center; min-height: 22px;
@@ -1141,17 +1155,19 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
 .embed-card.is-frameless { background: transparent; border-color: transparent; box-shadow: none; overflow: visible; }
 .embed-card.is-frameless .embed-head {
  position: absolute; top: -36px; left: 0; right: 0;
- opacity: 0; pointer-events: none; transition: opacity 0.16s ease;
+ opacity: 0; pointer-events: none; transition: opacity 0.16s ease 0.14s;
  background: var(--glass); border: 1px solid var(--line); border-radius: var(--r-sm); z-index: 6;
 }
-.embed-card.is-frameless:hover .embed-head { opacity: 1; pointer-events: auto; }
+.board:not(.is-pointer-moving) .embed-card.is-frameless:hover .embed-head,
+.embed-card.is-frameless:focus-within .embed-head,
+.embed-card.is-frameless .embed-head:hover { opacity: 1; pointer-events: auto; transition-delay: 0s; }
 .embed-card.is-frameless .embed-body { overflow: visible; }
 .embed-card.is-frameless .resize,
 .embed-card.is-frameless .resize-e,
-.embed-card.is-frameless .resize-s { opacity: 0; transition: opacity 0.16s ease; }
-.embed-card.is-frameless:hover .resize,
-.embed-card.is-frameless:hover .resize-e,
-.embed-card.is-frameless:hover .resize-s { opacity: 0.7; }
+.embed-card.is-frameless .resize-s { opacity: 0; transition: opacity 0.16s ease 0.14s; }
+.board:not(.is-pointer-moving) .embed-card.is-frameless:hover .resize,
+.board:not(.is-pointer-moving) .embed-card.is-frameless:hover .resize-e,
+.board:not(.is-pointer-moving) .embed-card.is-frameless:hover .resize-s { opacity: 0.7; transition-delay: 0s; }
 .embed-locked { display: grid; place-items: center; text-align: center; height: 100%; padding: 18px; color: var(--muted); font-size: 13px; gap: 6px; }
 .inserter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 10px; }
 .inserter-card { text-align: left; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: var(--r-md); padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: border-color .15s ease, transform .15s ease; }
@@ -1160,7 +1176,10 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
 .inserter-card small { font-size: 12px; color: var(--muted); }
 
 .toasts { position: absolute; left: 50%; top: 72px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; z-index: 60; pointer-events: none; }
-.toast { background: var(--cta); color: var(--cta-ink); padding: 8px 14px; border-radius: var(--r-md); font-weight: 600; font-size: 13px; box-shadow: var(--shadow-lg); animation: drop 0.22s cubic-bezier(0.2, 1.3, 0.4, 1); max-width: 90vw; }
+.toast { display: inline-flex; align-items: center; gap: 10px; background: var(--cta); color: var(--cta-ink); padding: 8px 14px; border-radius: var(--r-md); font-weight: 600; font-size: 13px; box-shadow: var(--shadow-lg); animation: drop 0.22s cubic-bezier(0.2, 1.3, 0.4, 1); max-width: 90vw; }
+.toast.has-action { pointer-events: auto; }
+.toast-action { border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.16); color: inherit; font: inherit; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: var(--r-sm); cursor: pointer; text-decoration: none; white-space: nowrap; transition: background 0.12s ease; }
+.toast-action:hover { background: rgba(255, 255, 255, 0.28); }
 .toast-warn { background: #b54708; color: #fff; }
 .toast.out { opacity: 0; transform: translateY(-8px); transition: opacity 0.22s ease-out, transform 0.22s ease-out; }
 
@@ -1245,10 +1264,15 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
 }
 
 .note:hover:not(.dragging) {
- box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12), 0 14px 28px -8px rgba(0, 0, 0, 0.22);
- border-color: color-mix(in srgb, var(--accent) 45%, rgba(24, 24, 27, 0.22));
+ box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 68%, transparent), 0 14px 28px -8px rgba(0, 0, 0, 0.24);
+ border-color: color-mix(in srgb, var(--accent) 72%, rgba(24, 24, 27, 0.25));
  transform: translate(var(--nx, 0px), var(--ny, 0px)) translateY(-2px);
  z-index: 6;
+}
+.note.heading:hover:not(.dragging),
+.note.text:hover:not(.dragging) {
+ border: 1.5px solid color-mix(in srgb, var(--accent) 68%, transparent);
+ background: color-mix(in srgb, var(--surface) 45%, transparent);
 }
 
 .note[data-style='striped'] {
@@ -1329,10 +1353,10 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
  margin-top: 2px;
  opacity: 0.72;
 }
-.note.collapsed:hover {
+.board:not(.is-pointer-moving) .note.collapsed:hover {
  z-index: 25;
 }
-.note.collapsed:hover .note-meta {
+.board:not(.is-pointer-moving) .note.collapsed:hover .note-meta {
  opacity: 1;
 }
 
@@ -2255,9 +2279,21 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
 .bulk-bar-wrap {
  position: absolute;
  left: 50%;
- bottom: 78px;
+ bottom: 64px;
  transform: translateX(-50%);
  z-index: 32;
+ max-width: calc(100% - 24px);
+}
+.bulk-bar-wrap > .suite-bulk-bar {
+ padding: 4px 8px;
+ gap: 6px;
+ font-size: 11.5px;
+ max-width: 100%;
+ box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.44);
+}
+.bulk-bar-wrap > .suite-bulk-bar .suite-bulk-btn {
+ padding: 3px 7px;
+ font-size: 11px;
 }
 .board[data-search-active='on'][data-search-mode='dim'] .note[data-search-match='false'] {
  opacity: 0.2;
@@ -2307,6 +2343,7 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
  object-fit: contain;
  border-radius: var(--r-xs);
  background: color-mix(in srgb, var(--ink) 4%, transparent);
+ cursor: zoom-in;
 }
 .b-image-cap {
  font-size: 11px;
@@ -2552,14 +2589,16 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
  flex: 1;
  min-height: 0;
  min-width: 0;
- background: #fff;
+ background: transparent;
  border-radius: var(--r-sm);
- padding: 8px;
+ padding: 0;
  display: grid;
  place-items: center;
  overflow: hidden;
  border: 0;
  cursor: pointer;
+ color: inherit;
+ font: inherit;
 }
 .b-qr-wrap svg {
  width: 100%;
@@ -2592,4 +2631,207 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
  font: 800 16px/1.1 ui-monospace, 'Cascadia Code', monospace;
  letter-spacing: 0.1em;
  color: var(--accent);
+}
+
+.note.is-timer-card {
+ overflow: visible;
+ justify-content: space-between;
+}
+.b-timer-card {
+ flex: 1;
+ min-height: 0;
+ display: flex;
+ flex-direction: column;
+ align-items: center;
+ justify-content: center;
+ gap: clamp(4px, calc(7px * var(--timer-scale, 1)), 14px);
+ text-align: center;
+ padding: 2px 4px;
+ position: relative;
+}
+.b-timer-head {
+ display: flex;
+ align-items: center;
+ justify-content: center;
+ gap: 6px;
+ max-width: 100%;
+ flex-wrap: wrap;
+}
+.b-timer-label {
+ font-size: clamp(10.5px, calc(12px * var(--timer-scale, 1)), 22px);
+ font-weight: 700;
+ opacity: 0.85;
+ white-space: nowrap;
+ overflow: hidden;
+ text-overflow: ellipsis;
+ max-width: 100%;
+}
+.b-timer-badge {
+ font-size: clamp(9.5px, calc(10px * var(--timer-scale, 1)), 14px);
+ font-weight: 700;
+ padding: 1px 6px;
+ border-radius: 999px;
+ background: color-mix(in srgb, currentColor 11%, transparent);
+ opacity: 0.85;
+}
+.b-timer-badge.is-running {
+ background: color-mix(in srgb, var(--accent) 22%, transparent);
+ color: var(--accent);
+ opacity: 1;
+}
+.b-timer-badge.is-done {
+ background: color-mix(in srgb, var(--danger) 20%, transparent);
+ color: var(--danger);
+ opacity: 1;
+}
+.b-timer-display {
+ font-size: clamp(22px, calc(38px * var(--timer-scale, 1)), 132px);
+ line-height: 1.02;
+ font-weight: 800;
+ font-variant-numeric: tabular-nums;
+ letter-spacing: -0.02em;
+ white-space: nowrap;
+ user-select: none;
+}
+.b-timer-display.is-running {
+ color: var(--accent);
+}
+.b-timer-display.is-done {
+ color: var(--danger);
+}
+.b-timer-bar {
+ width: 100%;
+ height: clamp(4px, calc(5px * var(--timer-scale, 1)), 10px);
+ border-radius: 999px;
+ background: color-mix(in srgb, currentColor 14%, transparent);
+ overflow: hidden;
+ flex-shrink: 0;
+}
+.b-timer-bar-fill {
+ display: block;
+ height: 100%;
+ background: var(--accent);
+ border-radius: inherit;
+ transition: width 0.25s linear;
+}
+.b-timer-bar-fill.is-urgent {
+ background: var(--danger);
+}
+.b-timer-controls {
+ display: flex;
+ flex-wrap: wrap;
+ align-items: center;
+ justify-content: center;
+ gap: 4px;
+}
+.b-timer-btn {
+ border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+ background: color-mix(in srgb, var(--surface) 75%, transparent);
+ color: var(--ink);
+ border-radius: 999px;
+ padding: 2px 8px;
+ font-size: clamp(10.5px, calc(11.5px * var(--timer-scale, 1)), 15px);
+ font-weight: 650;
+ line-height: 1.35;
+ cursor: pointer;
+ transition: background 0.12s ease, border-color 0.12s ease;
+}
+.b-timer-btn:hover {
+ background: var(--surface);
+ border-color: var(--accent);
+}
+.b-timer-btn.primary {
+ background: var(--cta);
+ color: var(--cta-ink);
+ border-color: var(--cta);
+}
+.b-timer-btn.on {
+ border-color: var(--accent);
+ color: var(--accent);
+}
+.b-timer-editor {
+ position: absolute;
+ left: 6px;
+ right: 6px;
+ top: calc(100% + 6px);
+ z-index: 12;
+ background: var(--surface);
+ color: var(--ink);
+ border: 1px solid var(--line-strong);
+ border-radius: var(--r-md);
+ box-shadow: var(--shadow-lg);
+ padding: 8px;
+ display: flex;
+ flex-direction: column;
+ gap: 6px;
+ text-align: left;
+}
+.b-timer-presets {
+ display: grid;
+ grid-template-columns: repeat(5, 1fr);
+ gap: 4px;
+}
+.b-timer-preset {
+ border: 1px solid var(--line);
+ background: var(--surface-2);
+ color: var(--ink);
+ border-radius: var(--r-xs);
+ padding: 3px 0;
+ font-size: 11px;
+ font-weight: 650;
+ cursor: pointer;
+}
+.b-timer-preset.on,
+.b-timer-preset:hover {
+ border-color: var(--accent);
+ color: var(--accent);
+}
+.b-timer-form {
+ display: grid;
+ grid-template-columns: 1fr 1fr auto;
+ gap: 4px;
+}
+.b-timer-inp {
+ min-width: 0;
+ width: 100%;
+ border: 1px solid var(--line-strong);
+ background: var(--surface-2);
+ color: var(--ink);
+ border-radius: var(--r-xs);
+ padding: 4px 6px;
+ font-size: 11.5px;
+}
+.b-timer-save {
+ border: 0;
+ background: var(--cta);
+ color: var(--cta-ink);
+ border-radius: var(--r-xs);
+ padding: 4px 8px;
+ font-size: 11.5px;
+ font-weight: 650;
+ cursor: pointer;
+}
+.note.is-timer-card .resize,
+.note.is-timer-card .resize-e,
+.note.is-timer-card .resize-s {
+ z-index: 7;
+ touch-action: none;
+}
+.note.is-timer-card[data-timer-compact='1'] .note-meta {
+ display: none;
+}
+
+.note.suite-layout-animating:not(.dragging) {
+ transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), left 180ms cubic-bezier(0.2, 0.8, 0.2, 1), top 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.world > .suite-smart-guides-svg {
+ position: absolute;
+ left: 0;
+ top: 0;
+ width: 1px;
+ height: 1px;
+ overflow: visible;
+ pointer-events: none;
+ z-index: 9998;
 }

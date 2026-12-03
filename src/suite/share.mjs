@@ -1,7 +1,8 @@
 // Delad QR-, länk- och rumskods-hjälpare för hela Studio-sviten (Board, Pulse, Mindmap, Deck, Notes, Studio).
 
 import {qrSvg} from '../qr/qr.mjs';
-import {escHtml} from './tokens.mjs';
+
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 
 const TOOL_PATHS = {
  whiteboard: 'b',
@@ -42,39 +43,107 @@ export function resolveShareInfo({roomId = '', tool = 'whiteboard', server = '',
  return {joinUrl, code: resolvedCode};
 }
 
+function registerQrModalOpen(el, open) {
+ if (!el) return;
+ if (!globalThis.__conceptOpenSuiteModals) globalThis.__conceptOpenSuiteModals = new Set();
+ if (open) globalThis.__conceptOpenSuiteModals.add(el);
+ else globalThis.__conceptOpenSuiteModals.delete(el);
+}
+
 /**
- * Öppnar en skarp, alltid kvadratisk QR-modal med länk, rumskod och kopieringsknappar.
+ * Formaterar en kort värdadress för QR-visning (t.ex. `app.exempel.se`).
  */
-export function openShareQrModal(container, {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', onCopied} = {}) {
+export function formatQrHostHint(joinUrl = '') {
+ const url = String(joinUrl || '').trim();
+ if (!url || url === '/') return '';
+ return url.replace(/^https?:\/\//i, '').replace(/\/(b|d|m|n|p|a|s|c\/r|tools)\/.*$/, '');
+}
+
+/**
+ * Renderar ett enhetligt, skarpt och tillgängligt QR-kort (används i Deck, Board, Mindmap, Notes, Ark & modaler).
+ */
+export function renderUnifiedQrCardHtml({joinUrl = '', code = '', label = '', hostHint = '', size = 172, compact = false, showMeta = true} = {}) {
+ const safeUrl = String(joinUrl || globalThis.location?.href || '/').trim() || '/';
+ const safeCode = String(code || '').trim();
+ const safeLabel = String(label || '').trim();
+ const resolvedHost = hostHint || formatQrHostHint(safeUrl);
+ const svg = qrSvg(safeUrl, {size: Number(size) || (compact ? 136 : 172), border: 2, dark: '#0f172a', light: '#ffffff'});
+ return `<div class="suite-qr-card${compact ? ' is-compact' : ''}">
+  <div class="suite-qr-frame">${svg}</div>
+  ${
+   showMeta
+    ? `<div class="suite-qr-meta">
+     ${safeLabel ? `<div class="suite-qr-label">${escHtml(safeLabel)}</div>` : ''}
+     ${resolvedHost ? `<small class="suite-qr-host">Gå med på <b>${escHtml(resolvedHost)}</b></small>` : ''}
+     ${safeCode ? `<span class="suite-qr-code-badge" aria-label="Rumskod ${escHtml(safeCode)}">${escHtml(safeCode)}</span>` : ''}
+    </div>`
+    : ''
+  }
+ </div>`;
+}
+
+/**
+ * Öppnar en enhetlig, alltid kvadratisk och temaanpassad QR-modal med länk, rumskod och helskärmsvisning.
+ */
+export function openShareQrModal(container, {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', onPresent, onCopied} = {}) {
  if (!container) return () => {};
+ const doc = container.ownerDocument || globalThis.document;
+ if (!doc) return () => {};
  const safeUrl = String(joinUrl || globalThis.location?.href || '');
  const safeCode = String(code || '').trim();
- const svg = qrSvg(safeUrl, {size: 220, dark: '#0f172a', light: '#ffffff'});
+ const hostHint = formatQrHostHint(safeUrl);
 
  const existing = container.querySelector('.suite-qr-modal-backdrop');
- if (existing) existing.remove();
+ if (existing) {
+  registerQrModalOpen(existing, false);
+  existing.remove();
+ }
+ container.querySelectorAll?.('.suite-qr-fullscreen')?.forEach?.(oldFs => {
+  registerQrModalOpen(oldFs, false);
+  oldFs.remove();
+ });
 
- const overlay = document.createElement('div');
+ const overlay = doc.createElement('div');
  overlay.className = 'suite-qr-modal-backdrop';
- overlay.style.cssText =
-  'position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,6,23,.72);backdrop-filter:blur(6px)';
+ overlay.setAttribute('role', 'dialog');
+ overlay.setAttribute('aria-modal', 'true');
+ overlay.setAttribute('aria-label', title);
 
- const card = document.createElement('div');
- card.style.cssText =
-  'width:min(420px,100%);background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,.28);border-radius:10px;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,.55);display:grid;gap:12px;font-family:inherit';
+ const card = doc.createElement('div');
+ card.className = 'suite-qr-dialog';
+
+ const qrCardHtml = renderUnifiedQrCardHtml({
+  joinUrl: safeUrl,
+  code: safeCode,
+  hostHint,
+  size: 220,
+  compact: false,
+  showMeta: Boolean(safeCode || hostHint)
+ });
 
  card.innerHTML = `
-  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-   <strong style="font-size:15px">${escHtml(title)}</strong>
-   <button type="button" data-sqr="close" aria-label="Stäng" style="border:1px solid rgba(148,163,184,.3);background:rgba(30,41,59,.9);color:#f8fafc;border-radius:4px;padding:4px 9px;cursor:pointer;font-size:12px">✕</button>
+  <div class="suite-qr-dialog-head">
+   <strong>${escHtml(title)}</strong>
+   <button type="button" class="suite-qr-close-btn" data-sqr="close" aria-label="Stäng">✕</button>
   </div>
-  <div style="display:flex;flex-direction:column;align-items:center;gap:10px">
-   <div style="padding:12px;background:#ffffff;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.28);display:inline-flex;align-items:center;justify-content:center">${svg}</div>
-   ${safeCode ? `<div style="display:flex;align-items:center;gap:8px;background:rgba(30,41,59,.9);border:1px solid rgba(148,163,184,.25);border-radius:6px;padding:6px 12px"><span style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em">Kod</span><code style="font-size:15px;font-weight:800;letter-spacing:.06em;color:#38bdf8">${escHtml(safeCode)}</code><button type="button" data-sqr="copy-code" style="border:1px solid rgba(56,189,248,.4);background:rgba(56,189,248,.14);color:#e0f2fe;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:11px;font-weight:600">Kopiera</button></div>` : ''}
+  <div class="suite-qr-dialog-center">
+   ${qrCardHtml}
+   ${
+    safeCode
+     ? `<div class="suite-qr-copy-code-row">
+      <span>Kod</span>
+      <code>${escHtml(safeCode)}</code>
+      <button type="button" class="suite-qr-btn subtle" data-sqr="copy-code">Kopiera kod</button>
+     </div>`
+     : ''
+   }
   </div>
-  <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center">
-   <input type="text" readonly value="${escHtml(safeUrl)}" style="width:100%;min-width:0;padding:7px 9px;border-radius:6px;border:1px solid rgba(148,163,184,.3);background:#020617;color:#e2e8f0;font-size:12px" />
-   <button type="button" data-sqr="copy-url" style="border:1px solid rgba(148,163,184,.3);background:#0284c7;color:#ffffff;border-radius:6px;padding:7px 12px;cursor:pointer;font-size:12px;font-weight:700">Kopiera länk</button>
+  <div class="suite-qr-url-row">
+   <input type="text" readonly value="${escHtml(safeUrl)}" aria-label="Delningslänk" />
+   <button type="button" class="suite-qr-btn primary" data-sqr="copy-url">Kopiera länk</button>
+  </div>
+  <div class="suite-qr-dialog-actions">
+   <button type="button" class="suite-qr-btn" data-sqr="present">⤢ Visa i helskärm</button>
   </div>
   ${extraHtml}
  `;
@@ -82,17 +151,75 @@ export function openShareQrModal(container, {title = 'Bjud in med QR & länk', j
  overlay.append(card);
  container.append(overlay);
 
+ let cleanupActiveFs = null;
+
+ const openFullscreenQr = () => {
+  if (typeof onPresent === 'function') {
+   close();
+   onPresent({joinUrl: safeUrl, code: safeCode, title});
+   return;
+  }
+  cleanupActiveFs?.();
+  const fs = doc.createElement('div');
+  fs.className = 'suite-qr-fullscreen';
+  fs.setAttribute('role', 'dialog');
+  fs.setAttribute('aria-modal', 'true');
+  fs.setAttribute('aria-label', `${title} i helskärm`);
+  fs.innerHTML = `
+   <button type="button" class="suite-qr-fs-close" data-fs-close aria-label="Stäng helskärm">✕ Stäng</button>
+   <div class="suite-qr-fs-inner">
+    <h2>${escHtml(title)}</h2>
+    ${renderUnifiedQrCardHtml({joinUrl: safeUrl, code: safeCode, hostHint, size: 340, showMeta: true})}
+    <p class="suite-qr-fs-url">${escHtml(safeUrl)}</p>
+   </div>
+  `;
+  const closeFs = () => {
+   registerQrModalOpen(fs, false);
+   fs.remove();
+   globalThis.removeEventListener?.('keydown', onFsKey, true);
+   cleanupActiveFs = null;
+  };
+  const onFsKey = ev => {
+   if (!fs.isConnected) {
+    closeFs();
+    return;
+   }
+   if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation?.();
+    closeFs();
+   }
+  };
+  fs.addEventListener('click', ev => {
+   if (ev.target === fs || ev.target?.closest?.('[data-fs-close]')) closeFs();
+  });
+  registerQrModalOpen(fs, true);
+  cleanupActiveFs = closeFs;
+  globalThis.addEventListener?.('keydown', onFsKey, true);
+  container.append(fs);
+ };
+
  const close = () => {
+  cleanupActiveFs?.();
+  registerQrModalOpen(overlay, false);
   overlay.remove();
-  globalThis.removeEventListener?.('keydown', onKey);
+  globalThis.removeEventListener?.('keydown', onKey, true);
  };
  const onKey = ev => {
+  if (!overlay.isConnected) {
+   close();
+   return;
+  }
   if (ev.key === 'Escape') {
+   if (cleanupActiveFs) return;
+   ev.preventDefault();
    ev.stopPropagation();
    close();
   }
  };
  globalThis.addEventListener?.('keydown', onKey, true);
+ registerQrModalOpen(overlay, true);
 
  overlay.addEventListener('click', ev => {
   if (ev.target === overlay) {
@@ -103,6 +230,7 @@ export function openShareQrModal(container, {title = 'Bjud in med QR & länk', j
   if (!btn) return;
   const act = btn.dataset.sqr;
   if (act === 'close') close();
+  else if (act === 'present') openFullscreenQr();
   else if (act === 'copy-url') {
    globalThis.navigator?.clipboard?.writeText?.(safeUrl);
    btn.textContent = 'Kopierad ✓';
@@ -115,7 +243,7 @@ export function openShareQrModal(container, {title = 'Bjud in med QR & länk', j
    btn.textContent = 'Kopierad ✓';
    onCopied?.('code', safeCode);
    setTimeout(() => {
-    if (btn.isConnected) btn.textContent = 'Kopiera';
+    if (btn.isConnected) btn.textContent = 'Kopiera kod';
    }, 1600);
   }
  });

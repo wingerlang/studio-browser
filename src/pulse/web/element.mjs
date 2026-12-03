@@ -2,9 +2,21 @@
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
+import {
+ clearActiveClipboardTool,
+ flashCopiedElement,
+ markActiveClipboardTool,
+ pushClipboardEntry,
+ writeClipboardEntryToNative
+} from '../../suite/clipboardHistory.mjs';
+import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
+import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {docToTransferItems, pulseToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {syncIdleFooter} from '../../suite/docStats.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
+import {attachToolStyles} from '../../suite/styleLoader.mjs';
+import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -113,7 +125,10 @@ export class EmergensPulse extends HTMLElement {
   this._barHtml = '';
   this._bodyHtml = '';
   this._footHtml = '';
+  this._onFocusIn = () => markActiveClipboardTool(this);
+  this._onPointerDownMark = () => markActiveClipboardTool(this);
   this._onKeyDown = e => {
+   if (isEventInsideSuiteModal(e)) return;
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     const composed = e.composedPath ? e.composedPath() : [];
     const active = composed[0] || this.root.activeElement;
@@ -173,9 +188,7 @@ export class EmergensPulse extends HTMLElement {
   else if (this.mode === 'card' && !attrView) this.view = 'screen';
   else if (attrView === 'screen' || attrView === 'duel') this.view = attrView;
   if (this.getAttribute('studio-sound') === 'false') this.soundOn = false;
-  this.root.innerHTML = `<link rel="stylesheet" href="${new URL('../../suite/suite.css', import.meta.url)}">
-<link rel="stylesheet" href="${new URL('./pulse.css', import.meta.url)}">
-<div class="pulse has-docbar" data-mode="${esc(this.mode)}">
+  this.root.innerHTML = `<div class="pulse has-docbar" data-mode="${esc(this.mode)}">
  <div class="pulse-backdrop" aria-hidden="true"><div class="pulse-orb a"></div><div class="pulse-orb b"></div></div>
  <div class="pulse-surface-host">${this.getAttribute('surface') ? renderSurfaceBackdrop(this.getAttribute('surface')) : renderThemeBackdrop(this.localTheme || this.getAttribute('theme') || 'space')}</div>
  <div class="suite-watermark" aria-hidden="true" hidden></div>
@@ -192,6 +205,10 @@ export class EmergensPulse extends HTMLElement {
  <div class="pulse-layer"></div>
 </div>`;
   this.wrapEl = this.root.querySelector('.pulse');
+  attachToolStyles(this.root, {
+   hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./pulse.css', import.meta.url).href],
+   revealEl: this.wrapEl
+  });
   this.layerEl = this.root.querySelector('.pulse-layer');
   this.bulkEl = this.root.querySelector('.p-bulk-wrap');
   this.wmEl = this.root.querySelector('.suite-watermark');
@@ -244,6 +261,12 @@ export class EmergensPulse extends HTMLElement {
    onStepMatch: idx => this.focusSearchMatch(idx),
    onClose: () => this.applySearchState()
   });
+  this._onCommandCollect = e => this.handleCommandCollect(e);
+  this.addEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this.addEventListener('focusin', this._onFocusIn);
+  this.root.addEventListener('focusin', this._onFocusIn);
+  this.wrapEl.addEventListener('pointerdown', this._onPointerDownMark);
+  this._detachTextFormat = attachUniversalTextFormatShortcuts(this.root, {shouldIgnore: isEventInsideSuiteModal});
   globalThis.addEventListener('keydown', this._onKeyDown, true);
   bindHistoryShortcuts(this.wrapEl, {
    onUndo: () => this.undo(),
@@ -263,7 +286,14 @@ export class EmergensPulse extends HTMLElement {
  }
 
  disconnectedCallback() {
+  clearActiveClipboardTool(this);
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
+  this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this.removeEventListener('focusin', this._onFocusIn);
+  this.root?.removeEventListener?.('focusin', this._onFocusIn);
+  this.wrapEl?.removeEventListener?.('pointerdown', this._onPointerDownMark);
+  this._detachTextFormat?.();
+  this._detachTextFormat = null;
   this.docBar?.destroy?.();
   this.docBar = null;
   this.rt?.close();
@@ -291,6 +321,56 @@ export class EmergensPulse extends HTMLElement {
     for (const op of ops) await this.op(op);
    }
   });
+ }
+
+ handleCommandCollect(e) {
+  const collector = e.detail;
+  if (!collector || !this.doc) return;
+  collector.setCapability('openQr', () => this.openPulseQrModal());
+  collector.addLiveAction({
+   id: 'pulse-qr',
+   title: 'Deltagar-QR (Svara-läge)',
+   subtitle: 'Öppna QR-kod som tar deltagare direkt till Svara',
+   icon: '📱',
+   aliases: ['qr', 'svara', 'participant'],
+   run: () => this.openPulseQrModal()
+  });
+  if (this.me?.role === 'admin') {
+   const visible = Boolean(this.doc.resultsVisible);
+   collector.addLiveAction({
+    id: 'pulse-results',
+    title: visible ? 'Dölj resultat för deltagare' : 'Visa resultat live för deltagare',
+    subtitle: 'Styr om deltagare ser live-resultat i Svara-läget',
+    icon: visible ? '👁' : '🙈',
+    badge: visible ? 'Synlig' : 'Dold',
+    active: visible,
+    aliases: ['resultat', 'results'],
+    run: () => void this.op({type: 'results.toggle'})
+   });
+  }
+  collector.addMoveAction({
+   id: 'pulse-to-board-convert',
+   title: 'Konvertera Puls till Board',
+   subtitle: 'Skapa komplett Board av ordmoln & omröstningar',
+   icon: '🧩',
+   aliases: ['board', 'konvertera', 'convert'],
+   run: () => this.convertToBoard()
+  });
+  for (const t of [
+   {tool: 'whiteboard', label: 'Skicka ord till Board', aliases: ['board', 'whiteboard']},
+   {tool: 'notes', label: 'Skicka ord till Notes', aliases: ['notes']},
+   {tool: 'mindmap', label: 'Skicka ord till Mind', aliases: ['mind', 'mindmap']},
+   {tool: 'deck', label: 'Skicka ord till Deck', aliases: ['deck', 'slides']}
+  ]) {
+   collector.addMoveAction({
+    id: `pulse-send:${t.tool}`,
+    title: t.label,
+    subtitle: this.doc.title || 'Pulse',
+    icon: '↗',
+    aliases: t.aliases,
+    run: () => this.sendToTarget(t.tool, 'copy')
+   });
+  }
  }
 
  getSearchPeople() {
@@ -463,6 +543,7 @@ export class EmergensPulse extends HTMLElement {
 
  updateSaveUi() {
   this.docBar?.sync();
+  if (this.doc) syncIdleFooter(this.footEl, this, 'pulse', {inlineSlot: true});
   const btn = this.barEl?.querySelector('[data-pact="save"]');
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
@@ -1669,6 +1750,29 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
   };
 
   this.bodyEl.onclick = e => {
+   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+    if (e.target.closest?.('input, textarea, select, a[href]')) return;
+    const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+    if (selText.trim()) return;
+    const copyEl = e.target.closest('[data-word-key], [data-echo], [data-pchoice], [data-free-word], .p-resp-item, .p-q-prompt');
+    const txt =
+     copyEl?.dataset?.echo || copyEl?.dataset?.wordLabel || copyEl?.dataset?.pchoice || copyEl?.dataset?.wordKey || copyEl?.textContent?.trim?.() || '';
+    if (copyEl && txt) {
+     e.preventDefault();
+     e.stopPropagation();
+     const entry = pushClipboardEntry({
+      kind: 'text',
+      sourceTool: 'pulse',
+      sourceTitle: this.doc?.title || 'Pulse',
+      preview: txt.slice(0, 140),
+      plainText: txt
+     });
+     if (entry) writeClipboardEntryToNative(entry, null);
+     flashCopiedElement(copyEl);
+     this.spawnFloat('Kopierade ✓');
+     return;
+    }
+   }
    const shiftWord = e.shiftKey ? e.target.closest('[data-word-key]')?.dataset.wordKey : null;
    if (shiftWord) {
     e.preventDefault();
@@ -1772,6 +1876,7 @@ ${!compact ? `<button type="button" class="p-btn primary" data-pact="convert" ti
    this._footHtml = footHtml;
    this.footEl.innerHTML = footHtml;
   }
+  syncIdleFooter(this.footEl, this, 'pulse', {inlineSlot: true});
   this.footEl.onclick = e => {
    const em = e.target.closest('[data-wave]')?.dataset.wave;
    if (!em) return;

@@ -2,10 +2,8 @@
 
 import {extractArkKpis, extractArkRangeTable} from '../ark/model.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText} from '../notes/parsers.mjs';
-import {listEntityProviders, searchEntityProviders} from '../protocol/contract.mjs';
-import {suiteName, toolFullName} from './brand.mjs';
+import {consumePendingPaletteIntent, openCommandPalette} from './commandPalette.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
 const CATEGORIES = [
@@ -129,6 +127,25 @@ export function extractRoomSlices(tool, doc, roomId = '', roomTitle = '') {
        sourceBlockId: b.id,
        sourceEntityId: b.id || p.id,
        blockKind: 'checklist'
+      });
+     }
+     if (b.kind === 'bullets') {
+      const list = (b.items || []).map(it => ({id: it.id, text: safeStr(it.text)}));
+      return makeItem({
+       id: `n:${roomId}:${p.id}:${b.id || idx}`,
+       category: 'notes',
+       kind: 'bullets',
+       title: `${p.title || 'Punktlista'}`,
+       text: list.map(it => `• ${it.text}`).join('\n'),
+       subtitle: `Punktlista · ${list.length} punkter`,
+       items: list.map(it => it.text),
+       color: p.color,
+       sourceTool: 'notes',
+       sourceRoomId: roomId,
+       sourcePageId: p.id,
+       sourceBlockId: b.id,
+       sourceEntityId: b.id || p.id,
+       blockKind: 'bullets'
       });
      }
      const txt = safeStr(b.text).trim();
@@ -355,6 +372,30 @@ export function extractRoomSlices(tool, doc, roomId = '', roomTitle = '') {
     if (!sheet) return null;
     const tbl = extractArkRangeTable(doc, sid);
     const kpis = extractArkKpis(doc, sid);
+    const tableSlices = Object.values(sheet.tables || {})
+     .filter(t => t?.range)
+     .map(t => {
+      const sub = extractArkRangeTable(doc, sid, t.range);
+      return makeItem({
+       id: `a:${roomId}:${sid}:tbl:${t.id}`,
+       category: 'ark',
+       kind: 'table',
+       title: `${t.name} (${t.range})`,
+       text: sub.rows
+        .slice(0, 3)
+        .map(r => r.join(' · '))
+        .join('\n'),
+       subtitle: `Tabell · ${sub.rows.length} rader × ${sub.headers.length} kol`,
+       items: sub.headers,
+       rows: sub.rows,
+       color: sheet.color || '#38bdf8',
+       sourceTool: 'ark',
+       sourceRoomId: roomId,
+       sourceEntityId: `${sid}!${t.range}`,
+       sourceTitle: `${sheet.name} · ${t.name} (${t.range})`,
+       blockKind: 'table'
+      });
+     });
     const namedSlices = Object.values(sheet.namedRanges || {})
      .filter(nr => nr.kind !== 'kpi' && nr.range)
      .map(nr => {
@@ -375,6 +416,7 @@ export function extractRoomSlices(tool, doc, roomId = '', roomTitle = '') {
        sourceTool: 'ark',
        sourceRoomId: roomId,
        sourceEntityId: `${sid}!${nr.range}`,
+       sourceTitle: `${sheet.name} · ${nr.name} (${nr.range})`,
        blockKind: 'table'
       });
      });
@@ -392,6 +434,7 @@ export function extractRoomSlices(tool, doc, roomId = '', roomTitle = '') {
       sourceTool: 'ark',
       sourceRoomId: roomId,
       sourceEntityId: `${sid}!${k.key}`,
+      sourceTitle: `${sheet.name} · ${k.key}${k.label ? ` (${k.label})` : ''}`,
       blockKind: 'kpi'
      })
     );
@@ -412,8 +455,9 @@ export function extractRoomSlices(tool, doc, roomId = '', roomTitle = '') {
      sourceTool: 'ark',
      sourceRoomId: roomId,
      sourceEntityId: sid,
+     sourceTitle: `${doc.title || 'Ark'} · ${sheet.name}`,
      blockKind: 'table',
-     children: [...kpiSlices, ...namedSlices]
+     children: [...kpiSlices, ...tableSlices, ...namedSlices]
     });
    })
    .filter(Boolean);
@@ -572,7 +616,14 @@ export function prepareFinderInsertItems(pickedItems, mode = 'copy') {
      sourcePageId: it.sourcePageId || '',
      sourceBlockId: it.sourceBlockId || '',
      sourceEntityId: it.sourceEntityId || it.id,
-     field: it.kind === 'table' ? 'table' : it.kind === 'checklist' ? 'checklist' : 'block',
+     ...(it.sourceTitle || it.title
+      ? {
+         sourceTitle: safeStr(it.sourceTitle || it.title)
+          .trim()
+          .slice(0, 120)
+        }
+      : {}),
+     field: it.kind === 'table' ? 'table' : it.kind === 'checklist' ? 'checklist' : it.kind === 'bullets' ? 'bullets' : it.sourceEntityId ? 'entity' : 'block',
      itemIndex: 0
     }
    };
@@ -699,407 +750,26 @@ function readLocalFile(file) {
 }
 
 /**
- * Öppnar Studio Magic Finder — tangentbordsdriven universell infogningsbrygga.
+ * Öppnar Studio Magic Finder / den gemensamma Ctrl+K-kommandopaletten.
  */
-export function openMagicFinder({
- mountEl,
- targetTool = 'whiteboard',
- apiBase = '/tools/live-studio',
- unlockedTools = null,
- getSourceDocs = () => [],
- onInsert = async () => {},
- onCreateTool = null
-} = {}) {
- if (!mountEl) return null;
- mountEl.querySelector?.('.mf-backdrop')?.remove();
-
- const state = {
-  query: '',
-  category: 'all',
-  mode: targetTool === 'whiteboard' || targetTool === 'notes' || targetTool === 'deck' ? 'copy' : 'copy',
-  cursor: 0,
-  drillStack: [], // Array<{title: string, items: any[]}>
-  checked: new Map(), // id -> item
-  localFiles: [],
-  builtinItems: [],
-  providerItems: [],
-  closed: false
- };
-
- const backdrop = document.createElement('div');
- backdrop.className = 'mf-backdrop';
- backdrop.innerHTML = `<div class="mf-modal" role="dialog" aria-modal="true" aria-label="${esc(suiteName())} Magic Finder – Infoga vad som helst">
-  <header class="mf-head">
-   <span class="mf-badge">✦ Infoga · ${esc(targetTool)}</span>
-   <input type="search" class="mf-search" data-mf-q placeholder="Sök sidor, slides, kort, personer, datakällor eller klistra in en bild…" aria-label="Sök i ${esc(suiteName())} Magic Finder">
-   <div class="mf-modes" role="group" aria-label="Infogningsläge (Tab växlar)">
-    ${INSERT_MODES.map(m => `<button type="button" class="mf-mode-btn${state.mode === m.id ? ' on' : ''}" data-mf-mode="${m.id}" title="${esc(m.hint)}">${esc(m.label)}</button>`).join('')}
-   </div>
-   <button type="button" class="mf-close" data-mf-close aria-label="Stäng (Esc)">×</button>
-  </header>
-  <nav class="mf-cats" role="tablist" aria-label="Kategorier">
-   ${CATEGORIES.map(c => `<button type="button" class="mf-cat${state.category === c.id ? ' on' : ''}" data-mf-cat="${c.id}" role="tab" aria-selected="${state.category === c.id ? 'true' : 'false'}">${esc(c.label)}</button>`).join('')}
-  </nav>
-  <div class="mf-crumb" data-mf-crumb hidden></div>
-  <div class="mf-dropzone" data-mf-drop>
-   <span>📎 Släpp filer / bilder här, <button type="button" class="mf-pick-file" data-mf-pick>välj fil</button> eller tryck <kbd>Ctrl+V</kbd> för att klistra in skärmdump/text</span>
-   <input type="file" multiple accept="image/*,.txt,.md,.csv,.tsv,.json" data-mf-file-inp hidden>
-  </div>
-  <div class="mf-list" data-mf-list tabindex="0" aria-label="Träffar"></div>
-  <footer class="mf-foot">
-   <span class="mf-hints"><kbd>↑↓</kbd> navigera · <kbd>→</kbd> gå in i · <kbd>←</kbd> tillbaka · <kbd>Mellanslag</kbd> markera flera · <kbd>Tab</kbd> läge · <kbd>Enter</kbd> infoga</span>
-   <div class="mf-foot-right">
-    <span class="mf-sel-count" data-mf-count></span>
-    <button type="button" class="mf-insert-btn" data-mf-insert>Infoga vald</button>
-   </div>
-  </footer>
- </div>`;
-
- mountEl.append(backdrop);
- const modal = backdrop.querySelector('.mf-modal');
- const qInput = backdrop.querySelector('[data-mf-q]');
- const listEl = backdrop.querySelector('[data-mf-list]');
- const crumbEl = backdrop.querySelector('[data-mf-crumb]');
- const countEl = backdrop.querySelector('[data-mf-count]');
- const insertBtn = backdrop.querySelector('[data-mf-insert]');
- const fileInp = backdrop.querySelector('[data-mf-file-inp]');
- const dropZone = backdrop.querySelector('[data-mf-drop]');
-
- const quickCreateTools = [
-  ...(onCreateTool
-   ? [
-      makeItem({
-       id: 'new:table',
-       category: 'all',
-       kind: 'create-card',
-       cardKind: 'table',
-       title: '📊 Nytt Tabell-kort',
-       subtitle: 'Skapa tom tabell direkt här'
-      }),
-      makeItem({
-       id: 'new:checklist',
-       category: 'all',
-       kind: 'create-card',
-       cardKind: 'checklist',
-       title: '☑ Ny Checklista',
-       subtitle: 'Skapa interaktiv checklista direkt här'
-      }),
-      ...(unlockedTools === null || unlockedTools?.has?.('mindmap')
-       ? [
-          makeItem({
-           id: 'new:mindmap',
-           category: 'mindmap',
-           kind: 'create-tool',
-           tool: 'mindmap',
-           title: '🧠 Bädda in ny Tankekarta',
-           subtitle: `${toolFullName('mindmap')} direkt på ytan`
-          })
-         ]
-       : []),
-      ...(unlockedTools === null || unlockedTools?.has?.('live_pulse')
-       ? [
-          makeItem({
-           id: 'new:pulse-word',
-           category: 'pulse',
-           kind: 'create-tool',
-           tool: 'pulse',
-           pulseKind: 'wordcloud',
-           title: '☁️ Bädda in Live Ordmoln',
-           subtitle: `${toolFullName('pulse')} direkt på ytan`
-          }),
-          makeItem({
-           id: 'new:pulse-poll',
-           category: 'pulse',
-           kind: 'create-tool',
-           tool: 'pulse',
-           pulseKind: 'choice',
-           title: '📊 Bädda in Live Omröstning',
-           subtitle: 'Flervalsfråga med realtidsstaplar'
-          })
-         ]
-       : [])
-     ]
-   : [])
- ];
-
- const collectRootItems = () => {
-  const docs = typeof getSourceDocs === 'function' ? getSourceDocs() || [] : [];
-  const roomItems = docs.flatMap(d => {
-   const slices = extractRoomSlices(d.tool, d.doc, d.roomId, d.title);
-   if (!slices.length) return [];
-   return [
-    makeItem({
-     id: `roomwrap:${d.tool}:${d.roomId}`,
-     category: d.tool,
-     kind: 'shortcut',
-     title: d.title || d.doc?.title || d.tool,
-     text: `${slices.length} delar i ${d.tool}`,
-     subtitle: `Öppen flik (${d.tool}) · ${slices.length} objekt`,
-     sourceTool: d.tool,
-     sourceRoomId: d.roomId,
-     shortcut: {targetTool: d.tool, targetRoomId: d.roomId, label: d.title || d.tool},
-     children: slices
-    })
-   ];
-  });
-  const entItems = listEntityProviders()
-   .filter(p => !unlockedTools || unlockedTools.has?.(p.type))
-   .map(p =>
-    makeItem({
-     id: `ent:${p.type}`,
-     category: 'data',
-     kind: 'entity-provider',
-     entityType: p.type,
-     title: p.label || p.type,
-     text: p.description || 'Värd-entitet',
-     subtitle: 'Extern C3-entitet'
-    })
-   );
-  return [...roomItems, ...state.localFiles, ...state.builtinItems, ...state.providerItems, ...entItems, ...quickCreateTools];
- };
-
- const visibleItems = () => {
-  const q = state.query.trim().toLowerCase();
-  const base = state.drillStack.length ? state.drillStack[state.drillStack.length - 1].items : collectRootItems();
-  return base.filter(it => {
-   if (!state.drillStack.length && state.category !== 'all' && it.category !== state.category) return false;
-   if (!q) return true;
-   const hay = `${it.title || ''} ${it.text || ''} ${it.subtitle || ''}`.toLowerCase();
-   return hay.includes(q);
-  });
- };
-
- const render = () => {
-  const items = visibleItems();
-  if (state.cursor >= items.length) state.cursor = Math.max(0, items.length - 1);
-
-  backdrop.querySelectorAll('[data-mf-mode]').forEach(b => b.classList.toggle('on', b.dataset.mfMode === state.mode));
-  backdrop.querySelectorAll('[data-mf-cat]').forEach(b => {
-   const on = b.dataset.mfCat === state.category;
-   b.classList.toggle('on', on);
-   b.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-
-  if (state.drillStack.length) {
-   crumbEl.hidden = false;
-   crumbEl.innerHTML = `<button type="button" class="mf-back-btn" data-mf-back>← Tillbaka</button><span>${state.drillStack.map(d => esc(d.title)).join(' / ')}</span>`;
-  } else {
-   crumbEl.hidden = true;
-  }
-
-  listEl.innerHTML = items.length
-   ? items
-      .map((it, idx) => {
-       const focused = idx === state.cursor;
-       const checked = state.checked.has(it.id);
-       const hasChildren = Array.isArray(it.children) && it.children.length > 0;
-       return `<div class="mf-item${focused ? ' focused' : ''}${checked ? ' checked' : ''}" data-mf-idx="${idx}" data-mf-id="${esc(it.id)}" role="option" aria-selected="${focused}">
-        <input type="checkbox" class="mf-chk" data-mf-chk="${esc(it.id)}" ${checked ? 'checked' : ''} tabindex="-1" aria-label="Markera ${esc(it.title)}">
-        <div class="mf-item-body">
-         <div class="mf-item-title">${esc(it.title || 'Objekt')}</div>
-         ${it.subtitle ? `<div class="mf-item-sub">${esc(it.subtitle)}</div>` : ''}
-        </div>
-        ${hasChildren ? `<button type="button" class="mf-drill-btn" data-mf-drill="${idx}" title="Öppna (${it.children.length} delar) →">${it.children.length} ›</button>` : ''}
-       </div>`;
-      })
-      .join('')
-   : '<div class="mf-empty">Inga träffar matchar sökningen.</div>';
-
-  const selCount = state.checked.size;
-  countEl.textContent = selCount > 0 ? `${selCount} markerade` : '';
-  insertBtn.textContent =
-   selCount > 0
-    ? `Infoga ${selCount} st (${INSERT_MODES.find(m => m.id === state.mode)?.label || ''})`
-    : `Infoga (${INSERT_MODES.find(m => m.id === state.mode)?.label || ''})`;
-  listEl.querySelector('.mf-item.focused')?.scrollIntoView?.({block: 'nearest'});
- };
-
- const close = () => {
-  if (state.closed) return;
-  state.closed = true;
-  backdrop.remove();
- };
-
- const commitSelection = async () => {
-  const items = visibleItems();
-  const picked = state.checked.size > 0 ? [...state.checked.values()] : items[state.cursor] ? [items[state.cursor]] : [];
-  if (!picked.length) return;
-  close();
-  const special = picked.filter(it => it.kind === 'create-card' || it.kind === 'create-tool' || it.kind === 'entity-provider');
-  if (special.length && onCreateTool) {
-   for (const sp of special) await onCreateTool(sp);
-  }
-  const normal = picked.filter(it => it.kind !== 'create-card' && it.kind !== 'create-tool' && it.kind !== 'entity-provider');
-  if (normal.length) {
-   const prepared = prepareFinderInsertItems(normal, state.mode);
-   await onInsert(prepared, state.mode);
-  }
- };
-
- const handleFiles = async fileList => {
-  const arr = [...(fileList || [])];
-  if (!arr.length) return;
-  const extracted = (await Promise.all(arr.map(readLocalFile))).flat();
-  if (extracted.length) {
-   state.localFiles.unshift(...extracted);
-   for (const ex of extracted) state.checked.set(ex.id, ex);
-   if (extracted.every(ex => ex.category === 'images')) state.category = 'images';
-   else state.category = 'files';
-   render();
-  }
- };
-
- backdrop.addEventListener('click', e => {
-  if (e.target === backdrop || e.target.closest('[data-mf-close]')) return close();
-  const modeBtn = e.target.closest('[data-mf-mode]');
-  if (modeBtn) {
-   state.mode = modeBtn.dataset.mfMode;
-   return render();
-  }
-  const catBtn = e.target.closest('[data-mf-cat]');
-  if (catBtn) {
-   state.category = catBtn.dataset.mfCat;
-   state.drillStack = [];
-   state.cursor = 0;
-   return render();
-  }
-  if (e.target.closest('[data-mf-back]')) {
-   state.drillStack.pop();
-   state.cursor = 0;
-   return render();
-  }
-  if (e.target.closest('[data-mf-pick]')) return fileInp?.click();
-  if (e.target.closest('[data-mf-insert]')) return void commitSelection();
-  const drillBtn = e.target.closest('[data-mf-drill]');
-  if (drillBtn) {
-   const items = visibleItems();
-   const target = items[Number(drillBtn.dataset.mfDrill)];
-   if (target?.children?.length) {
-    state.drillStack.push({title: target.title, items: target.children});
-    state.cursor = 0;
-    render();
-   }
-   return;
-  }
-  const chk = e.target.closest('[data-mf-chk]');
-  if (chk) {
-   const items = visibleItems();
-   const item = items.find(it => it.id === chk.dataset.mfChk);
-   if (item) {
-    if (state.checked.has(item.id)) state.checked.delete(item.id);
-    else state.checked.set(item.id, item);
-    render();
-   }
-   return;
-  }
-  const row = e.target.closest('[data-mf-idx]');
-  if (row) {
-   state.cursor = Number(row.dataset.mfIdx);
-   if (e.detail >= 2) {
-    const it = visibleItems()[state.cursor];
-    if (it?.children?.length) {
-     state.drillStack.push({title: it.title, items: it.children});
-     state.cursor = 0;
-    } else {
-     void commitSelection();
-     return;
-    }
-   }
-   render();
+export function openMagicFinder(opts = {}) {
+ if (!opts?.mountEl) return null;
+ const pending = consumePendingPaletteIntent();
+ const hostEl = opts.hostEl || opts.mountEl?.getRootNode?.()?.host || null;
+ return openCommandPalette({
+  ...opts,
+  hostEl,
+  initialMode: pending?.mode || opts.initialMode || 'insert',
+  initialQuery: pending?.initialQuery ?? opts.initialQuery ?? '',
+  finderHelpers: {
+   CATEGORIES,
+   INSERT_MODES,
+   extractRoomSlices,
+   extractFileSlices,
+   prepareFinderInsertItems,
+   listFinderProviders,
+   fetchC3BuiltinItems,
+   readLocalFile
   }
  });
-
- modal.addEventListener('keydown', e => {
-  e.stopPropagation();
-  const items = visibleItems();
-  if (e.key === 'Escape') {
-   e.preventDefault();
-   close();
-  } else if (e.key === 'Tab') {
-   e.preventDefault();
-   const idx = INSERT_MODES.findIndex(m => m.id === state.mode);
-   state.mode = INSERT_MODES[(idx + 1) % INSERT_MODES.length].id;
-   render();
-  } else if (e.key === 'ArrowDown') {
-   e.preventDefault();
-   if (items.length) state.cursor = (state.cursor + 1) % items.length;
-   render();
-  } else if (e.key === 'ArrowUp') {
-   e.preventDefault();
-   if (items.length) state.cursor = (state.cursor - 1 + items.length) % items.length;
-   render();
-  } else if (e.key === 'ArrowRight' && (document.activeElement !== qInput || qInput.selectionStart === qInput.value.length)) {
-   const cur = items[state.cursor];
-   if (cur?.children?.length) {
-    e.preventDefault();
-    state.drillStack.push({title: cur.title, items: cur.children});
-    state.cursor = 0;
-    render();
-   }
-  } else if (e.key === 'ArrowLeft' && state.drillStack.length && (document.activeElement !== qInput || qInput.selectionStart === 0)) {
-   e.preventDefault();
-   state.drillStack.pop();
-   state.cursor = 0;
-   render();
-  } else if (e.key === ' ' && (e.ctrlKey || document.activeElement !== qInput)) {
-   const cur = items[state.cursor];
-   if (cur) {
-    e.preventDefault();
-    if (state.checked.has(cur.id)) state.checked.delete(cur.id);
-    else state.checked.set(cur.id, cur);
-    render();
-   }
-  } else if (e.key === 'Enter') {
-   e.preventDefault();
-   void commitSelection();
-  }
- });
-
- qInput.addEventListener('input', () => {
-  state.query = qInput.value;
-  state.cursor = 0;
-  render();
-  Promise.allSettled(listFinderProviders().map(p => Promise.resolve(p.search(state.query, {targetTool, apiBase})))).then(results => {
-   const extra = results.flatMap(r => (r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : []));
-   if (extra.length) {
-    state.providerItems = extra;
-    render();
-   }
-  });
-  searchEntityProviders?.(state.query, {actorRole: 'member'}).catch?.(() => {});
- });
-
- fileInp?.addEventListener('change', () => void handleFiles(fileInp.files));
- dropZone?.addEventListener('dragover', e => {
-  e.preventDefault();
-  dropZone.classList.add('dragover');
- });
- dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
- dropZone?.addEventListener('drop', e => {
-  e.preventDefault();
-  dropZone.classList.remove('dragover');
-  void handleFiles(e.dataTransfer?.files);
- });
- modal.addEventListener('paste', e => {
-  const files = [...(e.clipboardData?.files || [])];
-  if (files.length) {
-   e.preventDefault();
-   void handleFiles(files);
-  }
- });
-
- render();
- qInput?.focus();
-
- // Hämta levande C3-datakällor och personkort i bakgrunden
- Promise.all([fetchC3BuiltinItems(apiBase), Promise.allSettled(listFinderProviders().map(p => Promise.resolve(p.search('', {targetTool, apiBase}))))]).then(
-  ([builtin, customRes]) => {
-   if (state.closed) return;
-   state.builtinItems = builtin;
-   state.providerItems = customRes.flatMap(r => (r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : []));
-   render();
-  }
- );
-
- return {close};
 }

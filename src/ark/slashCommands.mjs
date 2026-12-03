@@ -1,7 +1,9 @@
 // Keyboard-first `/`-snabbkommandon direkt i Concept | Ark-celler.
 // Ren ESM utan Node-beroenden; återanvänder befintlig autocomplete-motor och kompilerar till vanliga ops.
 
-import {cellKey} from './formula.mjs';
+import {SAMPLE_SCHEMAS} from '../suite/datasets.mjs';
+import {compileFillDsl} from './fillDsl.mjs';
+import {cellKey, colIndexToLabel} from './formula.mjs';
 
 function foldSv(s) {
  return String(s || '')
@@ -181,6 +183,76 @@ export const ARK_SLASH_COMMANDS = Object.freeze([
   desc: 'Skicka markerat område eller KPI direkt till Concept | Deck',
   aliases: ['deck', 'slides', 'presentation'],
   syntax: '/skicka-deck'
+ },
+ {
+  id: 'tabell',
+  trigger: '/tabell',
+  icon: '⊞',
+  label: 'Skapa sökbar tabell',
+  category: 'Data',
+  desc: 'Konvertera markeringen (eller datablocket) till en sök- och sorteringsbar tabell',
+  aliases: ['table', 'sortera', 'filter'],
+  syntax: '/tabell [namn]'
+ },
+ {
+  id: 'diagram',
+  trigger: '/diagram',
+  icon: '📈',
+  label: 'Skapa diagram i ett klick',
+  category: 'Vy',
+  desc: 'Skapa ett live-diagram från markerat område eller tabell',
+  aliases: ['chart', 'graf', 'stapel'],
+  syntax: '/diagram [titel]'
+ },
+ {
+  id: 'fill',
+  trigger: '/fill',
+  icon: '⚡',
+  label: 'Generera tabell eller matris (/fill)',
+  category: 'Data',
+  desc: 'Fyll rader/matris med mönster, slumpdata eller formler (t.ex. /fill 20 namn | ålder(24..62) | 2*B)',
+  aliases: ['fyll', 'generera', 'generate'],
+  syntax: '/fill <antal|RxC> <spec>'
+ },
+ {
+  id: 'sample',
+  trigger: '/sample',
+  icon: '◈',
+  label: 'Consid | Sample demo-dataset',
+  category: 'Data',
+  desc: 'Infoga syntetiskt svenskt dataset (konsulter, försäljning, projekt, hr, ekonomi_q1_q4, event_deltagare)',
+  aliases: ['exempel', 'demo', 'consid'],
+  syntax: '/sample [konsulter|försäljning|projekt|hr|ekonomi_q1_q4|event_deltagare] [rader]'
+ },
+ {
+  id: 'monster',
+  trigger: '/mönster',
+  icon: '✦',
+  label: 'Fortsätt mönster i markering',
+  category: 'Data',
+  desc: 'Identifiera talföljd eller kolumnformel i markeringen och fortsätt +5 celler',
+  aliases: ['mönster', 'pattern', 'fortsätt'],
+  syntax: '/mönster [antal]'
+ },
+ {
+  id: 'slumpa-om',
+  trigger: '/slumpa-om',
+  icon: '🎲',
+  label: 'Slumpa om seed (/slumpa-om)',
+  category: 'Data',
+  desc: 'Slumpa om alla eller en namngiven slumpgrupp (=SLUMP, =VAL, =EXEMPEL)',
+  aliases: ['slumpa', 'reroll', 'seed'],
+  syntax: '/slumpa-om [grupp]'
+ },
+ {
+  id: 'anonymisera',
+  trigger: '/anonymisera',
+  icon: '🎭',
+  label: 'Anonymisera blad / Demokopia',
+  category: 'Säkerhet & Demo',
+  desc: 'Förhandsgranska och byt namn, företag, e-post, PNR & belopp mot konsekvent svensk demo-data',
+  aliases: ['anonymize', 'maskera', 'demodata', 'pii'],
+  syntax: '/anonymisera'
  }
 ]);
 
@@ -233,6 +305,820 @@ export function matchSlashCommands(rawInput) {
    insertText: x.cmd.trigger
   }))
  };
+}
+
+function buildArgResult({commandId, arg, header, canExecute = false, previewSummary = null, replaceStart, replaceEnd, items}) {
+ return {
+  mode: 'slash-arg',
+  commandId,
+  arg,
+  header,
+  canExecute,
+  previewSummary,
+  replaceStart,
+  replaceEnd,
+  items
+ };
+}
+
+function filterArgCandidates(candidates, partialRaw) {
+ const q = foldSv(partialRaw);
+ if (!q) return candidates;
+ const scored = [];
+ for (const cand of candidates) {
+  const fields = [cand.name, cand.insertText, ...(cand.aliases || [])].filter(Boolean).map(foldSv);
+  let score = 0;
+  if (fields.some(f => f === q)) score = 100;
+  else if (fields.some(f => f.startsWith(q))) score = 85;
+  else if (fields.some(f => f.includes(q))) score = 60;
+  else if (foldSv(cand.desc).includes(q)) score = 25;
+  if (score > 0) scored.push({...cand, score});
+ }
+ scored.sort((a, b) => b.score - a.score);
+ return scored;
+}
+
+function scoreFillCandidate(qFold, item) {
+ if (!qFold) return 10;
+ const fields = [item.name, item.token, item.insertText, ...(item.aliases || [])].filter(Boolean).map(foldSv);
+ if (fields.some(f => f === qFold)) return 100;
+ if (fields.some(f => f.startsWith(qFold))) return 85;
+ if (fields.some(f => f.includes(qFold))) return 60;
+ return foldSv(item.desc).includes(qFold) ? 30 : 0;
+}
+
+export const FILL_COLUMN_GENERATORS = Object.freeze([
+ {
+  id: 'namn',
+  token: 'namn',
+  insertText: 'namn',
+  syntax: 'namn',
+  example: 'Astrid Lindqvist',
+  category: 'Data',
+  aliases: ['name', 'person'],
+  desc: 'Fullständigt svenskt namn'
+ },
+ {
+  id: 'förnamn',
+  token: 'förnamn',
+  insertText: 'förnamn',
+  syntax: 'förnamn',
+  example: 'Elias',
+  category: 'Data',
+  aliases: ['fornamn', 'first_name'],
+  desc: 'Svenskt förnamn'
+ },
+ {
+  id: 'efternamn',
+  token: 'efternamn',
+  insertText: 'efternamn',
+  syntax: 'efternamn',
+  example: 'Bergström',
+  category: 'Data',
+  aliases: ['last_name'],
+  desc: 'Svenskt efternamn'
+ },
+ {
+  id: 'stad',
+  token: 'stad',
+  insertText: 'stad',
+  syntax: 'stad / ort',
+  example: 'Göteborg',
+  category: 'Data',
+  aliases: ['ort', 'city'],
+  desc: 'Svensk stad / ort'
+ },
+ {
+  id: 'roll',
+  token: 'roll',
+  insertText: 'roll',
+  syntax: 'roll',
+  example: 'Tech Lead',
+  category: 'Data',
+  aliases: ['role'],
+  desc: 'Yrkesroll i projekt/konsultteam'
+ },
+ {
+  id: 'kund',
+  token: 'kund',
+  insertText: 'kund',
+  syntax: 'kund / företag',
+  example: 'Nordvik Energi AB',
+  category: 'Data',
+  aliases: ['företag', 'foretag', 'company', 'org'],
+  desc: 'Syntetiskt svenskt kund-/företagsnamn'
+ },
+ {
+  id: 'projekt',
+  token: 'projekt',
+  insertText: 'projekt',
+  syntax: 'projekt',
+  example: 'Dataplattform Q3',
+  category: 'Data',
+  aliases: ['project'],
+  desc: 'Projektnamn'
+ },
+ {
+  id: 'status',
+  token: 'status',
+  insertText: 'status',
+  syntax: 'status',
+  example: 'Pågår',
+  category: 'Data',
+  aliases: [],
+  desc: 'Statusetikett (Klart, Pågår, Att göra, Blockerad)'
+ },
+ {
+  id: 'epost',
+  token: 'epost',
+  insertText: 'epost',
+  syntax: 'epost / e-post',
+  example: 'namn@sample.se',
+  category: 'Data',
+  aliases: ['e-post', 'email'],
+  desc: 'Syntetisk e-postadress'
+ },
+ {
+  id: 'telefon',
+  token: 'telefon',
+  insertText: 'telefon',
+  syntax: 'telefon',
+  example: '070-000 42 18',
+  category: 'Data',
+  aliases: ['phone'],
+  desc: 'Syntetiskt svenskt mobilnummer'
+ },
+ {
+  id: 'lorem',
+  token: 'lorem',
+  insertText: 'lorem',
+  syntax: 'lorem / kommentar',
+  example: 'Fokus på snabb leverans…',
+  category: 'Data',
+  aliases: ['text', 'kommentar'],
+  desc: 'Svensk kommentar / anteckning'
+ },
+ {
+  id: 'månader',
+  token: 'månader',
+  insertText: 'månader',
+  syntax: 'månader',
+  example: 'Januari, Februari…',
+  category: 'Sekvens',
+  aliases: ['manader', 'months', 'månad', 'manad'],
+  desc: 'Månadsnamn i ordning (Jan–Dec)'
+ },
+ {
+  id: 'veckodagar',
+  token: 'veckodagar',
+  insertText: 'veckodagar',
+  syntax: 'veckodagar',
+  example: 'Måndag, Tisdag…',
+  category: 'Sekvens',
+  aliases: ['weekdays', 'dag'],
+  desc: 'Veckodagar i ordning (Mån–Sön)'
+ },
+ {
+  id: 'kvartal',
+  token: 'kvartal',
+  insertText: 'kvartal',
+  syntax: 'kvartal',
+  example: 'Q1, Q2, Q3, Q4',
+  category: 'Sekvens',
+  aliases: ['quarters'],
+  desc: 'Kvartal i ordning'
+ },
+ {
+  id: 'bokstav',
+  token: 'bokstav',
+  insertText: 'bokstav',
+  syntax: 'bokstav',
+  example: 'A, B, C…',
+  category: 'Sekvens',
+  aliases: ['alpha'],
+  desc: 'Löpande bokstavsserie'
+ },
+ {
+  id: 'rad',
+  token: 'rad',
+  insertText: 'rad',
+  syntax: 'rad / index',
+  example: '1, 2, 3…',
+  category: 'Sekvens',
+  aliases: ['index', 'nr'],
+  desc: 'Radnummer (1, 2, 3…)'
+ },
+ {
+  id: 'serie',
+  token: 'serie',
+  insertText: 'serie(1..1)',
+  selectRange: [6, 10],
+  syntax: 'serie(start..steg)',
+  example: '1, 2, 3…',
+  category: 'Sekvens',
+  aliases: ['seq'],
+  desc: 'Talföljd serie(start..steg), t.ex. serie(10..5)'
+ },
+ {
+  id: 'datum',
+  token: 'datum',
+  insertText: 'datum(2026-01-01)',
+  selectRange: [6, 16],
+  syntax: 'datum(ÅÅÅÅ-MM-DD)',
+  example: '2026-01-01, +1d…',
+  category: 'Sekvens',
+  aliases: ['date'],
+  desc: 'Löpande datum dag för dag från startdatum'
+ },
+ {
+  id: 'ålder',
+  token: 'ålder',
+  insertText: 'ålder(24..62)',
+  selectRange: [6, 12],
+  syntax: 'ålder(min..max)',
+  example: '24–62',
+  category: 'Slump',
+  aliases: ['alder', 'age'],
+  desc: 'Slumpad ålder inom intervall'
+ },
+ {
+  id: 'slump',
+  token: 'slump',
+  insertText: 'slump(100..500)',
+  selectRange: [6, 14],
+  syntax: 'slump(min..max)',
+  example: '=SLUMP(100;500)',
+  category: 'Slump',
+  aliases: ['rand', 'random'],
+  desc: 'Live =SLUMP(min;max) (kan slumpas om)'
+ },
+ {
+  id: 'val',
+  token: 'val',
+  insertText: 'val(Ja;Nej;Kanske)',
+  selectRange: [4, 17],
+  syntax: 'val(A;B;C)',
+  example: '=VAL("Ja";"Nej";…)',
+  category: 'Slump',
+  aliases: ['pick'],
+  desc: 'Slumpat val bland egna alternativ'
+ },
+ {
+  id: 'intervall',
+  token: '1..100',
+  insertText: '1..100',
+  selectRange: [0, 6],
+  syntax: 'min..max',
+  example: 'Heltal 1–100',
+  category: 'Slump',
+  aliases: ['intervall', 'range'],
+  desc: 'Statiskt slumpintervall min..max'
+ },
+ {
+  id: 'prev*1.1',
+  token: 'prev*1.1',
+  insertText: 'prev*1.1',
+  syntax: 'prev*1.1',
+  example: '=B2*1.1',
+  category: 'Formel',
+  aliases: ['prev', 'föregående', 'foregaende'],
+  desc: 'Formel relativt föregående rad (+10%)'
+ },
+ {
+  id: '2*prev',
+  token: '2*prev',
+  insertText: '2*prev',
+  syntax: '2*prev',
+  example: '=2*B2',
+  category: 'Formel',
+  aliases: ['dubbla', 'prev'],
+  desc: 'Fördubbla föregående rad'
+ },
+ {
+  id: 'rad*10',
+  token: 'rad*10',
+  insertText: 'rad*10',
+  syntax: 'rad*10',
+  example: '10, 20, 30…',
+  category: 'Formel',
+  aliases: ['row'],
+  desc: 'Beräknat från radnummer'
+ }
+]);
+
+export const FILL_ROW_PRESETS = Object.freeze([
+ {id: 'rows-10', name: '10', insertText: '10 ', syntax: '10 <kol1> | <kol2>…', category: 'Rader', desc: '10 rader — välj kolumner i nästa steg'},
+ {id: 'rows-20', name: '20', insertText: '20 ', syntax: '20 <kol1> | <kol2>…', category: 'Rader', desc: '20 rader — välj kolumner i nästa steg'},
+ {id: 'rows-50', name: '50', insertText: '50 ', syntax: '50 <kol1> | <kol2>…', category: 'Rader', desc: '50 rader — välj kolumner i nästa steg'},
+ {id: 'mx-10x12', name: '10x12', insertText: '10x12 ', syntax: '10x12 <spec>', category: 'Matris', desc: 'Matris 10 rader × 12 kolumner'},
+ {
+  id: 'tpl-team',
+  name: '10 namn | ålder(24..62) | stad',
+  insertText: '10 namn | ålder(24..62) | stad',
+  syntax: 'Snabbmall',
+  category: 'Mall',
+  isCompleteTemplate: true,
+  desc: '10 rader med namn, ålder och stad'
+ },
+ {
+  id: 'tpl-konsult',
+  name: '15 namn | roll | stad | slump(650..1200)',
+  insertText: '15 namn | roll | stad | slump(650..1200)',
+  syntax: 'Snabbmall',
+  category: 'Mall',
+  isCompleteTemplate: true,
+  desc: '15 konsultrader med roll, ort och timpris'
+ },
+ {
+  id: 'tpl-budget',
+  name: '12 månader | slump(50..200) | 2*B',
+  insertText: '12 månader | slump(50..200) | 2*B',
+  syntax: 'Snabbmall',
+  category: 'Mall',
+  isCompleteTemplate: true,
+  desc: '12 månader med live slump & beroende formelkolumn'
+ },
+ {
+  id: 'tpl-matrix',
+  name: '10x12 månader x slump(100..500)',
+  insertText: '10x12 månader x slump(100..500)',
+  syntax: 'Matrismall',
+  category: 'Mall',
+  isCompleteTemplate: true,
+  desc: 'Hel årsmatris med Jan–Dec som kolumnrubriker'
+ }
+]);
+
+export const FILL_MATRIX_SPECS = Object.freeze([
+ {
+  id: 'mx-slump',
+  name: 'slump(1..100)',
+  insertText: 'slump(1..100)',
+  selectRange: [6, 12],
+  syntax: 'slump(min..max)',
+  category: 'Matris',
+  desc: 'Fyll varje cell med =SLUMP(min;max)'
+ },
+ {
+  id: 'mx-months',
+  name: 'månader x slump(100..500)',
+  insertText: 'månader x slump(100..500)',
+  syntax: 'månader x spec',
+  category: 'Matris',
+  desc: 'Jan–Dec som kolumnrubriker + slumptal'
+ },
+ {
+  id: 'mx-quarters',
+  name: 'kvartal x slump(50..200)',
+  insertText: 'kvartal x slump(50..200)',
+  syntax: 'kvartal x spec',
+  category: 'Matris',
+  desc: 'Q1–Q4 som kolumnrubriker + slumptal'
+ },
+ {
+  id: 'mx-seq',
+  name: 'serie(1..1)',
+  insertText: 'serie(1..1)',
+  selectRange: [6, 10],
+  syntax: 'serie(start..steg)',
+  category: 'Matris',
+  desc: 'Löpande talföljd genom hela matrisen'
+ },
+ {id: 'mx-val', name: 'val(A;B;C)', insertText: 'val(A;B;C)', selectRange: [4, 9], syntax: 'val(A;B;C)', category: 'Matris', desc: 'Slumpat val i varje cell'},
+ {id: 'mx-range', name: '1..100', insertText: '1..100', selectRange: [0, 6], syntax: 'min..max', category: 'Matris', desc: 'Statiska slumptal i intervall'},
+ {id: 'mx-namn', name: 'namn', insertText: 'namn', syntax: 'namn', category: 'Matris', desc: 'Svenska namn i matrisen'}
+]);
+
+function buildDynamicColFormulas(beforeCols) {
+ const cols = Array.isArray(beforeCols) ? beforeCols.filter(Boolean) : [];
+ if (!cols.length) return [];
+ let numIdx = -1;
+ for (let i = cols.length - 1; i >= 0; i--) {
+  if (/(slump|alder|serie|rad|\.\.|\*|prev)/.test(foldSv(cols[i]))) {
+   numIdx = i;
+   break;
+  }
+ }
+ const refIdx = numIdx >= 0 ? numIdx : cols.length - 1;
+ const refLetter = colIndexToLabel(refIdx);
+ const out = [
+  {
+   id: `col-2-${refLetter}`,
+   name: `2*${refLetter}`,
+   token: `2*${refLetter}`,
+   insertText: `2*${refLetter}`,
+   syntax: `2*${refLetter}`,
+   example: `=2*${refLetter}2`,
+   category: 'Formel',
+   aliases: ['dubbla', refLetter.toLowerCase()],
+   desc: `Dubbla värdet i kolumn ${refLetter}`
+  },
+  {
+   id: `col-pct-${refLetter}`,
+   name: `${refLetter}*1.25`,
+   token: `${refLetter}*1.25`,
+   insertText: `${refLetter}*1.25`,
+   syntax: `${refLetter}*1.25`,
+   example: `=${refLetter}2*1.25`,
+   category: 'Formel',
+   aliases: ['moms', refLetter.toLowerCase()],
+   desc: `+25% på kolumn ${refLetter}`
+  }
+ ];
+ if (cols.length >= 2) {
+  const a = colIndexToLabel(Math.max(0, refIdx - 1));
+  if (a !== refLetter) {
+   out.push({
+    id: `col-sum-${a}-${refLetter}`,
+    name: `${a}+${refLetter}`,
+    token: `${a}+${refLetter}`,
+    insertText: `${a}+${refLetter}`,
+    syntax: `${a}+${refLetter}`,
+    example: `=${a}2+${refLetter}2`,
+    category: 'Formel',
+    aliases: ['summa', a.toLowerCase(), refLetter.toLowerCase()],
+    desc: `Summera kolumn ${a} och ${refLetter}`
+   });
+  }
+ }
+ return out;
+}
+
+function buildFillConstantCandidates(constants) {
+ const map = new Map();
+ for (const c of Array.isArray(constants) ? constants : []) {
+  const key = String(c?.key || '').trim();
+  if (!key) continue;
+  const valStr = c?.value !== undefined && c?.value !== '' ? String(c.value) : '';
+  map.set(key.toLowerCase(), {
+   id: `konst-${key}`,
+   name: `@konst.${key}`,
+   token: `@konst.${key}`,
+   insertText: `@konst.${key}`,
+   syntax: `@konst.${key}`,
+   example: valStr || 'Konstant',
+   category: 'Konstant',
+   aliases: ['konst', key],
+   desc: valStr ? `Delad konstant (${valStr}${c?.unit ? ` ${c.unit}` : ''})` : `Delad konstant @konst.${key}`
+  });
+ }
+ for (const [k, ex] of [
+  ['timpris', '160*@konst.timpris'],
+  ['moms', 'B*@konst.moms']
+ ]) {
+  if (!map.has(k)) {
+   map.set(k, {
+    id: `konst-${k}`,
+    name: `@konst.${k}`,
+    token: `@konst.${k}`,
+    insertText: `@konst.${k}`,
+    syntax: ex,
+    example: 'Delad konstant',
+    category: 'Konstant',
+    aliases: ['konst', k],
+    desc: `Referera till delad konstant @konst.${k}`
+   });
+  }
+ }
+ return [...map.values()];
+}
+
+/**
+ * Kontextkänslig autocomplete för `/fill ...`:
+ * 1) Radantal / mall (`/fill `) · 2) Matris (`/fill 10x12 `) · 3) Kolumner med `|` (`/fill 10 namn | ...`).
+ */
+export function matchFillAutocomplete(rawInput, {constants = []} = {}) {
+ const raw = String(rawInput ?? '');
+ const headMatch = raw.match(/^\s*\/(?:fill|fyll|generera|generate)\s+/i);
+ if (!headMatch) return null;
+
+ const prefixLen = headMatch[0].length;
+ const argRaw = raw.slice(prefixLen);
+ const argTrimmed = argRaw.trim();
+
+ // Steg 1: Radantal eller hel snabbmall (inget avslutande mellanslag efter talet/matrisen ännu)
+ if (!argRaw || /^\d+(?:[x×]\d*)?$/i.test(argRaw)) {
+  const qFold = foldSv(argTrimmed);
+  const items = FILL_ROW_PRESETS.map(p => ({...p, score: scoreFillCandidate(qFold, p), appendPipe: false, appendSpace: false})).filter(it => it.score > 0);
+  if (/^\d+$/.test(argTrimmed) && !FILL_ROW_PRESETS.some(p => p.name === argTrimmed)) {
+   items.unshift({
+    id: `rows-custom-${argTrimmed}`,
+    name: argTrimmed,
+    insertText: `${argTrimmed} `,
+    syntax: `${argTrimmed} <kol1> | <kol2>…`,
+    category: 'Rader',
+    desc: `Skapa ${argTrimmed} rader — fortsätt och välj kolumner`,
+    score: 120,
+    appendPipe: false,
+    appendSpace: false
+   });
+  } else {
+   items.sort((a, b) => b.score - a.score);
+  }
+  return buildArgResult({
+   commandId: 'fill',
+   arg: argTrimmed,
+   header: 'Steg 1 · Välj antal rader eller färdig mall',
+   replaceStart: prefixLen,
+   replaceEnd: raw.length,
+   items: items.map(it => ({...it, kind: it.category, example: it.syntax}))
+  });
+ }
+
+ // Steg 2: Matris `/fill RxC <spec>`
+ const mxMatch = argRaw.match(/^(\d+)\s*[x×]\s*(\d+)\s+(.*)$/i);
+ if (mxMatch && !argRaw.includes('|')) {
+  const rows = Math.trunc(Number(mxMatch[1]));
+  const cols = Math.trunc(Number(mxMatch[2]));
+  const partial = mxMatch[3].trimStart();
+  const partialFold = foldSv(partial);
+  const compiled = argTrimmed ? compileFillDsl(argTrimmed) : {ok: false};
+  const seen = new Set();
+  const scored = [];
+  for (const cand of [...FILL_MATRIX_SPECS, ...FILL_COLUMN_GENERATORS.map(g => ({...g, name: g.insertText}))]) {
+   if (seen.has(cand.insertText)) continue;
+   seen.add(cand.insertText);
+   const s = scoreFillCandidate(partialFold, cand);
+   if (s > 0) scored.push({...cand, kind: cand.category, score: s, appendPipe: false, appendSpace: false});
+  }
+  if (partialFold) scored.sort((a, b) => b.score - a.score);
+  return buildArgResult({
+   commandId: 'fill',
+   arg: argTrimmed,
+   header: `Matris ${rows}×${cols} · välj innehåll`,
+   canExecute: Boolean(compiled.ok),
+   previewSummary: compiled.ok ? compiled.summary : null,
+   replaceStart: raw.length - partial.length,
+   replaceEnd: raw.length,
+   items: scored
+  });
+ }
+
+ // Steg 3: Kolumnspecifikationer med `|` (`/fill N kol1 | kol2 | ...`)
+ const colMatch = argRaw.match(/^(\d+)\s+([\s\S]*)$/);
+ if (!colMatch) return null;
+ const rowCount = Math.trunc(Number(colMatch[1]));
+ const rest = colMatch[2];
+ const lastPipeIdx = rest.lastIndexOf('|');
+ const beforePipeRaw = lastPipeIdx >= 0 ? rest.slice(0, lastPipeIdx) : '';
+ const afterPipeRaw = lastPipeIdx >= 0 ? rest.slice(lastPipeIdx + 1) : rest;
+ const partial = afterPipeRaw.trimStart();
+ const partialFold = foldSv(partial);
+ const beforeCols = beforePipeRaw
+  .split('|')
+  .map(s => s.trim())
+  .filter(Boolean);
+ const allCandidates = [
+  ...FILL_COLUMN_GENERATORS.map(g => ({...g, name: g.insertText, appendPipe: !g.selectRange})),
+  ...buildDynamicColFormulas(beforeCols).map(f => ({...f, appendPipe: true})),
+  ...buildFillConstantCandidates(constants).map(c => ({...c, appendPipe: true}))
+ ];
+ const scored = [];
+ for (const cand of allCandidates) {
+  const s = scoreFillCandidate(partialFold, cand);
+  if (s > 0) scored.push({...cand, kind: cand.category, score: s});
+ }
+ if (partialFold) scored.sort((a, b) => b.score - a.score);
+ const compiled = compileFillDsl(argTrimmed);
+ return buildArgResult({
+  commandId: 'fill',
+  arg: argTrimmed,
+  header: `Kolumn ${colIndexToLabel(beforeCols.length)} för ${rowCount} rader`,
+  canExecute: Boolean(compiled.ok),
+  previewSummary: compiled.ok ? compiled.summary : null,
+  replaceStart: raw.length - partial.length,
+  replaceEnd: raw.length,
+  items: scored
+ });
+}
+
+/**
+ * Kontextkänslig argument-autocomplete efter `/fill `, `/sample `, `/skicka `, `/frys `, `/konstant `, `/scenario `.
+ * Returnerar `null` om användaren ännu bara skriver själva `/kommandot` eller saknar argumentförslag.
+ */
+export function matchSlashArgAutocomplete(rawInput, {constants = [], scenarios = []} = {}) {
+ const raw = String(rawInput ?? '');
+ const trimmedLeft = raw.trimStart();
+ if (!trimmedLeft.startsWith('/') || trimmedLeft.startsWith('//')) return null;
+
+ // Måste finnas minst ett blanksteg efter kommandot
+ const wsMatch = raw.match(/^\s*(\/[^\s]+)(\s+)([\s\S]*)$/);
+ if (!wsMatch) return null;
+
+ const fillMatch = matchFillAutocomplete(raw, {constants});
+ if (fillMatch) return fillMatch;
+
+ const cmdFold = foldSv(wsMatch[1].slice(1));
+ const argRaw = wsMatch[3];
+ const argTrimmed = argRaw.trim();
+ const argOffset = raw.length - argRaw.length;
+
+ // /sample [schema] [rader]
+ if (cmdFold === 'sample' || cmdFold === 'exempel' || cmdFold === 'demo' || cmdFold === 'consid') {
+  const spaceAfterSchema = argRaw.match(/^(\S+)(\s+)(.*)$/);
+  if (!spaceAfterSchema) {
+   const partial = argRaw.trimStart();
+   const replaceStart = raw.length - partial.length;
+   const cands = SAMPLE_SCHEMAS.map(s => ({
+    id: `sample-${s.id}`,
+    name: s.id,
+    insertText: s.id,
+    appendSpace: true,
+    syntax: `${s.id} [${s.defaultRows} rader]`,
+    example: s.label,
+    category: 'Sample',
+    aliases: [s.label],
+    desc: s.description
+   }));
+   return buildArgResult({
+    commandId: 'sample',
+    arg: argTrimmed,
+    header: 'Consid | Sample — välj dataset',
+    canExecute: SAMPLE_SCHEMAS.some(s => foldSv(s.id) === foldSv(argTrimmed)),
+    replaceStart,
+    replaceEnd: raw.length,
+    items: filterArgCandidates(cands, partial)
+   });
+  }
+  const schemaTok = spaceAfterSchema[1];
+  const rowsTail = spaceAfterSchema[3].trimStart();
+  const matchedSchema = SAMPLE_SCHEMAS.find(s => foldSv(s.id) === foldSv(schemaTok) || foldSv(s.id).startsWith(foldSv(schemaTok)));
+  const rowCounts = [10, 15, 25, 50, 100].map(n => ({
+   id: `sample-rows-${n}`,
+   name: String(n),
+   insertText: String(n),
+   syntax: `${schemaTok} ${n}`,
+   example: `${n} rader`,
+   category: 'Rader',
+   desc: `Generera ${n} syntetiska rader${matchedSchema ? ` för ${matchedSchema.label}` : ''}`
+  }));
+  return buildArgResult({
+   commandId: 'sample',
+   arg: argTrimmed,
+   header: matchedSchema ? `${matchedSchema.label} · antal rader` : 'Consid | Sample · antal rader',
+   canExecute: Boolean(matchedSchema),
+   previewSummary: matchedSchema ? `${matchedSchema.label} (${rowsTail || matchedSchema.defaultRows} rader)` : null,
+   replaceStart: raw.length - rowsTail.length,
+   replaceEnd: raw.length,
+   items: filterArgCandidates(rowCounts, rowsTail)
+  });
+ }
+
+ // /skicka [deck|board|notes]
+ if (cmdFold === 'skicka' || cmdFold === 'send') {
+  const partial = argRaw.trimStart();
+  const cands = [
+   {
+    id: 'send-deck',
+    name: 'deck',
+    insertText: 'deck',
+    syntax: 'skicka deck',
+    category: 'Dela',
+    aliases: ['slides', 'presentation'],
+    desc: 'Skicka markeringen direkt till Concept | Deck'
+   },
+   {
+    id: 'send-board',
+    name: 'board',
+    insertText: 'board',
+    syntax: 'skicka board',
+    category: 'Dela',
+    aliases: ['tavla', 'whiteboard'],
+    desc: 'Skicka markeringen direkt till Concept | Board'
+   },
+   {
+    id: 'send-notes',
+    name: 'notes',
+    insertText: 'notes',
+    syntax: 'skicka notes',
+    category: 'Dela',
+    aliases: ['anteckningar'],
+    desc: 'Skicka markeringen direkt till Concept | Notes'
+   }
+  ];
+  return buildArgResult({
+   commandId: 'skicka',
+   arg: argTrimmed,
+   header: 'Skicka markering till…',
+   canExecute: Boolean(argTrimmed),
+   replaceStart: raw.length - partial.length,
+   replaceEnd: raw.length,
+   items: filterArgCandidates(cands, partial)
+  });
+ }
+
+ // /frys [antal|kol N]
+ if (cmdFold === 'frys' || cmdFold === 'freeze' || cmdFold === 'las') {
+  const partial = argRaw.trimStart();
+  const cands = [
+   {id: 'frys-1', name: '1', insertText: '1', syntax: '/frys 1', category: 'Vy', desc: 'Frys översta rubrikraden'},
+   {id: 'frys-2', name: '2', insertText: '2', syntax: '/frys 2', category: 'Vy', desc: 'Frys 2 rader överst'},
+   {id: 'frys-0', name: '0', insertText: '0', syntax: '/frys 0', category: 'Vy', desc: 'Lås upp alla frysta rader'},
+   {
+    id: 'frys-kol-1',
+    name: 'kol 1',
+    insertText: 'kol 1',
+    syntax: '/frys kol 1',
+    category: 'Vy',
+    aliases: ['kolumn'],
+    desc: 'Frys första kolumnen (A) till vänster'
+   },
+   {id: 'frys-kol-2', name: 'kol 2', insertText: 'kol 2', syntax: '/frys kol 2', category: 'Vy', aliases: ['kolumn'], desc: 'Frys kolumn A–B till vänster'}
+  ];
+  return buildArgResult({
+   commandId: 'frys',
+   arg: argTrimmed,
+   header: 'Frys rader eller kolumner',
+   canExecute: Boolean(argTrimmed),
+   replaceStart: raw.length - partial.length,
+   replaceEnd: raw.length,
+   items: filterArgCandidates(cands, partial)
+  });
+ }
+
+ // /konstant [nyckel]
+ if (cmdFold === 'konstant' || cmdFold === 'konst' || cmdFold === 'const') {
+  const partial = argRaw.trimStart();
+  const seen = new Set();
+  const cands = [];
+  for (const c of Array.isArray(constants) ? constants : []) {
+   const k = String(c?.key || '').trim();
+   if (!k || seen.has(k.toLowerCase())) continue;
+   seen.add(k.toLowerCase());
+   cands.push({
+    id: `konst-${k}`,
+    name: k,
+    insertText: k,
+    syntax: `=@konst.${k}`,
+    category: 'Konstant',
+    desc: c?.value !== undefined ? `Värde: ${c.value}` : 'Delad organisationskonstant'
+   });
+  }
+  for (const fallbackKey of ['timpris', 'moms']) {
+   if (!seen.has(fallbackKey)) {
+    cands.push({
+     id: `konst-${fallbackKey}`,
+     name: fallbackKey,
+     insertText: fallbackKey,
+     syntax: `=@konst.${fallbackKey}`,
+     category: 'Konstant',
+     desc: `Infoga delad konstant =@konst.${fallbackKey}`
+    });
+   }
+  }
+  return buildArgResult({
+   commandId: 'konstant',
+   arg: argTrimmed,
+   header: 'Välj delad konstant (@konst)',
+   canExecute: Boolean(argTrimmed),
+   replaceStart: raw.length - partial.length,
+   replaceEnd: raw.length,
+   items: filterArgCandidates(cands, partial)
+  });
+ }
+
+ // /scenario [namn]
+ if (cmdFold === 'scenario' || cmdFold === 'sc' || cmdFold === 'bas' || cmdFold === 'kris' || cmdFold === 'optimistisk') {
+  const partial = argRaw.trimStart();
+  const seen = new Set();
+  const cands = [];
+  for (const sc of Array.isArray(scenarios) ? scenarios : []) {
+   const name = String(sc?.name || '').trim();
+   if (!name || seen.has(foldSv(name))) continue;
+   seen.add(foldSv(name));
+   cands.push({
+    id: `sc-${sc.id || name}`,
+    name,
+    insertText: name,
+    syntax: `/scenario ${name}`,
+    category: 'Scenario',
+    desc: 'Växla till sparat scenario'
+   });
+  }
+  for (const presetName of ['Bas', 'Optimistisk', 'Kris']) {
+   if (!seen.has(foldSv(presetName))) {
+    cands.push({
+     id: `sc-preset-${foldSv(presetName)}`,
+     name: presetName,
+     insertText: presetName,
+     syntax: `/scenario ${presetName}`,
+     category: 'Scenario',
+     desc: `Spara eller växla till scenario "${presetName}"`
+    });
+   }
+  }
+  return buildArgResult({
+   commandId: 'scenario',
+   arg: argTrimmed,
+   header: 'Spara eller växla scenario',
+   canExecute: Boolean(argTrimmed),
+   replaceStart: argOffset + (argRaw.length - argRaw.trimStart().length),
+   replaceEnd: raw.length,
+   items: filterArgCandidates(cands, partial)
+  });
+ }
+
+ return null;
 }
 
 function resolveCommandObj(commandOrId) {
@@ -426,6 +1312,56 @@ export function compileSlashCommand(doc, commandOrId, {sheetId = null, col = 0, 
 
   case 'skicka-deck':
    uiAction = 'send-deck';
+   break;
+
+  case 'tabell':
+   uiAction = 'create-table';
+   if (effectiveArg) uiPayload = {name: effectiveArg};
+   break;
+
+  case 'diagram':
+   uiAction = 'create-chart';
+   if (effectiveArg) uiPayload = {title: effectiveArg};
+   break;
+
+  case 'fill': {
+   if (!effectiveArg) {
+    uiAction = 'focus-edit';
+    insertText = '/fill 15 namn | ålder(24..62) | stad | slump(100..500)';
+    toast = 'Redigera /fill-mönstret och tryck Enter';
+    break;
+   }
+   const compiled = compileFillDsl(effectiveArg, {doc, sheetId: sid, startCol: col, startRow: row});
+   if (!compiled.ok) return {ok: false, error: compiled.error};
+   ops.push(...compiled.ops);
+   toast = compiled.summary;
+   break;
+  }
+
+  case 'sample': {
+   const targetSpec = effectiveArg || 'konsulter 10';
+   const compiled = compileFillDsl(`sample ${targetSpec}`, {doc, sheetId: sid, startCol: col, startRow: row});
+   if (!compiled.ok) return {ok: false, error: compiled.error};
+   ops.push(...compiled.ops);
+   toast = `Laddade demo-dataset: ${compiled.summary}`;
+   break;
+  }
+
+  case 'monster': {
+   const count = Math.max(1, Math.min(50, Math.trunc(Number(effectiveArg) || 5)));
+   uiAction = 'detect-pattern';
+   uiPayload = {count};
+   break;
+  }
+
+  case 'slumpa-om':
+   ops.push({type: 'ark:rerollSeed', ...(effectiveArg ? {group: effectiveArg} : {all: true})});
+   toast = effectiveArg ? `Slumpade om grupp "${effectiveArg}" (Ctrl+Z ångrar)` : 'Slumpade om alla slumptal (Ctrl+Z ångrar)';
+   break;
+
+  case 'anonymisera':
+   uiAction = 'open-anonymize';
+   if (effectiveArg) uiPayload = {seed: effectiveArg};
    break;
 
   default:

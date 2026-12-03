@@ -2,10 +2,47 @@
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {createCrdtText} from '../../realtime/textCrdt.mjs';
+import {
+ bindConceptChipInteractions,
+ convertTokenToPlainText,
+ PERSON_CHIP_VIEWS,
+ PERSON_CHIP_VIEW_LABELS,
+ renderRichConceptHtml,
+ rewritePersonViewsInText,
+ serializeRichEditable,
+ syncLiveWidgetChipsInPlace,
+ textHasPersonChips
+} from '../../suite/conceptChips.mjs';
+import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
+import {buildWidgetUpdateOp, canVoteInLiveWidgets, parseTimerEditSpec, regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
+import {evaluateSyncMathOrBuiltin} from '../../protocol/graph.mjs';
+import {
+ clearActiveClipboardTool,
+ flashCopiedElement,
+ isToolElementActiveForClipboard,
+ markActiveClipboardTool,
+ openClipboardHistoryModal,
+ pushClipboardEntry,
+ resolveClipboardEntryForPaste,
+ writeClipboardEntryToNative
+} from '../../suite/clipboardHistory.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
+import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
+import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {syncIdleFooter} from '../../suite/docStats.mjs';
+import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
+import {evalGraphExpression, fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
+import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
+import {buildNotesSampleOps} from '../../suite/sampleGenerators.mjs';
+import {attachRefPicker} from '../../suite/refPicker.mjs';
+import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
+import {openMediaViewer} from '../../suite/mediaViewer.mjs';
+import {startCornerResize} from '../../suite/resize.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
+import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
+import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -31,15 +68,32 @@ import {
  SUITE_THEMES,
  suiteName,
  toggleSelection,
- toolFullName
+ toolFullName,
+ toolShortName
 } from '../../suite/tokens.mjs';
 import {applyNotesOp, applyNotesPatch, canAddNotes, canEditNotes, getChecklistProgress, getNotesPermissions} from '../model.mjs';
-import {checklistToTable, looksLikeChecklist, parseAnyDataToTable, parseChecklistText, tableToChecklistItems, textToBlocks} from '../parsers.mjs';
-import {notesToHtml, notesToMarkdown} from '../report.mjs';
+import {
+ checklistToTable,
+ looksLikeChecklist,
+ matchParagraphListShortcut,
+ parseAnyDataToTable,
+ parseChecklistText,
+ resolveListBackspaceAction,
+ tableToChecklistItems,
+ textToBlocks
+} from '../parsers.mjs';
+import {humanizeNotesText, notesToHtml, notesToMarkdown} from '../report.mjs';
 import {collectRemoteBlockPresence, createKeyedThrottle} from './sync.mjs';
 
 const TRANSFER_MIME = 'application/x-emergens-studio';
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
+
+function renderMentionRichHtml(raw) {
+ const humanized = humanizeNotesText(safeCell(raw));
+ const escaped = escHtml(humanized);
+ return escaped.replace(/(^|[\s(>])(!?@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)/g, '$1<span class="n-mention">$2</span>');
+}
+const PIN_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="n-pin-body" d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
 
 export function pageToTransferItems(page, sourceRoomId = '') {
  const items = [];
@@ -52,6 +106,7 @@ export function pageToTransferItems(page, sourceRoomId = '') {
     title: safeCell(b.text) || safeCell(page.title),
     color: page.color,
     sourceTool: 'notes',
+    sourceTitle: safeCell(page.title),
     sourceRoomId: cleanRoomId,
     sourceEntityId: b.id || sourcePageId,
     sourcePageId,
@@ -69,6 +124,7 @@ export function pageToTransferItems(page, sourceRoomId = '') {
     items: lines,
     color: page.color,
     sourceTool: 'notes',
+    sourceTitle: safeCell(page.title),
     sourceRoomId: cleanRoomId,
     sourceEntityId: b.id || sourcePageId,
     sourcePageId,
@@ -76,17 +132,40 @@ export function pageToTransferItems(page, sourceRoomId = '') {
     blockKind: 'paragraph'
    });
   } else if (b.kind === 'checklist') {
+   const normalizedChk = (b.items || []).map(i => ({
+    id: safeCell(i.id),
+    text: safeCell(i.text),
+    done: Boolean(i.done),
+    owner: safeCell(i.owner)
+   }));
    items.push({
     kind: 'checklist',
     title: safeCell(page.title) || 'Checklista',
-    items: (b.items || []).map(i => ({text: safeCell(i.text), done: Boolean(i.done), owner: safeCell(i.owner)})),
+    items: normalizedChk.map(i => i.text),
+    checklistItems: normalizedChk,
     color: page.color,
     sourceTool: 'notes',
+    sourceTitle: safeCell(page.title),
     sourceRoomId: cleanRoomId,
     sourceEntityId: b.id || sourcePageId,
     sourcePageId,
     sourceBlockId: b.id,
     blockKind: 'checklist'
+   });
+  } else if (b.kind === 'bullets') {
+   const bulletItems = (b.items || []).map(i => safeCell(i.text)).filter(Boolean);
+   items.push({
+    kind: 'bullets',
+    title: safeCell(page.title) || 'Punktlista',
+    items: bulletItems,
+    color: page.color,
+    sourceTool: 'notes',
+    sourceTitle: safeCell(page.title),
+    sourceRoomId: cleanRoomId,
+    sourceEntityId: b.id || sourcePageId,
+    sourcePageId,
+    sourceBlockId: b.id,
+    blockKind: 'bullets'
    });
   } else if (b.kind === 'table' || b.kind === 'data_source') {
    items.push({
@@ -96,6 +175,7 @@ export function pageToTransferItems(page, sourceRoomId = '') {
     rows: (b.rows || []).map(r => (Array.isArray(r) ? r.map(safeCell) : [])),
     color: page.color,
     sourceTool: 'notes',
+    sourceTitle: safeCell(page.title),
     sourceRoomId: cleanRoomId,
     sourceEntityId: b.id || sourcePageId,
     sourcePageId,
@@ -110,6 +190,7 @@ export function pageToTransferItems(page, sourceRoomId = '') {
    title: safeCell(page?.title) || 'Anteckning',
    color: page?.color,
    sourceTool: 'notes',
+   sourceTitle: safeCell(page?.title),
    sourceRoomId: cleanRoomId,
    sourceEntityId: sourcePageId,
    sourcePageId,
@@ -128,6 +209,8 @@ export class EmergensNotes extends HTMLElement {
   this.rt = null;
   this.searchQuery = '';
   this.activeTag = '';
+  this.activeKeepSectionId = '';
+  this.editingSectionId = null;
   this.localTheme = null;
   this.themePopOpen = false;
   this.quickColor = SUITE_PALETTE[0].hex;
@@ -151,11 +234,47 @@ export class EmergensNotes extends HTMLElement {
   this._presenceClearTimer = null;
   this._lastPresenceSig = '';
   this._crdtMap = new Map();
+  this.graphResolved = new Map();
+  this._graphPending = new Set();
+  this._graphCatalog = null;
+  this._unbindChips = null;
+  this._liveTicker = null;
+  this._detachQuickPicker = null;
+  this._detachReviewToolbar = null;
+  this.quickImages = [];
+  this._lastCopyRecord = null;
+  this._liveUpdatedBlockIds = new Set();
+  this._livePulseTimer = null;
+  this._lastAutoConverted = null;
+  this._suppressedAutoListBlocks = new Set();
+  this._onFocusIn = () => markActiveClipboardTool(this);
+  this._onPointerDownMark = () => markActiveClipboardTool(this);
   this.textSync = createKeyedThrottle({
    delayMs: 50,
    onSend: (_key, op) => this.rt?.op?.(op)
   });
   this._onKeyDown = e => {
+   if (isEventInsideSuiteModal(e)) return;
+   if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v') {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (composed.includes(this) || this.root.contains(active)) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.openClipboardHistory();
+     return;
+    }
+   }
+   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (composed.includes(this) || this.root.contains(active)) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.openClipboardHistory();
+     return;
+    }
+   }
    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     const composed = e.composedPath ? e.composedPath() : [];
     const active = composed[0] || this.root.activeElement;
@@ -176,35 +295,145 @@ export class EmergensNotes extends HTMLElement {
      return;
     }
    }
-   if (e.key === 'Escape' && this.modalKind) {
-    this.modalKind = null;
-    this.render();
-    return;
-   }
-   if (e.key === 'Escape' && (this.selectedIds.size || this.selectedBlockIds.size) && !this._searchCtrl?.isOpen()) {
-    this.selectedIds = new Set();
-    this.selectedBlockIds = new Set();
-    this.render();
-    return;
-   }
-   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !this.modalKind) {
-    if (!this.doc || !canAddNotes(this.doc, this.me)) return;
+   if (e.key === 'Escape') {
+    if (this.root.querySelector('.suite-ref-popover')) return;
     const composed = e.composedPath ? e.composedPath() : [];
     const active = composed[0] || this.root.activeElement;
     if (!composed.includes(this) && !this.root.contains(active)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (this._searchCtrl?.isOpen() && active?.closest?.('.suite-search-bar')) return;
+    if (this.themePopOpen) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.themePopOpen = false;
+     this.render();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (this.modalKind) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.modalKind = null;
+     this.render();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (this.editingSectionId) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.editingSectionId = null;
+     this.render();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (active && (active.isContentEditable || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.flushTextOps();
+     active.blur?.();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (this._searchCtrl?.isOpen()) {
+     e.preventDefault();
+     e.stopPropagation();
+     this._searchCtrl.close();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (this.selectedIds.size || this.selectedBlockIds.size) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.selectedIds = new Set();
+     this.selectedBlockIds = new Set();
+     this.render();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    return;
+   }
+   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !this.modalKind) {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (!composed.includes(this) && !this.root.contains(active)) return;
+    if (this.root.querySelector('.suite-ref-popover')) return;
     const qForm = this.root.querySelector('[data-quick-form]');
     const inQuick = active?.closest?.('[data-quick-form]');
     if (qForm && inQuick) {
+     if (!this.doc || !canAddNotes(this.doc, this.me)) return;
+     e.preventDefault();
+     e.stopPropagation();
      const t = qForm.elements.title.value.trim();
-     const b = qForm.elements.body.value.trim();
-     if (t || b) {
+     const quickBodyEl = qForm.querySelector('[data-quick-body]');
+     const b = quickBodyEl ? serializeRichEditable(quickBodyEl).trim() : '';
+     if (t || b || this.quickImages.length > 0) {
+      this._blurAfterQuickSubmit = true;
       qForm.requestSubmit();
+     } else {
+      active.blur?.();
+      this.shell?.focus({preventScroll: true});
+     }
+     return;
+    }
+    const isEditing = Boolean(active && (active.isContentEditable || active.matches?.('input, textarea, select, [data-ce-blk], [contenteditable]')));
+    if (isEditing) {
+     e.preventDefault();
+     e.stopPropagation();
+     this.flushTextOps();
+     active.blur?.();
+     this.shell?.focus({preventScroll: true});
+     return;
+    }
+    if (!this.doc || !canAddNotes(this.doc, this.me)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.doc.viewMode === 'notebook') {
+     const pageId = this.doc.activePageId;
+     const page = pageId ? this.doc.pages?.[pageId] : null;
+     if (!page || !canEditNotes(this.doc, this.me, page)) return;
+     const newBlkId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+     this.sendOp({type: 'block:add', pageId, id: newBlkId, kind: 'paragraph', text: '', index: (page.blocks || []).length});
+     requestAnimationFrame(() => {
+      this.root.querySelector(`[data-ce-blk="${newBlkId}"]`)?.focus();
+     });
+     return;
+    }
+    this.createQuickNewPage();
+   }
+   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c') {
+    if (isToolElementActiveForClipboard(this, e)) {
+     const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+     if (!selText.trim()) {
+      this.handleCopyEvent(null);
       return;
      }
     }
-    this.createQuickNewPage();
+   }
+   if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const composed = e.composedPath ? e.composedPath() : [];
+    const active = composed[0] || this.root.activeElement;
+    if (!composed.includes(this) && !this.root.contains(active)) return;
+    const isEditingField = node =>
+     Boolean(
+      node &&
+       (node.isContentEditable ||
+        node.tagName === 'INPUT' ||
+        node.tagName === 'TEXTAREA' ||
+        node.tagName === 'SELECT' ||
+        node.matches?.('input, textarea, select, [contenteditable], [contenteditable="true"]'))
+     );
+    if (isEditingField(active) || isEditingField(e.target)) return;
+    if (
+     this.modalKind ||
+     this.themePopOpen ||
+     this.editingSectionId ||
+     this._searchCtrl?.isOpen() ||
+     this.root?.querySelector?.('.suite-ref-popover, .suite-context-menu')
+    ) {
+     return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this.openShortcutsModal();
    }
   };
  }
@@ -232,24 +461,17 @@ export class EmergensNotes extends HTMLElement {
  connectedCallback() {
   if (!this._initialized) {
    this._initialized = true;
-   const critical = document.createElement('style');
-   critical.textContent = `:host{display:block;width:100%;height:100%;min-height:520px;background:#0b1020;color:#f8fafc}.notes.is-loading{opacity:0}`;
-   const suiteLink = document.createElement('link');
-   suiteLink.rel = 'stylesheet';
-   suiteLink.href = new URL('../../suite/suite.css', import.meta.url).href;
-   const link = document.createElement('link');
-   link.rel = 'stylesheet';
-   link.href = new URL('./notes.css', import.meta.url).href;
-   link.addEventListener('load', () => {
-    this.shell?.classList.remove('is-loading');
-   });
-   this.root.append(critical, suiteLink, link);
-
    this.docBarEl = document.createElement('div');
    this.docBarEl.className = 'suite-docbar';
    this.shell = document.createElement('div');
    this.shell.className = 'notes has-docbar is-loading';
+   this.shell.tabIndex = -1;
    this.root.append(this.docBarEl, this.shell);
+   attachToolStyles(this.root, {
+    hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./notes.css', import.meta.url).href],
+    hostCss: ':host{min-height:520px;background:#0b1020;color:#f8fafc}',
+    revealEl: this.shell
+   });
    this.docBar = createDocumentBarController({
     mountEl: this.docBarEl,
     popoverHostEl: this.root,
@@ -291,6 +513,7 @@ export class EmergensNotes extends HTMLElement {
      {id: 'paragraph', label: 'Text'},
      {id: 'table', label: 'Tabell'},
      {id: 'checklist', label: 'Checklista'},
+     {id: 'bullets', label: 'Punktlista'},
      {id: 'heading', label: 'Rubrik'}
     ],
     getPeople: () => this.getSearchPeople(),
@@ -303,27 +526,201 @@ export class EmergensNotes extends HTMLElement {
    });
    this.shell.addEventListener('focusin', e => this.handleEditorFocusIn(e.target));
    this.shell.addEventListener('focusout', () => this.schedulePresenceClear());
-   setTimeout(() => this.shell?.classList.remove('is-loading'), 150);
+   this._unbindChips = bindConceptChipInteractions(this.root, {
+    getCatalog: () => this._graphCatalog,
+    canEdit: chipEl => {
+     if (!this.doc) return false;
+     const hostEl = chipEl?.closest?.('[data-page-id], .n-card');
+     const pageId = hostEl?.dataset?.pageId || hostEl?.dataset?.cardId || this.doc?.activePageId;
+     return Boolean(canEditNotes(this.doc, this.me, pageId ? this.doc?.pages?.[pageId] : null));
+    },
+    allowPollVote: () => canVoteInLiveWidgets(this.doc, this.me),
+    getWidgetState: id => this.getWidgetStateValue(id),
+    getRoomTimer: id => this.getRoomTimerValue(id),
+    getRoomContext: () => this.getRoomContextValue(),
+    onWidgetAction: act => {
+     const hostEl = act?.chipEl?.closest?.('[data-page-id], .n-card');
+     const pageId = act?.pageId || hostEl?.dataset?.pageId || hostEl?.dataset?.cardId || this.doc?.activePageId || null;
+     return this.handleWidgetAction({...act, ...(pageId ? {pageId} : {})});
+    },
+    onNavigateRoom: roomUuid => {
+     const ev = new CustomEvent('concept-open-room', {bubbles: true, composed: true, cancelable: true, detail: {roomUuid}});
+     const notCancelled = this.dispatchEvent(ev);
+     if (notCancelled && typeof globalThis.location?.assign === 'function') {
+      globalThis.location.assign(`/c/r/${encodeURIComponent(roomUuid)}`);
+     }
+    },
+    onOpenView: view => {
+     this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}}));
+    },
+    onPingPerson: payload => {
+     const page = this.doc?.pages?.[this.doc?.activePageId];
+     this.dispatchEvent(
+      new CustomEvent('concept-chat-ping', {
+       bubbles: true,
+       composed: true,
+       detail: {
+        ...payload,
+        sourceLabel: `Notes · ${page?.title || this.doc?.title || 'Anteckningar'}`,
+        quote: ''
+       }
+      })
+     );
+    },
+    onConvertToText: ({parentEditable, chipEl, raw, plain, occurrence}) => {
+     this.applyChipTokenEdit({parentEditable, chipEl, oldRaw: raw, nextValue: plain, occurrence});
+    },
+    onUpdateToken: ({parentEditable, chipEl, oldRaw, newRaw, occurrence}) => {
+     if (!oldRaw || oldRaw === newRaw) return;
+     if (parentEditable && this.root?.activeElement === parentEditable) return;
+     this.applyChipTokenEdit({parentEditable, chipEl, oldRaw, nextValue: newRaw, occurrence});
+    }
+   });
+   this._detachReviewToolbar = attachSelectionReviewToolbar(this.root, {
+    tool: 'notes',
+    hostEl: this,
+    getRoomId: () => this.roomId,
+    getTargetForSelection: sel => {
+     const blkEl = sel.anchorEl?.closest?.('[data-blk-id], [data-ce-blk]');
+     if (!blkEl) return null;
+     const pageId = blkEl.dataset.pageId || this.doc?.activePageId;
+     const blockId = blkEl.dataset.blkId || blkEl.dataset.ceBlk;
+     const page = pageId ? this.doc?.pages?.[pageId] : null;
+     const blk = page?.blocks?.find(b => b.id === blockId);
+     if (!page || !blk) return null;
+     return {
+      targetType: 'notes_block',
+      targetId: `${pageId}:${blockId}`,
+      anchorLabel: `Notes · ${page.title || 'Anteckning'}`,
+      authorName: blk.updatedByName || blk.authorName || page.authorName || null,
+      authorId: blk.updatedById || blk.authorId || page.authorId || null,
+      currentUserName: this.me?.name || null,
+      currentUserId: this.me?.id || null
+     };
+    }
+   });
   }
 
+  this._onCommandCollect = e => this.handleCommandCollect(e);
+  this.addEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this._onCommandAction = e => {
+   if (e.detail?.action === 'open-shortcuts') {
+    e.preventDefault();
+    this.openShortcutsModal();
+   }
+  };
+  this.addEventListener('concept-command-action', this._onCommandAction);
+  this.addEventListener('focusin', this._onFocusIn);
+  this.root.addEventListener('focusin', this._onFocusIn);
+  this.shell.addEventListener('pointerdown', this._onPointerDownMark);
+  this._onCopy = e => this.handleCopyEvent(e);
+  this._onPaste = e => this.handlePasteEvent(e);
+  globalThis.addEventListener('copy', this._onCopy, true);
+  globalThis.addEventListener('paste', this._onPaste, true);
+  this._detachTextFormat = attachUniversalTextFormatShortcuts(this.root, {shouldIgnore: isEventInsideSuiteModal});
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = attachPointerMotionGuard(this.shell);
   globalThis.addEventListener('keydown', this._onKeyDown, true);
   this.timerInterval = setInterval(() => this.updateTimerChip(), 1000);
   if (this.roomId && !this.rt) this.connect();
  }
 
  disconnectedCallback() {
+  clearActiveClipboardTool(this);
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
+  this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this.removeEventListener('concept-command-action', this._onCommandAction);
+  this.removeEventListener('focusin', this._onFocusIn);
+  this.root?.removeEventListener?.('focusin', this._onFocusIn);
+  this.shell?.removeEventListener?.('pointerdown', this._onPointerDownMark);
+  if (this._onCopy) globalThis.removeEventListener('copy', this._onCopy, true);
+  if (this._onPaste) globalThis.removeEventListener('paste', this._onPaste, true);
+  this._detachTextFormat?.();
+  this._detachTextFormat = null;
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = null;
   clearInterval(this.timerInterval);
   clearTimeout(this.toastTimer);
+  clearTimeout(this._livePulseTimer);
+  this._livePulseTimer = null;
   clearTimeout(this._presenceClearTimer);
   this._presenceClearTimer = null;
+  this._unbindChips?.();
+  this._unbindChips = null;
+  this._liveTicker?.disconnect?.();
+  this._liveTicker = null;
+  this._detachQuickPicker?.();
+  this._detachQuickPicker = null;
+  this._detachReviewToolbar?.();
+  this._detachReviewToolbar = null;
   this.flushTextOps();
   this.textSync.clear();
   this.sendFocusPresence(null, null, null);
   this.docBar?.destroy?.();
   this.docBar = null;
+  void this.rt?.flushNow?.();
   this.rt?.close?.();
   this.rt = null;
+ }
+
+ applyChipTokenEdit({parentEditable, chipEl, oldRaw, nextValue, occurrence = 0}) {
+  if (parentEditable?.dataset?.ceBlk) {
+   const pageId = parentEditable.dataset.pageId;
+   const blockId = parentEditable.dataset.ceBlk;
+   const page = pageId ? this.doc?.pages?.[pageId] : null;
+   if (!page || !canEditNotes(this.doc, this.me, page)) return;
+   const text = serializeRichEditable(parentEditable);
+   this.sendOp({type: 'block:update', pageId, blockId, text});
+   return;
+  }
+  const chkInp = chipEl?.closest?.('.n-card-chk')?.querySelector?.('[data-chk-id]');
+  if (chkInp) {
+   const pageId = chkInp.dataset.chkPage;
+   const blockId = chkInp.dataset.chkBlock;
+   const itemId = chkInp.dataset.chkId;
+   const page = pageId ? this.doc?.pages?.[pageId] : null;
+   const blk = page?.blocks?.find(b => b.id === blockId);
+   const item = blk?.items?.find(it => it.id === itemId);
+   if (page && item && canEditNotes(this.doc, this.me, page)) {
+    const nextText = convertTokenToPlainText(item.text, oldRaw, nextValue, occurrence);
+    if (nextText !== item.text) {
+     this.sendOp({type: 'block:updateCheckItem', pageId, blockId, itemId, text: nextText});
+     this.render();
+    }
+   }
+   return;
+  }
+  const hostBlock = chipEl?.closest?.('[data-blk-id]');
+  if (hostBlock) {
+   const pageId = hostBlock.dataset.pageId || chipEl?.closest?.('.n-card[data-card-id]')?.dataset?.cardId || this.doc?.activePageId;
+   const blockId = hostBlock.dataset.blkId;
+   const page = pageId ? this.doc?.pages?.[pageId] : null;
+   const blk = page?.blocks?.find(b => b.id === blockId);
+   if (page && blk && canEditNotes(this.doc, this.me, page)) {
+    const nextText = convertTokenToPlainText(blk.text, oldRaw, nextValue, occurrence);
+    if (nextText !== blk.text) {
+     this.sendOp({type: 'block:update', pageId, blockId, text: nextText});
+     this.render();
+    }
+   }
+   return;
+  }
+  const cardEl = chipEl?.closest?.('.n-card[data-card-id]');
+  if (cardEl) {
+   const pageId = cardEl.dataset.cardId;
+   const page = pageId ? this.doc?.pages?.[pageId] : null;
+   if (!page || !canEditNotes(this.doc, this.me, page)) return;
+   for (const blk of page.blocks || []) {
+    if (typeof blk.text === 'string' && blk.text.includes(oldRaw)) {
+     const nextText = convertTokenToPlainText(blk.text, oldRaw, nextValue, occurrence);
+     if (nextText !== blk.text) {
+      this.sendOp({type: 'block:update', pageId, blockId: blk.id, text: nextText});
+      this.render();
+     }
+     return;
+    }
+   }
+  }
  }
 
  openSearch() {
@@ -350,6 +747,381 @@ export class EmergensNotes extends HTMLElement {
     for (const op of ops) this.sendOp(op);
    }
   });
+ }
+
+ serializeBlockPlainText(blk) {
+  if (!blk) return '';
+  if (blk.kind === 'checklist') {
+   return (blk.items || []).map(it => `${it.done ? '[x]' : '[ ]'} ${safeCell(it.text)}`.trim()).join('\n');
+  }
+  if (blk.kind === 'bullets') {
+   return (blk.items || []).map(it => `* ${safeCell(it.text)}`.trim()).join('\n');
+  }
+  if (blk.kind === 'table' || blk.kind === 'data_source') {
+   const h = (blk.headers || []).map(safeCell).join('\t');
+   const rs = (blk.rows || []).map(r => r.map(safeCell).join('\t'));
+   return [h, ...rs].filter(Boolean).join('\n');
+  }
+  if (blk.kind === 'image') return blk.imageUrl || blk.text || '';
+  return safeCell(blk.text);
+ }
+
+ async copyNotesObject({page = null, pages = null, block = null, blocks = null, imageOnly = false, clipboardEvent = null} = {}) {
+  const pageList = Array.isArray(pages) && pages.length ? pages : page ? [page] : [];
+  const blockList = Array.isArray(blocks) && blocks.length ? blocks : block ? [block] : [];
+  if (!pageList.length && !blockList.length) return null;
+
+  if (imageOnly && blockList[0]?.imageUrl) {
+   const blk = blockList[0];
+   const entry = pushClipboardEntry({
+    kind: 'image',
+    sourceTool: 'notes',
+    sourceTitle: pageList[0]?.title || 'Bild',
+    preview: blk.text || pageList[0]?.title || 'Bild',
+    plainText: blk.imageUrl,
+    imageUrl: blk.imageUrl,
+    payload: {kind: 'image', imageUrl: blk.imageUrl, text: blk.text || ''}
+   });
+   if (entry) {
+    this._lastCopyRecord = {entry, at: Date.now()};
+    writeClipboardEntryToNative(entry, clipboardEvent?.clipboardData ? clipboardEvent : null);
+    this.showToast('Kopierade bild ✓');
+   }
+   return entry;
+  }
+
+  if (blockList.length > 0) {
+   const txt = blockList
+    .map(b => this.serializeBlockPlainText(b))
+    .filter(Boolean)
+    .join('\n\n');
+   const firstImg = blockList.find(b => b.kind === 'image' && b.imageUrl)?.imageUrl || '';
+   const isMulti = blockList.length > 1;
+   const entry = pushClipboardEntry({
+    kind: isMulti ? 'note-blocks' : blockList[0].kind === 'image' ? 'image' : 'note-block',
+    sourceTool: 'notes',
+    sourceTitle: pageList[0]?.title || 'Anteckningsfält',
+    preview: (isMulti ? `${blockList.length} fält · ${txt}` : blockList[0].kind === 'image' ? blockList[0].text || 'Bild' : txt)
+     .replace(/\s+/g, ' ')
+     .trim()
+     .slice(0, 140),
+    plainText: txt,
+    imageUrl: firstImg,
+    payload: isMulti ? {blocks: structuredClone(blockList)} : structuredClone(blockList[0])
+   });
+   if (entry) {
+    this._lastCopyRecord = {entry, at: Date.now()};
+    writeClipboardEntryToNative(entry, clipboardEvent?.clipboardData ? clipboardEvent : null);
+    this.showToast(isMulti ? `Kopierade ${blockList.length} fält ✓` : 'Fält kopierat ✓ (Ctrl+V klistrar in)');
+   }
+   return entry;
+  }
+
+  if (pageList.length > 1) {
+   const plainParts = pageList.map(p => {
+    const body = (p.blocks || [])
+     .map(b => this.serializeBlockPlainText(b))
+     .filter(Boolean)
+     .join('\n');
+    return [p.title, body].filter(Boolean).join('\n\n');
+   });
+   const fullText = plainParts.filter(Boolean).join('\n\n---\n\n');
+   const firstImg = pageList.flatMap(p => p.blocks || []).find(b => b.kind === 'image' && b.imageUrl)?.imageUrl || '';
+   const entry = pushClipboardEntry({
+    kind: 'note-cards',
+    sourceTool: 'notes',
+    sourceTitle: this.doc?.title || 'Anteckningar',
+    preview: `${pageList.length} anteckningar · ${pageList[0]?.title || ''}`.slice(0, 140),
+    plainText: fullText,
+    imageUrl: firstImg,
+    payload: {pages: pageList.map(p => ({title: p.title, color: p.color, tags: p.tags, blocks: structuredClone(p.blocks || [])}))}
+   });
+   if (entry) {
+    this._lastCopyRecord = {entry, at: Date.now()};
+    writeClipboardEntryToNative(entry, clipboardEvent?.clipboardData ? clipboardEvent : null);
+    this.showToast(`Kopierade ${pageList.length} anteckningar ✓`);
+   }
+   return entry;
+  }
+
+  const singlePage = pageList[0];
+  const body = (singlePage.blocks || [])
+   .map(b => this.serializeBlockPlainText(b))
+   .filter(Boolean)
+   .join('\n');
+  const firstImg = (singlePage.blocks || []).find(b => b.kind === 'image' && b.imageUrl)?.imageUrl || '';
+  const fullText = [singlePage.title, body].filter(Boolean).join('\n\n');
+  const entry = pushClipboardEntry({
+   kind: 'note-card',
+   sourceTool: 'notes',
+   sourceTitle: singlePage.title || 'Anteckning',
+   preview: `${singlePage.title || 'Anteckning'}${body ? ` · ${body.replace(/\s+/g, ' ').trim()}` : ''}`.slice(0, 140),
+   plainText: fullText,
+   imageUrl: firstImg,
+   payload: {title: singlePage.title, color: singlePage.color, tags: singlePage.tags, blocks: structuredClone(singlePage.blocks || [])}
+  });
+  if (entry) {
+   this._lastCopyRecord = {entry, at: Date.now()};
+   writeClipboardEntryToNative(entry, clipboardEvent?.clipboardData ? clipboardEvent : null);
+   this.showToast(`Kopierade "${singlePage.title || 'Anteckning'}" ✓ (Ctrl+V klistrar in)`);
+  }
+  return entry;
+ }
+
+ handleCopyEvent(e) {
+  if (e && !isToolElementActiveForClipboard(this, e, {allowEditable: true})) return;
+  const path = typeof e?.composedPath === 'function' ? e.composedPath() : e?.target ? [e.target] : [];
+  const activeEl = path[0] || this.root?.activeElement;
+  if (activeEl && typeof activeEl.matches === 'function' && activeEl.matches('input, textarea, select')) {
+   return;
+  }
+  const now = Date.now();
+  if (e?.clipboardData && this._lastCopyRecord && now - this._lastCopyRecord.at < 260 && this._lastCopyRecord.entry) {
+   const cachedEntry = this._lastCopyRecord.entry;
+   this._lastCopyRecord = null;
+   writeClipboardEntryToNative(cachedEntry, e);
+   return;
+  }
+  const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+  if (selText.trim()) {
+   const entry = pushClipboardEntry({
+    kind: 'text',
+    sourceTool: 'notes',
+    sourceTitle: this.doc?.pages?.[this.doc?.activePageId]?.title || this.doc?.title || 'Notes',
+    preview: selText.trim().slice(0, 140),
+    plainText: selText
+   });
+   if (entry) this._lastCopyRecord = {entry, at: now};
+   return;
+  }
+  if (this.doc?.viewMode === 'notebook' && this.selectedBlockIds?.size) {
+   const page = this.doc?.pages?.[this.doc.activePageId];
+   const blks = (page?.blocks || []).filter(b => this.selectedBlockIds.has(b.id));
+   if (blks.length) {
+    void this.copyNotesObject({page, blocks: blks, clipboardEvent: e});
+   }
+   return;
+  }
+  if (this.selectedIds?.size) {
+   const selPages = [...this.selectedIds].map(id => this.doc?.pages?.[id]).filter(Boolean);
+   if (selPages.length) {
+    void this.copyNotesObject({pages: selPages, clipboardEvent: e});
+   }
+  }
+ }
+
+ cloneNotesBlockForPaste(rawBlock) {
+  const stamp = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const id = `blk_${stamp}`;
+  const kind = rawBlock?.kind || 'paragraph';
+  const out = {id, kind};
+  if (rawBlock?.text !== undefined) out.text = regenerateLiveWidgetIdsInText(String(rawBlock.text));
+  if (Array.isArray(rawBlock?.items)) {
+   out.items =
+    kind === 'bullets'
+     ? rawBlock.items.map((it, idx) => ({
+        id: `bul_${stamp}_${idx}`,
+        text: regenerateLiveWidgetIdsInText(String(typeof it === 'string' ? it : (it?.text ?? '')))
+       }))
+     : rawBlock.items.map((it, idx) => ({
+        id: `chk_${stamp}_${idx}`,
+        text: regenerateLiveWidgetIdsInText(String(it?.text ?? '')),
+        done: Boolean(it?.done),
+        owner: String(it?.owner ?? ''),
+        deadline: String(it?.deadline ?? '')
+       }));
+  }
+  if (Array.isArray(rawBlock?.headers)) out.headers = rawBlock.headers.map(h => String(h ?? ''));
+  if (Array.isArray(rawBlock?.rows)) out.rows = rawBlock.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []));
+  if (rawBlock?.imageUrl) out.imageUrl = String(rawBlock.imageUrl);
+  if (rawBlock?.level) out.level = rawBlock.level;
+  return out;
+ }
+
+ buildNotesBlocksFromEntry(entry) {
+  if (!entry) return [];
+  const makeId = () => `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  if (entry.kind === 'note-block' && entry.payload?.kind) {
+   return [this.cloneNotesBlockForPaste(entry.payload)];
+  }
+  if (entry.kind === 'note-blocks' && Array.isArray(entry.payload?.blocks)) {
+   return entry.payload.blocks.filter(b => b && typeof b === 'object').map(b => this.cloneNotesBlockForPaste(b));
+  }
+  if (entry.kind === 'note-card' && Array.isArray(entry.payload?.blocks) && entry.payload.blocks.length) {
+   return entry.payload.blocks.filter(b => b && typeof b === 'object').map(b => this.cloneNotesBlockForPaste(b));
+  }
+  if (entry.kind === 'image' && entry.imageUrl) {
+   return [{id: makeId(), kind: 'image', imageUrl: entry.imageUrl, text: entry.sourceTitle || entry.payload?.text || ''}];
+  }
+  if (entry.kind === 'ark-cells' && entry.payload?.matrixValues?.length > 1) {
+   const mat = entry.payload.matrixValues;
+   return [{id: makeId(), kind: 'table', headers: mat[0].map(safeCell), rows: mat.slice(1).map(r => r.map(safeCell))}];
+  }
+  if (entry.kind === 'canvas-group' && Array.isArray(entry.payload?.items)) {
+   const out = [];
+   for (const it of entry.payload.items) {
+    if (it.kind === 'table' && (Array.isArray(it.headers) || Array.isArray(it.rows))) {
+     out.push({
+      id: makeId(),
+      kind: 'table',
+      headers: (it.headers || ['Kolumn']).map(safeCell),
+      rows: (it.rows || []).map(r => (Array.isArray(r) ? r.map(safeCell) : []))
+     });
+    } else if (it.kind === 'checklist' && Array.isArray(it.items)) {
+     out.push(this.cloneNotesBlockForPaste({kind: 'checklist', items: it.items}));
+    } else if (it.kind === 'image' && it.imageUrl) {
+     out.push({id: makeId(), kind: 'image', imageUrl: it.imageUrl, text: safeCell(it.title || it.text)});
+    } else {
+     const txt = [it.title, it.text].filter(Boolean).join('\n');
+     if (txt) out.push({id: makeId(), kind: it.kind === 'heading' ? 'heading' : 'paragraph', text: regenerateLiveWidgetIdsInText(txt)});
+    }
+   }
+   if (out.length) return out;
+  }
+  const txt = regenerateLiveWidgetIdsInText(entry.plainText || entry.preview || '');
+  return txt ? [{id: makeId(), kind: 'paragraph', text: txt}] : [];
+ }
+
+ pasteClipboardEntryToNotes(entry) {
+  if (!this.doc || !entry) return false;
+  const activePage = this.doc.pages?.[this.doc.activePageId];
+  if (this.doc.viewMode === 'notebook' && activePage && canEditNotes(this.doc, this.me, activePage)) {
+   if (entry.kind === 'note-cards' && Array.isArray(entry.payload?.pages)) {
+    const blocks = entry.payload.pages.flatMap(p => (p?.blocks || []).map(b => this.cloneNotesBlockForPaste(b)));
+    for (const blk of blocks) this.sendOp({type: 'block:add', pageId: activePage.id, ...blk});
+    if (blocks.length) this.showToast(`Klistrade in ${blocks.length} fält ✓`);
+    return blocks.length > 0;
+   }
+   const blocks = this.buildNotesBlocksFromEntry(entry);
+   if (!blocks.length) return false;
+   for (const blk of blocks) {
+    this.sendOp({type: 'block:add', pageId: activePage.id, ...blk});
+   }
+   this.showToast(blocks.length > 1 ? `Klistrade in ${blocks.length} fält ✓` : 'Klistrade in fält ✓');
+   return true;
+  }
+  if (canAddNotes(this.doc, this.me)) {
+   if (entry.kind === 'note-cards' && Array.isArray(entry.payload?.pages)) {
+    let createdCount = 0;
+    for (const p of entry.payload.pages) {
+     const pageId = `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+     const clonedBlocks = Array.isArray(p?.blocks) ? p.blocks.map(b => this.cloneNotesBlockForPaste(b)) : [];
+     this.sendOp({
+      type: 'page:add',
+      id: pageId,
+      title: p?.title || 'Inklistrad anteckning',
+      color: p?.color || this.quickColor,
+      tags: Array.isArray(p?.tags) ? [...p.tags] : [],
+      sectionId: this.doc.activeSectionId || Object.keys(this.doc.sections || {})[0] || '',
+      blocks: clonedBlocks.length ? clonedBlocks : [{id: `blk_${Date.now().toString(36)}`, kind: 'paragraph', text: ''}]
+     });
+     createdCount++;
+    }
+    if (createdCount) this.showToast(`Skapade ${createdCount} inklistrade anteckningar ✓`);
+    return createdCount > 0;
+   }
+   const pageId = `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+   const clonedBlocks = this.buildNotesBlocksFromEntry(entry);
+   const title =
+    entry.kind === 'note-card' ? entry.payload?.title || entry.sourceTitle || 'Inklistrad anteckning' : entry.sourceTitle || 'Inklistrad anteckning';
+   this.sendOp({
+    type: 'page:add',
+    id: pageId,
+    title,
+    color: entry.payload?.color || this.quickColor,
+    tags: Array.isArray(entry.payload?.tags) ? [...entry.payload.tags] : [],
+    sectionId: this.doc.activeSectionId || Object.keys(this.doc.sections || {})[0] || '',
+    blocks: clonedBlocks.length ? clonedBlocks : [{id: `blk_${Date.now().toString(36)}`, kind: 'paragraph', text: entry.plainText || entry.preview || ''}]
+   });
+   this.showToast(`Skapade "${title}" från urklipp ✓`);
+   return true;
+  }
+  return false;
+ }
+
+ handlePasteEvent(e) {
+  if (!this.doc || !isToolElementActiveForClipboard(this, e)) return;
+  const resolved = resolveClipboardEntryForPaste(e.clipboardData);
+  if (resolved.entry) {
+   e.preventDefault();
+   e.stopPropagation();
+   this.pasteClipboardEntryToNotes(resolved.entry);
+   return;
+  }
+  const txt = resolved.nativeText?.trim?.() || '';
+  if (!txt) return;
+  if (this.doc.viewMode !== 'notebook' && canAddNotes(this.doc, this.me)) {
+   e.preventDefault();
+   e.stopPropagation();
+   this.pasteClipboardEntryToNotes({kind: 'text', sourceTool: 'external', plainText: txt});
+  }
+ }
+
+ openClipboardHistory() {
+  if (!this.root || !this.doc) return;
+  openClipboardHistoryModal(this.root, {
+   targetTool: 'notes',
+   onPaste: entry => {
+    this.pasteClipboardEntryToNotes(entry);
+   },
+   onToast: msg => this.showToast(msg)
+  });
+ }
+
+ openShortcutsModal() {
+  if (!this.root) return null;
+  return openShortcutsModal(this.root, {tool: 'notes'});
+ }
+
+ handleCommandCollect(e) {
+  const collector = e.detail;
+  if (!collector || !this.doc) return;
+  collector.setCapability('openQr', () => this.openNotesQrModal());
+  collector.setCapability('openClipboard', () => this.openClipboardHistory());
+  collector.setCapability('openShortcuts', () => this.openShortcutsModal());
+  const page = this.doc.pages?.[this.doc.activePageId] || Object.values(this.doc.pages || {}).find(p => !p.archived) || null;
+  if (page) {
+   const itemsPayload = pageToTransferItems(page, this.roomId);
+   const subtitle = page.title || 'Anteckning';
+   collector.addMoveAction({
+    id: 'notes-send:board-copy',
+    title: 'Skicka sida till Board (kopia)',
+    subtitle,
+    icon: '↗',
+    aliases: ['board', 'whiteboard'],
+    run: () => this.emitTransfer('whiteboard', itemsPayload, 'copy')
+   });
+   collector.addMoveAction({
+    id: 'notes-send:board-live',
+    title: 'Länka sida till Board (live)',
+    subtitle,
+    icon: '⚡',
+    aliases: ['board', 'live'],
+    run: () => this.emitTransfer('whiteboard', itemsPayload, 'live')
+   });
+   collector.addMoveAction({
+    id: 'notes-send:ark-live',
+    title: 'Länka sida till Ark (live)',
+    subtitle,
+    icon: '⚡',
+    aliases: ['ark', 'kalkyl', 'live'],
+    run: () => this.emitTransfer('ark', itemsPayload, 'live')
+   });
+   for (const t of [
+    {tool: 'deck', label: 'Skicka sida till Deck', aliases: ['deck', 'slides']},
+    {tool: 'mindmap', label: 'Skicka sida till Mind', aliases: ['mind', 'mindmap']},
+    {tool: 'ark', label: 'Skicka sida till Ark (kopia)', aliases: ['ark']}
+   ]) {
+    collector.addMoveAction({
+     id: `notes-send:${t.tool}`,
+     title: t.label,
+     subtitle,
+     icon: '↗',
+     aliases: t.aliases,
+     run: () => this.emitTransfer(t.tool, itemsPayload, 'copy')
+    });
+   }
+  }
  }
 
  getSearchPeople() {
@@ -428,11 +1200,17 @@ export class EmergensNotes extends HTMLElement {
 
  attributeChangedCallback(name, oldVal, newVal) {
   if (name === 'room' && oldVal !== newVal && this.isConnected) this.connect();
-  if (name === 'theme' && newVal) this.localTheme = null;
+  if (name === 'theme' && oldVal !== newVal) {
+   this.localTheme = null;
+   if (this.shell) applyStudioTheme(this.shell, this.activeThemeId());
+  }
   if ((name === 'theme' || name === 'surface') && this.doc) this.render();
  }
 
  activeThemeId() {
+  if (this.hasAttribute('in-studio') || this.dataset?.view === 'embedded') {
+   return normalizeStudioThemeId(this.localTheme || this.getAttribute('theme') || this.doc?.theme || 'space');
+  }
   return normalizeStudioThemeId(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
  }
 
@@ -492,6 +1270,7 @@ export class EmergensNotes extends HTMLElement {
   rt.on('peers', peers => {
    this.remotePeers = peers || new Map();
    this.renderBlockPresence();
+   this.updateOnlineChips();
   });
   rt.on('doc', doc => {
    const prevDoc = this.doc;
@@ -567,10 +1346,11 @@ export class EmergensNotes extends HTMLElement {
   const nextText = crdt.toString();
   if (!res.changed && nextText === blk.text) return;
   blk.text = nextText;
+  this.emitSourceUpdated();
 
   if (ce && this.root?.activeElement === ce) {
-   ce.innerText = nextText;
-   if (anchor && ce.firstChild) {
+   ce.innerHTML = this.renderRichNotesHtml(nextText);
+   if (anchor && ce.firstChild && ce.firstChild.nodeType === 3) {
     const nextOffset = Math.min(nextText.length, crdt.resolveCaretAnchor(anchor));
     try {
      const sel = this.root?.getSelection?.() || globalThis.getSelection?.();
@@ -588,8 +1368,252 @@ export class EmergensNotes extends HTMLElement {
   }
  }
 
+ graphHeaders() {
+  const h = {'content-type': 'application/json'};
+  const tkt = this.getAttribute('ticket') || '';
+  const adm = this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '';
+  if (tkt) h.authorization = `Bearer ${tkt}`;
+  if (adm) h['x-admin-key'] = adm;
+  return h;
+ }
+
+ csrfHeaders() {
+  const h = {};
+  const meta = document?.querySelector?.('meta[name="csrf-token"]')?.getAttribute?.('content');
+  if (meta) h['X-CSRF-TOKEN'] = meta;
+  const m = String(document?.cookie || '').match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  if (m?.[1]) {
+   try {
+    h['X-XSRF-TOKEN'] = decodeURIComponent(m[1]);
+   } catch {
+    h['X-XSRF-TOKEN'] = m[1];
+   }
+  }
+  return h;
+ }
+
+ ensureGraphCatalog(force = false) {
+  if (this._graphCatalog && !force) return this._graphCatalog;
+  if (this._catalogLoading) return this._graphCatalog;
+  this._catalogLoading = true;
+  fetchGraphCatalog({
+   server: this.server,
+   getHeaders: () => this.graphHeaders(),
+   queryDocs: queryLiveSpaceDocs(this),
+   force
+  })
+   .then(cat => {
+    this._graphCatalog = cat;
+    if (!this.isEditingFocusedElement()) this.render();
+   })
+   .catch(() => {})
+   .finally(() => {
+    this._catalogLoading = false;
+   });
+  return this._graphCatalog;
+ }
+
+ async resolveGraphTokensAsync(tokens = []) {
+  const missing = tokens.filter(t => !this.graphResolved.has(t) && !this._graphPending.has(t));
+  if (!missing.length) return;
+  for (const t of missing) this._graphPending.add(t);
+  try {
+   let changed = false;
+   const queryDocs = queryLiveSpaceDocs(this);
+   for (const raw of missing) {
+    const isMustache = raw.startsWith('{{') && raw.endsWith('}}');
+    const expr = isMustache ? raw.slice(2, -2) : raw;
+    const data = await evalGraphExpression(expr, {
+     server: this.server,
+     getHeaders: () => this.graphHeaders(),
+     queryDocs
+    }).catch(() => null);
+    if (data?.matched) {
+     this.graphResolved.set(raw, data.display ?? '');
+     changed = true;
+    } else {
+     this.graphResolved.set(raw, raw);
+    }
+   }
+   if (changed && !this.isEditingFocusedElement()) this.render();
+  } catch {
+   // Ignorera offline-fel
+  } finally {
+   for (const t of missing) this._graphPending.delete(t);
+  }
+ }
+
+ getWidgetStateValue(id) {
+  return (id && this.doc?.liveWidgets?.[id]) || null;
+ }
+
+ getRoomTimerValue(id) {
+  if (id && id !== 'room') return null;
+  const t = this.doc?.timer;
+  if (!t || !Number.isFinite(Number(t.endsAt))) return null;
+  const rem = Math.max(0, Number(t.endsAt) - Date.now());
+  return {
+   ...t,
+   running: t.running !== undefined ? Boolean(t.running) : rem > 0,
+   durationMs: Number(t.durationMs) || 0
+  };
+ }
+
+ getRoomContextValue() {
+  const map = new Map();
+  const add = p => {
+   if (!p) return;
+   const name = String(p.displayName || p.name || p.handle || p.id || '').trim();
+   const id = String(p.id || p.userId || name).trim();
+   if (!id || !name) return;
+   if (!map.has(id)) map.set(id, {id, name});
+  };
+  add(this.me);
+  const peers = [...(this.remotePeers?.values?.() || this.rt?.peers?.values?.() || [])];
+  for (const p of peers) add(p);
+  for (const p of this.getSearchPeople()) add(p);
+  const onlineIds = new Set();
+  const onlineMap = new Map();
+  const addOnline = p => {
+   if (!p) return;
+   onlineIds.add(p.cid || p.id || p.name || 'me');
+   const name = String(p.displayName || p.name || p.handle || p.id || '').trim();
+   const id = String(p.id || p.userId || name).trim();
+   if (id && name && !onlineMap.has(id)) onlineMap.set(id, {id, name, online: true});
+  };
+  if (this.me) addOnline(this.me);
+  for (const p of peers) addOnline(p);
+  return {
+   doc: this.doc,
+   actorId: this.me?.id || this.me?.userId || this.me?.name || '',
+   actor: this.me || null,
+   onlineCount: Math.max(1, onlineIds.size || peers.length + (this.me ? 1 : 0)),
+   onlineParticipants: [...onlineMap.values()],
+   participants: [...map.values()],
+   roomUrl: resolveShareInfo({
+    roomId: this.roomId,
+    tool: 'notes',
+    server: this.server,
+    shareUrl: this.getAttribute('share-url') || '',
+    code: this.getAttribute('room-code') || ''
+   }).joinUrl
+  };
+ }
+
+ updateOnlineChips() {
+  if (!this.root) return;
+  const label = `${this.getRoomContextValue().onlineCount} online`;
+  for (const chip of this.root.querySelectorAll('.c-chip-online')) {
+   const lbl = chip.querySelector('.c-chip-lbl');
+   if (lbl && lbl.textContent !== label) lbl.textContent = label;
+   if (chip.dataset?.chipPlain !== undefined) chip.dataset.chipPlain = label;
+  }
+ }
+
+ handleWidgetAction(act) {
+  if (!act || !this.doc) return;
+  const widgetId = act.id || act.widgetId || '';
+  const isRoomTimer = act.kind === 'room-timer' || (act.kind === 'timer' && (widgetId === 'room' || /^@timer$/i.test(String(act.raw || ''))));
+  if (isRoomTimer) {
+   if (!this.isAdmin) return;
+   const cur = this.doc?.timer || null;
+   const now = Date.now();
+   const curRem = cur?.endsAt ? Math.max(0, Number(cur.endsAt) - now) : Number(cur?.durationMs || 0);
+   if (act.action === 'set') {
+    const parsed = act.spec !== undefined ? parseTimerEditSpec(act.spec, now) : null;
+    const hasMs =
+     act.durationMs !== null &&
+     act.durationMs !== undefined &&
+     act.durationMs !== '' &&
+     typeof act.durationMs !== 'boolean' &&
+     Number.isFinite(Number(act.durationMs));
+    const ms = Math.max(5000, hasMs ? Number(act.durationMs) : parsed?.durationMs || 300_000);
+    const lbl = act.label !== undefined ? String(act.label).trim() : parsed?.label || '';
+    return this.sendOp({
+     type: 'note:setTimer',
+     timer: {endsAt: now + ms, durationMs: ms, label: lbl}
+    });
+   }
+   if (act.action === 'start') {
+    const ms = curRem > 0 ? curRem : Number(act.durationMs) || 300_000;
+    return this.sendOp({
+     type: 'note:setTimer',
+     timer: {endsAt: now + ms, durationMs: ms, label: act.label || cur?.label || ''}
+    });
+   }
+   if (act.action === 'add') {
+    const delta = Number(act.deltaMs) || 60_000;
+    const nextRem = Math.max(1000, curRem + delta);
+    const dur = Math.max(Number(cur?.durationMs) || 0, nextRem);
+    return this.sendOp({
+     type: 'note:setTimer',
+     timer: {endsAt: now + nextRem, durationMs: dur, label: cur?.label || act.label || ''}
+    });
+   }
+   if (act.action === 'pause' || act.action === 'reset') {
+    return this.sendOp({type: 'note:setTimer', timer: null});
+   }
+   return;
+  }
+  const roomCtx = this.getRoomContextValue();
+  const op = buildWidgetUpdateOp(act, roomCtx);
+  if (!op) return;
+  if (act.pageId && !op.pageId) op.pageId = act.pageId;
+  return this.sendOp(op);
+ }
+
+ renderRichNotesHtml(raw) {
+  const str = safeCell(raw);
+  this.ensureGraphCatalog();
+  if (str.includes('{{') || str.includes('[[ref:') || /@(?:konst|const|offices|kontor)\b/i.test(str) || /@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\./i.test(str)) {
+   const uncached = [];
+   const tokenRe =
+    /\{\{[\s\S]*?\}\}|\[\[ref:(?:ark|konst|const|entra):[^\]]+\]\](?:\.[A-Za-zÅÄÖåäö0-9_.-]+)?|@(?:konst|const)\.[a-zA-ZåäöÅÄÖ_][a-zA-Z0-9åäöÅÄÖ_.-]*|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:(?:offices|kontor)(?:\.[A-Za-zÅÄÖåäö0-9_.-]+)*|[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\.(?:KC|CS|team|reports|directReports|medarbetare|manager|chef|office|kontor|email|mail|epost|upn|role|roll|title|jobTitle|department|dept|avdelning|name|displayName|namn|handle))/gi;
+   for (const m of str.matchAll(tokenRe)) {
+    const match = m[0];
+    if (evaluateSyncMathOrBuiltin(match, {constants: this._graphCatalog?.constants})?.matched) continue;
+    if (!this.graphResolved.has(match)) uncached.push(match);
+   }
+   if (uncached.length) void this.resolveGraphTokensAsync(uncached);
+  }
+  return renderRichConceptHtml(str, {
+   graphResolved: this.graphResolved,
+   catalog: this._graphCatalog,
+   getWidgetState: id => this.getWidgetStateValue(id),
+   getRoomTimer: id => this.getRoomTimerValue(id),
+   getRoomContext: () => this.getRoomContextValue()
+  });
+ }
+
+ async uploadWorkspaceImage(file) {
+  if (!file) return null;
+  try {
+   const fd = new FormData();
+   fd.append('file', file);
+   fd.append('title', String(file.name || 'Bild').replace(/\.[^.]+$/, ''));
+   const hdrs = {...this.graphHeaders(), ...this.csrfHeaders()};
+   delete hdrs['content-type'];
+   const res = await fetch(`${this.apiBase}/api/workspace/media`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: hdrs,
+    body: fd
+   });
+   if (!res.ok) return null;
+   const data = await res.json().catch(() => null);
+   const asset = data?.asset || data;
+   if (!asset?.url) return null;
+   globalThis.dispatchEvent?.(new CustomEvent('concept-catalog-dirty'));
+   void this.ensureGraphCatalog(true);
+   return {url: asset.url, title: asset.title || file.name || 'Bild'};
+  } catch {
+   return null;
+  }
+ }
+
  updateSaveUi() {
   this.docBar?.sync();
+  if (this.doc) syncIdleFooter(this.shell, this, 'notes');
   const btn = this.shell?.querySelector('[data-action="save"]');
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
@@ -637,7 +1661,7 @@ export class EmergensNotes extends HTMLElement {
 
  createQuickNewPage() {
   this.flushTextOps();
-  const sectionId = this.doc?.activeSectionId;
+  const sectionId = (this.doc?.viewMode || 'keep') === 'keep' && this.activeKeepSectionId ? this.activeKeepSectionId : this.doc?.activeSectionId;
   const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
   this.sendOp({
    type: 'page:add',
@@ -653,7 +1677,7 @@ export class EmergensNotes extends HTMLElement {
     titleInp?.focus();
     titleInp?.select();
    } else {
-    this.root.querySelector('[data-quick-form] textarea[name="body"]')?.focus();
+    this.root.querySelector('[data-quick-form] [data-quick-body]')?.focus();
    }
   });
  }
@@ -763,8 +1787,8 @@ export class EmergensNotes extends HTMLElement {
     const p = nextDoc.pages?.[navEl.dataset.selectPage];
     const span = navEl.querySelector('span:not(.n-nav-presence-dot)');
     if (p && span) {
-     const nextLabel = `${p.pinned ? '📌 ' : ''}${safeCell(p.title)}`;
-     if (span.textContent !== nextLabel) span.textContent = nextLabel;
+     const nextHtml = `${p.pinned ? `<span class="n-pin-ico">${PIN_SVG}</span>` : ''}${escHtml(safeCell(p.title))}`;
+     if (span.innerHTML !== nextHtml) span.innerHTML = nextHtml;
     }
    }
   }
@@ -797,10 +1821,11 @@ export class EmergensNotes extends HTMLElement {
      if (newEl) {
       editor.insertBefore(newEl, addBar || null);
       this.bindEventsForContainer(newEl);
+      this.bindBlockLiveAndListEvents(newEl);
      }
      continue;
     }
-    this.patchBlockDomNode(blkEl, blk, focused, escSel);
+    this.patchBlockDomNode(blkEl, page.id, blk, editable, focused, escSel);
    }
   }
 
@@ -813,17 +1838,55 @@ export class EmergensNotes extends HTMLElement {
     if (titleEl && titleEl.textContent !== safeCell(p.title)) {
      titleEl.textContent = safeCell(p.title);
     }
+    const previewEl = card.querySelector('.n-card-preview');
+    if (previewEl) {
+     const editable = canEditNotes(nextDoc, this.me, p);
+     const nextPreview = this.renderKeepCardPreview(p, editable) || '<span style="opacity:0.55">Tom anteckning…</span>';
+     if (previewEl.innerHTML !== nextPreview) {
+      previewEl.innerHTML = nextPreview;
+      this.bindBlockLiveAndListEvents(previewEl);
+     }
+    }
    }
   }
 
   this.renderBlockPresence();
+  this._liveTicker?.refresh?.();
  }
 
- patchBlockDomNode(blkEl, blk, focused, escSel) {
+ patchBlockDomNode(blkEl, pageId, blk, editable, focused, escSel) {
+  blkEl.classList.toggle('is-live-pulse', this._liveUpdatedBlockIds.has(blk.id));
+  const needsStructuralReplace =
+   !blkEl.contains(focused) &&
+   (Boolean(blk.liveRef) ||
+    ((blk.kind === 'table' || blk.kind === 'data_source') &&
+     (blkEl.querySelectorAll(`[data-tbl-hdr="${escSel(blk.id)}"]`).length !== (blk.headers || []).length ||
+      blkEl.querySelectorAll(`tbody tr:not(.n-tbl-ghost)`).length !== (blk.rows || []).length)));
+  if (needsStructuralReplace) {
+   const wrap = document.createElement('div');
+   wrap.innerHTML = this.renderBlock(pageId, blk, editable);
+   const nextEl = wrap.firstElementChild;
+   if (nextEl) {
+    blkEl.replaceWith(nextEl);
+    this.bindEventsForContainer(nextEl);
+    this.bindBlockLiveAndListEvents(nextEl);
+   }
+   return;
+  }
   if (blk.kind === 'heading' || blk.kind === 'paragraph') {
    const ce = blkEl.querySelector(`[data-ce-blk="${escSel(blk.id)}"]`);
-   if (ce && ce !== focused && ce.textContent !== safeCell(blk.text)) {
-    ce.textContent = safeCell(blk.text);
+   if (ce && ce !== focused && !(focused && ce.contains(focused))) {
+    const nextHtml = this.renderRichNotesHtml(blk.text);
+    if (ce.innerHTML !== nextHtml) {
+     ce.innerHTML = nextHtml;
+    }
+   } else if (ce) {
+    syncLiveWidgetChipsInPlace(ce, {
+     catalog: this._graphCatalog,
+     getWidgetState: id => this.getWidgetStateValue(id),
+     getRoomTimer: id => this.getRoomTimerValue(id),
+     getRoomContext: () => this.getRoomContextValue()
+    });
    }
    return;
   }
@@ -838,6 +1901,13 @@ export class EmergensNotes extends HTMLElement {
    }
    return;
   }
+  if (blk.kind === 'bullets') {
+   for (const it of blk.items || []) {
+    const txt = blkEl.querySelector(`[data-bul-edit-id="${escSel(it.id)}"]`);
+    if (txt && txt !== focused && txt.value !== safeCell(it.text)) txt.value = safeCell(it.text);
+   }
+   return;
+  }
   if (blk.kind === 'table' || blk.kind === 'data_source') {
    const headers = (blk.headers || []).map(safeCell);
    headers.forEach((h, ci) => {
@@ -847,8 +1917,12 @@ export class EmergensNotes extends HTMLElement {
    (blk.rows || []).forEach((r, ri) => {
     headers.forEach((_, ci) => {
      const inp = blkEl.querySelector(`[data-tbl-cell="${escSel(blk.id)}"][data-row="${ri}"][data-col="${ci}"]`);
-     const val = safeCell(r?.[ci]);
-     if (inp && inp !== focused && inp.value !== val) inp.value = val;
+     const raw = safeCell(r?.[ci]);
+     const val = humanizeNotesText(raw);
+     if (inp && inp !== focused) {
+      inp.dataset.rawVal = raw;
+      if (inp.value !== val) inp.value = val;
+     }
     });
    });
   }
@@ -915,17 +1989,18 @@ export class EmergensNotes extends HTMLElement {
   return ok;
  }
 
- sendOp(op, {skipHistory = false} = {}) {
+ sendOp(op, {skipHistory = false, fromLiveSync = false} = {}) {
   let preparedOp = op;
   if (op?.type === 'page:add' && !op.id) {
    preparedOp = {...op, id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
   } else if (op?.type === 'block:add' && !op.id) {
    preparedOp = {...op, id: `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
   }
+  const prevDoc = this.doc;
   const undoEntry = skipHistory ? null : this.buildUndoEntry(preparedOp);
   this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'notes', room: this.roomId, op: preparedOp?.type}}));
-  const next = applyNotesOp(this.doc, preparedOp, this.me || {id: 'local', name: 'Jag', role: 'admin'});
-  if (next !== this.doc) {
+  const next = applyNotesOp(prevDoc, preparedOp, this.me || {id: 'local', name: 'Jag', role: 'admin'});
+  if (next !== prevDoc) {
    this.doc = next;
    if (undoEntry) this.history?.push(undoEntry);
    if (!this.rt?.flushNow && this.saveState === 'saved') {
@@ -941,11 +2016,90 @@ export class EmergensNotes extends HTMLElement {
   });
   this.rt?.op?.(preparedOp);
   this.emitSourceUpdated();
-  if (preparedOp.type !== 'block:update' && preparedOp.type !== 'page:update' && preparedOp.type !== 'block:updateCheckItem') {
+  if (fromLiveSync && next !== prevDoc) {
+   if (preparedOp?.blockId) {
+    this._liveUpdatedBlockIds.add(preparedOp.blockId);
+    clearTimeout(this._livePulseTimer);
+    this._livePulseTimer = setTimeout(() => {
+     this._liveUpdatedBlockIds.clear();
+     this.shell?.querySelectorAll?.('.n-block.is-live-pulse')?.forEach(el => el.classList.remove('is-live-pulse'));
+    }, 700);
+   }
+   if (!this.isEditingFocusedElement()) {
+    this.render();
+   } else {
+    this.patchDomFromDoc(prevDoc, this.doc);
+    this.updateSaveUi();
+   }
+   return;
+  }
+  const shouldRenderBlockUpdate = preparedOp.type === 'block:update' && (preparedOp.kind !== undefined || preparedOp.liveRef !== undefined);
+  if (preparedOp.type === 'widget.update') {
+   if (!this.isEditingFocusedElement()) this.render();
+   else this.patchDomFromDoc(this.doc, this.doc);
+  } else if (
+   shouldRenderBlockUpdate ||
+   (preparedOp.type !== 'block:update' &&
+    preparedOp.type !== 'page:update' &&
+    preparedOp.type !== 'block:updateCheckItem' &&
+    preparedOp.type !== 'block:updateBulletItem')
+  ) {
    this.render();
   } else {
    this.updateSaveUi();
   }
+ }
+
+ onLiveSourceUpdated(_sourceRoomId, _sourceDoc) {
+  if (!this.doc) return;
+  const staleTokens = [];
+  for (const key of this.graphResolved.keys()) {
+   if (key.includes('ref:ark:') || key.startsWith('{{')) {
+    staleTokens.push(key);
+   }
+  }
+  if (staleTokens.length === 0) return;
+  for (const key of staleTokens) this.graphResolved.delete(key);
+  this._graphCatalog = null;
+  if (!this.isEditingFocusedElement()) {
+   this.render();
+  } else {
+   this.patchDomFromDoc(this.doc, this.doc);
+  }
+  void this.resolveGraphTokensAsync(staleTokens);
+ }
+
+ openLiveSourceForBlock(pageId, blockId) {
+  const page = this.doc?.pages?.[pageId];
+  const blk = page?.blocks?.find(b => b.id === blockId);
+  const lr = blk?.liveRef;
+  if (!lr?.sourceRoomId) return false;
+  const ev = new CustomEvent('studio-open-room', {
+   bubbles: true,
+   composed: true,
+   cancelable: true,
+   detail: {
+    roomId: lr.sourceRoomId,
+    tool: lr.sourceTool || 'notes',
+    label: lr.sourceTitle || '',
+    entityId: lr.sourceEntityId || ''
+   }
+  });
+  this.dispatchEvent(ev);
+  if (!ev.defaultPrevented) {
+   const label = [toolShortName(lr.sourceTool) || lr.sourceTool || 'Källa', lr.sourceTitle].filter(Boolean).join(' · ');
+   this.showToast(`Live-källa: ${label}`);
+  }
+  return true;
+ }
+
+ unlinkLiveBlock(pageId, blockId) {
+  const page = this.doc?.pages?.[pageId];
+  const blk = page?.blocks?.find(b => b.id === blockId);
+  if (!page || !blk?.liveRef || !canEditNotes(this.doc, this.me, page)) return false;
+  this.sendOp({type: 'block:update', pageId, blockId, liveRef: null});
+  this.showToast('Live-länk bortkopplad — blocket är nu statiskt');
+  return true;
  }
 
  showToast(msg) {
@@ -1009,17 +2163,29 @@ export class EmergensNotes extends HTMLElement {
   if (!page) return;
   const itemsPayload = block ? pageToTransferItems({...page, blocks: [block]}, this.roomId) : pageToTransferItems(page, this.roomId);
   const titleLabel = block ? `Block i ”${page.title || 'Anteckning'}”` : page.title || 'Anteckning';
+  const liveItems = block?.liveRef
+   ? [
+      {header: '⚡ Live-länk'},
+      {label: '⚡ Öppna live-källa', onSelect: () => this.openLiveSourceForBlock(page.id, block.id)},
+      {label: '🔓 Koppla loss live-länk (gör statisk)', onSelect: () => this.unlinkLiveBlock(page.id, block.id)},
+      {divider: true}
+     ]
+   : [];
   openContextMenu(this.root, {
    x,
    y,
    title: `Skicka: ${titleLabel}`,
    items: [
+    ...liveItems,
     {header: `Skicka till ${suiteName()}-flik`},
+    {label: 'Ark (kopia)', onSelect: () => this.emitTransfer('ark', itemsPayload, 'copy')},
+    {label: 'Ark (live-länk)', hint: 'live', onSelect: () => this.emitTransfer('ark', itemsPayload, 'live')},
     {label: 'Board (kopia)', onSelect: () => this.emitTransfer('whiteboard', itemsPayload, 'copy')},
     {label: 'Board (live-länk)', hint: 'live', onSelect: () => this.emitTransfer('whiteboard', itemsPayload, 'live')},
     {label: 'Mindmap (kopia)', onSelect: () => this.emitTransfer('mindmap', itemsPayload, 'copy')},
     {label: 'Mindmap (live-länk)', hint: 'live', onSelect: () => this.emitTransfer('mindmap', itemsPayload, 'live')},
     {label: 'Deck (slides)', onSelect: () => this.emitTransfer('deck', itemsPayload, 'copy')},
+    {label: 'Deck (live-länk)', hint: 'live', onSelect: () => this.emitTransfer('deck', itemsPayload, 'live')},
     {label: 'Pulse (ord)', onSelect: () => this.emitTransfer('pulse', itemsPayload, 'copy')}
    ]
   });
@@ -1152,24 +2318,72 @@ export class EmergensNotes extends HTMLElement {
   this.applySearchState();
   this.renderBlockPresence();
   if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
+  syncIdleFooter(this.shell, this, 'notes');
+  if (this.root) {
+   if (!this._liveTicker) {
+    this._liveTicker = attachLiveTokenTicker(this.root, {
+     getWidgetState: id => this.getWidgetStateValue(id),
+     getRoomTimer: id => this.getRoomTimerValue(id)
+    });
+   } else {
+    this._liveTicker.refresh();
+   }
+  }
  }
 
  renderKeepView(pages) {
-  const pinned = pages.filter(p => p.pinned);
-  const others = pages.filter(p => !p.pinned);
+  const sections = Object.values(this.doc.sections || {}).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const activeSec = this.activeKeepSectionId && this.doc.sections?.[this.activeKeepSectionId] ? this.activeKeepSectionId : '';
+  const scopedPages = activeSec ? pages.filter(p => p.sectionId === activeSec) : pages;
+  const pinned = scopedPages.filter(p => p.pinned);
+  const others = scopedPages.filter(p => !p.pinned);
   const canAdd = canAddNotes(this.doc, this.me);
 
   return `
    <div class="n-keep-wrap">
     ${
+     sections.length > 0
+      ? `
+     <div class="n-keep-sec-bar" role="tablist" aria-label="Sektioner">
+      <button type="button" class="n-chip ${activeSec === '' ? 'on' : ''}" data-keep-sec="">Alla sektioner (${pages.length})</button>
+      ${sections
+       .map(sec => {
+        const cnt = pages.filter(p => p.sectionId === sec.id).length;
+        return `<button type="button" class="n-chip ${activeSec === sec.id ? 'on' : ''}" data-keep-sec="${escHtml(sec.id)}"><span class="n-sec-dot" style="display:inline-block;margin-right:5px;background:${escHtml(sec.color || '#a5d8ff')}"></span>${escHtml(sec.title)} (${cnt})</button>`;
+       })
+       .join('')}
+      ${canAdd ? '<button type="button" class="n-chip" data-action="add-section" title="Skapa ny sektion">+ Ny sektion</button>' : ''}
+     </div>
+    `
+      : ''
+    }
+    ${
      canAdd
       ? `
      <form class="n-quick-capture" data-quick-form style="--note-color:${escHtml(this.quickColor)}">
       <input class="n-quick-title" name="title" type="text" placeholder="Titel (valfritt)">
-      <textarea class="n-quick-input" name="body" rows="2" placeholder="Skriv en snabb anteckning eller stödord… (# rubrik, [] checklista, eller Ctrl+Enter för nytt kort)"></textarea>
+      <div class="n-quick-input" data-quick-body contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Skriv en snabb anteckning… (/img för bildbank, @ för person, + checklista, * punktlista, eller klistra in bild)"></div>
+      ${
+       this.quickImages.length > 0
+        ? `<div class="n-quick-images" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px">
+         ${this.quickImages
+          .map(
+           (img, i) => `
+          <div style="position:relative;display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:2px;overflow:hidden;background:var(--surface)">
+           <img class="n-quick-img" src="${escHtml(img.url)}" alt="${escHtml(img.title || 'Bild')}" style="width:54px;height:42px;object-fit:cover;display:block;cursor:zoom-in">
+           <button type="button" data-qimg-rm="${i}" title="Ta bort bild" style="position:absolute;top:1px;right:1px;border:0;background:rgba(15,23,42,.82);color:#fff;width:16px;height:16px;font-size:11px;line-height:1;cursor:pointer;border-radius:2px">×</button>
+          </div>
+         `
+          )
+          .join('')}
+        </div>`
+        : ''
+      }
       <div class="n-quick-footer">
        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <input type="text" name="tags" placeholder="Taggar (t.ex. idé, beslut)" style="background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);padding:4px 8px;font-size:11.5px;width:170px">
+        <input type="text" name="tags" placeholder="Taggar (t.ex. idé, beslut)" style="background:var(--surface);border:1px solid var(--border);border-radius:2px;color:var(--text);padding:4px 8px;font-size:11.5px;width:170px">
+        <button type="button" class="n-btn" data-qimg-pick title="Lägg till eller ladda upp bild (/img)" style="padding:4px 8px;font-size:11.5px">🖼 Bild</button>
+        <input type="file" accept="image/*" data-qimg-file hidden>
         <div class="suite-swatches">
          ${getThemePalette(this.activeThemeId())
           .slice(0, 6)
@@ -1187,23 +2401,29 @@ export class EmergensNotes extends HTMLElement {
       : ''
     }
 
-    ${pinned.length > 0 ? `<div class="n-keep-section-label">📌 Fästa kort</div><div class="n-keep-grid">${pinned.map(p => this.renderKeepCard(p)).join('')}</div>` : ''}
+    ${pinned.length > 0 ? `<div class="n-keep-section-label"><span class="n-pin-ico">${PIN_SVG}</span><span>Fästa kort</span></div><div class="n-keep-grid">${pinned.map(p => this.renderKeepCard(p)).join('')}</div>` : ''}
     ${others.length > 0 ? `${pinned.length > 0 ? '<div class="n-keep-section-label">Anteckningar</div>' : ''}<div class="n-keep-grid">${others.map(p => this.renderKeepCard(p)).join('')}</div>` : ''}
-    ${pages.length === 0 ? `<div style="text-align:center;color:var(--muted);padding:40px">Inga anteckningar matchar filtret ännu. Skriv ovan för att börja!</div>` : ''}
+    ${scopedPages.length === 0 ? `<div style="text-align:center;color:var(--muted);padding:40px">Inga anteckningar matchar filtret ännu. Skriv ovan för att börja!</div>` : ''}
    </div>
   `;
  }
 
- renderKeepCard(page) {
-  const prog = getChecklistProgress(page);
-  const pct = prog.total > 0 ? Math.round((prog.done / prog.total) * 100) : 0;
-  const editable = canEditNotes(this.doc, this.me, page);
-
-  const previewHtml = (page.blocks || [])
+ renderKeepCardPreview(page, editable) {
+  return (page.blocks || [])
    .slice(0, 4)
    .map(b => {
-    if (b.kind === 'heading') return `<div style="font-weight:800;margin-bottom:3px">${escHtml(b.text)}</div>`;
-    if (b.kind === 'paragraph') return `<div style="white-space:pre-wrap;margin-bottom:4px">${escHtml(b.text)}</div>`;
+    const liveTag = b.liveRef ? '<span class="n-card-live-badge" title="⚡ Live-länkad">⚡ LIVE</span>' : '';
+    if (b.kind === 'heading') {
+     const txtHtml = this.renderRichNotesHtml(b.text);
+     return `<div data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(page.id)}" style="font-weight:800;margin-bottom:3px">${liveTag}${txtHtml}</div>`;
+    }
+    if (b.kind === 'paragraph') {
+     const txtHtml = safeCell(b.text) ? this.renderRichNotesHtml(b.text) : b.liveRef ? '<span style="opacity:0.5">—</span>' : '';
+     return `<div data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(page.id)}" style="white-space:pre-wrap;margin-bottom:4px">${b.liveRef ? `<div class="n-card-live-val">${liveTag}<span>${txtHtml}</span></div>` : txtHtml}</div>`;
+    }
+    if (b.kind === 'image' && b.imageUrl) {
+     return `<div class="n-card-img-wrap" data-stop-card><img class="n-card-img" src="${escHtml(b.imageUrl)}" alt="${escHtml(b.text || 'Bild')}" style="max-width:100%;max-height:96px;object-fit:cover;border-radius:2px;display:block;cursor:zoom-in"><button type="button" class="n-obj-copy-btn n-card-img-copy" data-copy-img-url="${escHtml(b.imageUrl)}" data-copy-img-title="${escHtml(b.text || page.title || 'Bild')}" data-stop-card title="Kopiera bild">⧉</button></div>`;
+    }
     if (b.kind === 'checklist') {
      return (b.items || [])
       .slice(0, 4)
@@ -1211,13 +2431,41 @@ export class EmergensNotes extends HTMLElement {
        it => `
       <label class="n-card-chk ${it.done ? 'done' : ''}" data-stop-card>
        <input type="checkbox" ${it.done ? 'checked' : ''} ${editable ? '' : 'disabled'} data-chk-page="${escHtml(page.id)}" data-chk-block="${escHtml(b.id)}" data-chk-id="${escHtml(it.id)}">
-       <span>${escHtml(it.text)}</span>
+       <span>${this.renderRichNotesHtml(it.text)}</span>
       </label>
      `
       )
       .join('');
     }
+    if (b.kind === 'bullets') {
+     return (b.items || [])
+      .slice(0, 4)
+      .map(
+       it => `
+      <div class="n-card-bul">
+       <span class="n-bul-dot" aria-hidden="true">•</span>
+       <span>${this.renderRichNotesHtml(it.text)}</span>
+      </div>
+     `
+      )
+      .join('');
+    }
     if (b.kind === 'table' || b.kind === 'data_source') {
+     if (b.liveRef) {
+      const headers = (b.headers || []).slice(0, 4);
+      const rows = (b.rows || []).slice(0, 4);
+      const srcLabel = [toolShortName(b.liveRef.sourceTool) || b.liveRef.sourceTool, b.liveRef.sourceTitle].filter(Boolean).join(' · ');
+      return `
+       <div class="n-card-live-table" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(page.id)}">
+        <div class="n-card-live-table-head"><span class="n-card-live-badge">⚡ LIVE</span><span>${escHtml(srcLabel || 'Tabell')}</span></div>
+        ${
+         headers.length > 0
+          ? `<table><thead><tr>${headers.map(h => `<th>${escHtml(humanizeNotesText(safeCell(h)))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${headers.map((_, ci) => `<td>${escHtml(humanizeNotesText(safeCell(r?.[ci])))}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+          : '<div style="font-size:11px;opacity:0.65">Tom tabell</div>'
+        }
+       </div>
+      `;
+     }
      return `<div style="font-size:11.5px;opacity:0.8">📊 Tabell (${(b.rows || []).length} rader × ${(b.headers || []).length} kol)</div>`;
     }
     if (b.kind === 'embed') {
@@ -1226,12 +2474,24 @@ export class EmergensNotes extends HTMLElement {
     return '';
    })
    .join('');
+ }
+
+ renderKeepCard(page) {
+  const prog = getChecklistProgress(page);
+  const pct = prog.total > 0 ? Math.round((prog.done / prog.total) * 100) : 0;
+  const editable = canEditNotes(this.doc, this.me, page);
+  const hasLive = (page.blocks || []).some(b => Boolean(b.liveRef));
+  const previewHtml = this.renderKeepCardPreview(page, editable);
 
   return `
-   <article class="n-card${this.selectedIds.has(page.id) ? ' selected' : ''}" draggable="true" data-card-id="${escHtml(page.id)}" style="--note-color:${escHtml(page.color || '#fff3a8')}">
+   <article class="n-card${this.selectedIds.has(page.id) ? ' selected' : ''}${hasLive ? ' has-live' : ''}" draggable="true" data-card-id="${escHtml(page.id)}" style="--note-color:${escHtml(page.color || '#fff3a8')}">
     <div class="n-card-head">
      <h4 class="n-card-title">${escHtml(page.title)}</h4>
-     <button type="button" class="n-card-pin ${page.pinned ? 'on' : ''}" data-pin="${escHtml(page.id)}" title="Fäst överst" data-stop-card>📌</button>
+     <div class="n-card-head-acts">
+      ${hasLive ? '<span class="n-card-live-badge" title="Innehåller live-länkat block">⚡ LIVE</span>' : ''}
+      <button type="button" class="n-obj-copy-btn" data-copy-card="${escHtml(page.id)}" title="Kopiera anteckning (till Urklippshistorik)" data-stop-card>⧉</button>
+      <button type="button" class="n-card-pin ${page.pinned ? 'on' : ''}" data-pin="${escHtml(page.id)}" title="${page.pinned ? 'Lossa kort' : 'Fäst överst'}" aria-pressed="${page.pinned ? 'true' : 'false'}" data-stop-card>${PIN_SVG}</button>
+     </div>
     </div>
     ${
      prog.total > 0
@@ -1263,23 +2523,45 @@ export class EmergensNotes extends HTMLElement {
   const secPages = filteredPages.filter(p => !activeSecId || p.sectionId === activeSecId);
   const activePage = this.doc.pages?.[this.doc.activePageId] || secPages[0] || filteredPages[0] || null;
   const canAdd = canAddNotes(this.doc, this.me);
+  const canEditSec = canEditNotes(this.doc, this.me);
   const editable = activePage ? canEditNotes(this.doc, this.me, activePage) : false;
 
   return `
    <aside class="n-sidebar">
     <div class="n-sec-hdr">
      <span>Sektioner</span>
-     ${canAdd ? '<button type="button" class="n-btn" style="padding:2px 7px;font-size:11px" data-action="add-section">+</button>' : ''}
+     ${canAdd ? '<button type="button" class="n-btn" style="padding:2px 7px;font-size:11px" data-action="add-section" title="Skapa ny sektion">+ Ny</button>' : ''}
     </div>
     <div class="n-sec-list">
      ${sections
-      .map(
-       s => `
-      <button type="button" class="n-nav-item ${s.id === activeSecId ? 'on' : ''}" data-select-sec="${escHtml(s.id)}">
-       <span style="display:flex;align-items:center;gap:7px"><span class="n-sec-dot" style="background:${escHtml(s.color || '#a5d8ff')}"></span>${escHtml(s.title)}</span>
-      </button>
-     `
-      )
+      .map(s => {
+       const count = filteredPages.filter(p => p.sectionId === s.id).length;
+       const isRenaming = this.editingSectionId === s.id;
+       if (isRenaming) {
+        return `
+       <div class="n-sec-row on">
+        <span class="n-sec-dot" style="background:${escHtml(s.color || '#a5d8ff')}"></span>
+        <input type="text" class="n-sec-rename-input" value="${escHtml(s.title)}" data-rename-sec-input="${escHtml(s.id)}" aria-label="Byt namn på sektion" data-no-ref-picker>
+       </div>
+      `;
+       }
+       return `
+      <div class="n-sec-row ${s.id === activeSecId ? 'on' : ''}">
+       <button type="button" class="n-nav-item ${s.id === activeSecId ? 'on' : ''}" data-select-sec="${escHtml(s.id)}" style="flex:1;min-width:0">
+        <span style="display:flex;align-items:center;gap:7px;min-width:0"><span class="n-sec-dot" style="background:${escHtml(s.color || '#a5d8ff')}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(s.title)}</span></span>
+        <span class="n-sec-count">${count}</span>
+       </button>
+       ${
+        canEditSec
+         ? `<span class="n-sec-actions">
+          <button type="button" class="n-sec-act-btn" data-rename-sec="${escHtml(s.id)}" title="Byt namn på sektion">✎</button>
+          ${this.isAdmin && sections.length > 1 ? `<button type="button" class="n-sec-act-btn danger" data-delete-sec="${escHtml(s.id)}" title="Ta bort sektion (sidor flyttas)">×</button>` : ''}
+         </span>`
+         : ''
+       }
+      </div>
+     `;
+      })
       .join('')}
     </div>
 
@@ -1292,7 +2574,7 @@ export class EmergensNotes extends HTMLElement {
       .map(
        p => `
       <button type="button" class="n-nav-item ${activePage?.id === p.id ? 'on' : ''}" data-select-page="${escHtml(p.id)}">
-       <span>${p.pinned ? '📌 ' : ''}${escHtml(p.title)}</span>
+       <span class="n-nav-label">${p.pinned ? `<span class="n-pin-ico">${PIN_SVG}</span>` : ''}${escHtml(p.title)}</span>
       </button>
      `
       )
@@ -1319,11 +2601,22 @@ export class EmergensNotes extends HTMLElement {
  }
 
  renderPageEditor(page, editable) {
+  const sections = Object.values(this.doc.sections || {}).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   return `
    <div class="n-editor n-editor-colored" style="--note-color:${escHtml(page.color || '#fff3a8')}">
     <div class="n-page-header">
-     <input class="n-page-title" type="text" value="${escHtml(page.title)}" data-page-title="${escHtml(page.id)}" ${editable ? '' : 'readonly'}>
+     <div class="n-page-title-row">
+      <input class="n-page-title" type="text" value="${escHtml(page.title)}" data-page-title="${escHtml(page.id)}" ${editable ? '' : 'readonly'}>
+      <button type="button" class="n-card-pin ${page.pinned ? 'on' : ''}" data-pin="${escHtml(page.id)}" title="${page.pinned ? 'Lossa kort' : 'Fäst överst'}" aria-pressed="${page.pinned ? 'true' : 'false'}">${PIN_SVG}</button>
+     </div>
      <div class="n-page-meta">
+      ${
+       sections.length > 0 && editable
+        ? `<select data-page-section="${escHtml(page.id)}" aria-label="Sektion för sida" style="background:var(--surface);border:1px solid var(--border);border-radius:999px;color:var(--text);padding:3px 9px;font-size:11px">
+          ${sections.map(sec => `<option value="${escHtml(sec.id)}" ${page.sectionId === sec.id ? 'selected' : ''}>📂 ${escHtml(sec.title)}</option>`).join('')}
+         </select>`
+        : ''
+      }
       <div class="suite-swatches">
        ${getThemePalette(this.activeThemeId())
         .slice(0, 7)
@@ -1352,6 +2645,7 @@ export class EmergensNotes extends HTMLElement {
       <button type="button" class="n-btn" data-add-blk="heading" data-page-id="${escHtml(page.id)}">+ Rubrik</button>
       <button type="button" class="n-btn" data-add-blk="paragraph" data-page-id="${escHtml(page.id)}">+ Text</button>
       <button type="button" class="n-btn" data-add-blk="checklist" data-page-id="${escHtml(page.id)}">+ Checklista</button>
+      <button type="button" class="n-btn" data-add-blk="bullets" data-page-id="${escHtml(page.id)}">• Punktlista</button>
       <button type="button" class="n-btn" data-add-blk="table" data-page-id="${escHtml(page.id)}">+ Tabell</button>
       <button type="button" class="n-btn" data-add-blk="data_source" data-page-id="${escHtml(page.id)}">+ Live Datakälla</button>
      </div>
@@ -1365,9 +2659,34 @@ export class EmergensNotes extends HTMLElement {
  renderBlock(pageId, b, editable) {
   let inner = '';
   if (b.kind === 'heading') {
-   inner = `<div class="n-ce ${b.level === 2 ? 'n-ce-h2' : 'n-ce-h1'}" contenteditable="${editable}" data-ce-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-placeholder="Rubrik…">${escHtml(b.text)}</div>`;
+   inner = `<div class="n-ce ${b.level === 2 ? 'n-ce-h2' : 'n-ce-h1'}" contenteditable="${editable}" data-ce-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-placeholder="Rubrik…">${this.renderRichNotesHtml(b.text)}</div>`;
   } else if (b.kind === 'paragraph') {
-   inner = `<div class="n-ce" contenteditable="${editable}" data-ce-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-placeholder="Skriv text eller '/' för kommandon…">${escHtml(b.text)}</div>`;
+   inner = `<div class="n-ce" contenteditable="${editable}" data-ce-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-placeholder="Skriv text, '+' checklista, '*' punktlista eller '@' / '/link' / '/data' / '/sum' / '/img'…">${this.renderRichNotesHtml(b.text)}</div>`;
+  } else if (b.kind === 'image' && b.imageUrl) {
+   const align = ['left', 'center', 'right'].includes(b.align) ? b.align : 'left';
+   const frameStyle = [b.w ? `width:${b.w}px` : ''].filter(Boolean).join(';');
+   const imgStyle = b.h ? `height:${b.h}px` : '';
+   const toolsHtml = `<div class="n-img-tools">
+    <button type="button" class="n-img-btn" data-copy-img="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Kopiera bild (⧉)">⧉</button>
+    <button type="button" class="n-img-btn" data-n-img-enlarge="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Förstora bild (klicka på bilden)">⤢</button>
+    ${
+     editable
+      ? `<button type="button" class="n-img-btn" data-n-img-step="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-delta="-60" title="Förminska">−</button>
+         <button type="button" class="n-img-btn" data-n-img-step="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-delta="60" title="Förstora stegvis">+</button>
+         <button type="button" class="n-img-btn${align === 'left' ? ' on' : ''}" data-n-img-align="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-align="left" title="Vänsterjustera">⇤</button>
+         <button type="button" class="n-img-btn${align === 'center' ? ' on' : ''}" data-n-img-align="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-align="center" title="Centrera">↔</button>
+         <button type="button" class="n-img-btn${align === 'right' ? ' on' : ''}" data-n-img-align="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-align="right" title="Högerjustera">⇥</button>`
+      : ''
+    }
+   </div>`;
+   inner = `<figure class="n-img-block align-${align}" style="margin:0">
+    <div class="n-img-frame${b.h ? ' has-custom-h' : ''}" data-n-img-frame="${escHtml(b.id)}"${frameStyle ? ` style="${frameStyle}"` : ''}>
+     ${toolsHtml}
+     <img class="n-img-el" data-n-img-enlarge="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" src="${escHtml(b.imageUrl)}" alt="${escHtml(b.text || 'Bild')}"${imgStyle ? ` style="${imgStyle}"` : ''}>
+     ${editable ? `<div class="n-img-resize" data-n-img-resize="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Dra för att ändra storlek (dubbelklick = återställ)"></div>` : ''}
+    </div>
+    ${b.text ? `<figcaption style="font-size:12px;color:var(--muted);margin-top:4px">${escHtml(b.text)}</figcaption>` : ''}
+   </figure>`;
   } else if (b.kind === 'checklist') {
    inner = `
     <div class="n-chk-list">
@@ -1376,8 +2695,8 @@ export class EmergensNotes extends HTMLElement {
        it => `
       <div class="n-chk-row ${it.done ? 'done' : ''}">
        <input type="checkbox" ${it.done ? 'checked' : ''} ${editable ? '' : 'disabled'} data-chk-page="${escHtml(pageId)}" data-chk-block="${escHtml(b.id)}" data-chk-id="${escHtml(it.id)}">
-       <input class="n-chk-text" type="text" placeholder="Skriv punkt (Enter = ny rad)…" value="${escHtml(safeCell(it.text))}" ${editable ? '' : 'readonly'} data-chk-edit-page="${escHtml(pageId)}" data-chk-edit-block="${escHtml(b.id)}" data-chk-edit-id="${escHtml(it.id)}">
-       <input class="n-chk-owner" type="text" placeholder="Ägare" value="${escHtml(safeCell(it.owner))}" ${editable ? '' : 'readonly'} data-chk-owner-page="${escHtml(pageId)}" data-chk-owner-block="${escHtml(b.id)}" data-chk-owner-id="${escHtml(it.id)}">
+       <input class="n-chk-text" type="text" placeholder="Skriv punkt (Enter = ny rad)…" value="${escHtml(humanizeNotesText(safeCell(it.text)))}" ${editable ? '' : 'readonly'} data-chk-edit-page="${escHtml(pageId)}" data-chk-edit-block="${escHtml(b.id)}" data-chk-edit-id="${escHtml(it.id)}">
+       <input class="n-chk-owner" type="text" placeholder="Ägare" value="${escHtml(humanizeNotesText(safeCell(it.owner)))}" ${editable ? '' : 'readonly'} data-chk-owner-page="${escHtml(pageId)}" data-chk-owner-block="${escHtml(b.id)}" data-chk-owner-id="${escHtml(it.id)}">
        ${editable && (b.items || []).length > 1 ? `<button type="button" class="n-chk-del" data-del-chk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-item-id="${escHtml(it.id)}" title="Ta bort rad">×</button>` : ''}
       </div>
      `
@@ -1395,10 +2714,36 @@ export class EmergensNotes extends HTMLElement {
      }
     </div>
    `;
+  } else if (b.kind === 'bullets') {
+   inner = `
+    <div class="n-bul-list">
+     ${(b.items || [])
+      .map(
+       it => `
+      <div class="n-bul-row">
+       <span class="n-bul-dot" aria-hidden="true">•</span>
+       <input class="n-bul-text" type="text" placeholder="Skriv punkt (Enter = ny rad)…" value="${escHtml(humanizeNotesText(safeCell(it.text)))}" ${editable ? '' : 'readonly'} data-bul-edit-page="${escHtml(pageId)}" data-bul-edit-block="${escHtml(b.id)}" data-bul-edit-id="${escHtml(it.id)}">
+       ${editable && (b.items || []).length > 1 ? `<button type="button" class="n-bul-del" data-del-bul="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-item-id="${escHtml(it.id)}" title="Ta bort rad">×</button>` : ''}
+      </div>
+     `
+      )
+      .join('')}
+     ${
+      editable && !b.liveRef
+       ? `
+      <div style="display:flex;gap:6px;margin-top:4px">
+       <button type="button" class="n-btn" style="padding:3px 8px;font-size:11px" data-add-bul="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">+ Rad</button>
+       <button type="button" class="n-btn" style="padding:3px 8px;font-size:11px" data-bul-to-chk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">→ Checklista</button>
+      </div>
+     `
+       : ''
+     }
+    </div>
+   `;
   } else if (b.kind === 'table' || b.kind === 'data_source') {
    const headers = (b.headers || []).map(safeCell);
    const rows = b.rows || [];
-   const canMutateTbl = editable && b.kind !== 'data_source';
+   const canMutateTbl = editable && b.kind !== 'data_source' && !b.liveRef;
    inner = `
     <div class="n-table-wrap">
      ${
@@ -1421,7 +2766,7 @@ export class EmergensNotes extends HTMLElement {
      }
      <table class="n-table">
       <thead><tr>${headers.map((h, ci) => `<th><div class="n-th-cell"><input type="text" value="${escHtml(h)}" ${canMutateTbl ? '' : 'readonly'} data-tbl-hdr="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-col="${ci}">${canMutateTbl && headers.length > 1 ? `<button type="button" class="n-tbl-del-btn" data-tbl-del-col="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-col="${ci}" title="Ta bort kolumn">×</button>` : ''}</div></th>`).join('')}${canMutateTbl ? '<th class="n-tbl-row-act"></th>' : ''}</tr></thead>
-      <tbody>${rows.map((r, ri) => `<tr>${headers.map((_, ci) => `<td><input type="text" value="${escHtml(safeCell(r?.[ci]))}" ${canMutateTbl ? '' : 'readonly'} data-tbl-cell="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-row="${ri}" data-col="${ci}"></td>`).join('')}${canMutateTbl ? `<td class="n-tbl-row-act">${rows.length > 1 ? `<button type="button" class="n-tbl-del-btn" data-tbl-del-row="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-row="${ri}" title="Ta bort rad">×</button>` : ''}</td>` : ''}</tr>`).join('')}${canMutateTbl ? `<tr class="n-tbl-ghost">${headers.map((_, ci) => `<td><input type="text" placeholder="${ci === 0 ? '+ Ny rad (Tab)…' : '…'}" data-tbl-ghost="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-col="${ci}"></td>`).join('')}<td class="n-tbl-row-act"></td></tr>` : ''}</tbody>
+      <tbody>${rows.map((r, ri) => `<tr>${headers.map((_, ci) => `<td><input type="text" value="${escHtml(humanizeNotesText(safeCell(r?.[ci])))}" data-raw-val="${escHtml(safeCell(r?.[ci]))}" ${canMutateTbl ? '' : 'readonly'} data-tbl-cell="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-row="${ri}" data-col="${ci}"></td>`).join('')}${canMutateTbl ? `<td class="n-tbl-row-act">${rows.length > 1 ? `<button type="button" class="n-tbl-del-btn" data-tbl-del-row="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-row="${ri}" title="Ta bort rad">×</button>` : ''}</td>` : ''}</tr>`).join('')}${canMutateTbl ? `<tr class="n-tbl-ghost">${headers.map((_, ci) => `<td><input type="text" placeholder="${ci === 0 ? '+ Ny rad (Tab)…' : '…'}" data-tbl-ghost="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-col="${ci}"></td>`).join('')}<td class="n-tbl-row-act"></td></tr>` : ''}</tbody>
      </table>
      ${
       canMutateTbl
@@ -1440,11 +2785,25 @@ export class EmergensNotes extends HTMLElement {
    inner = `<div style="font-size:12.5px;color:var(--muted)">🧩 Inbäddat Studio-kort: <strong>${escHtml(b.embedTool)}</strong> (${escHtml(b.embedRoomId)})</div>`;
   }
 
+  const liveSourceLabel = b.liveRef ? [toolShortName(b.liveRef.sourceTool) || b.liveRef.sourceTool, b.liveRef.sourceTitle].filter(Boolean).join(' · ') : '';
+  const liveBarHtml = b.liveRef
+   ? `<div class="n-live-bar" title="⚡ Live-länkat block — uppdateras automatiskt från källan">
+      <span class="n-live-bar-label">⚡ LIVE · <strong>${escHtml(liveSourceLabel || 'Källa')}</strong></span>
+      <span class="n-live-bar-acts">
+       <button type="button" class="n-live-bar-btn" data-live-jump-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">Öppna källa</button>
+       ${editable ? `<button type="button" class="n-live-bar-btn is-unlink" data-live-unlink-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Gör blocket statiskt">Koppla loss</button>` : ''}
+      </span>
+     </div>`
+   : '';
+
   return `
-   <div class="n-block${this.selectedBlockIds.has(b.id) ? ' selected' : ''}" draggable="${editable}" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">
+   <div class="n-block${this.selectedBlockIds.has(b.id) ? ' selected' : ''}${b.liveRef ? ' is-live' : ''}${b.liveRef && this._liveUpdatedBlockIds.has(b.id) ? ' is-live-pulse' : ''}" draggable="${editable}" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">
     ${editable ? `<span class="n-drag-handle" title="Dra för att sortera eller skicka till annan ${escHtml(suiteName())}-panel">⋮⋮</span>` : ''}
-    <div class="n-block-body">${inner}</div>
+    <div class="n-block-body">${liveBarHtml}${inner}</div>
     <div class="n-block-actions">
+     ${b.liveRef ? `<span class="n-live-pill" title="⚡ Live-länkad — uppdateras automatiskt">⚡ LIVE</span>` : ''}
+     <button type="button" class="n-obj-copy-btn" data-copy-block="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Kopiera fält/objekt (⧉)">⧉</button>
+     ${editable ? `<button type="button" class="n-btn" style="padding:3px 6px;font-size:11px" data-move-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-dir="-1" title="Flytta upp">↑</button><button type="button" class="n-btn" style="padding:3px 6px;font-size:11px" data-move-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-dir="1" title="Flytta ner">↓</button>` : ''}
      <button type="button" class="n-btn" style="padding:3px 6px;font-size:11px" data-send-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" data-target="deck" title="Skicka block till Deck">→ Deck</button>
      ${editable ? `<button type="button" class="n-btn" style="padding:3px 6px;font-size:11px" data-del-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Ta bort block">×</button>` : ''}
     </div>
@@ -1454,8 +2813,10 @@ export class EmergensNotes extends HTMLElement {
      <div class="n-slash-menu">
       <button type="button" data-slash-convert="heading" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">H1 Rubrik</button>
       <button type="button" data-slash-convert="checklist" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">☑ Checklista</button>
+      <button type="button" data-slash-convert="bullets" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">• Punktlista</button>
       <button type="button" data-slash-convert="table" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">📊 Tabell</button>
       <button type="button" data-slash-convert="data_source" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">⚡ Live Datakälla</button>
+      <button type="button" data-slash-finder data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">🔗 Länka rum / innehåll (/link)</button>
      </div>
     `
       : ''
@@ -1606,6 +2967,8 @@ export class EmergensNotes extends HTMLElement {
   });
 
   // Quick capture
+  this._detachQuickPicker?.();
+  this._detachQuickPicker = null;
   const qForm = s.querySelector('[data-quick-form]');
   if (qForm) {
    qForm.querySelectorAll('[data-qcolor]').forEach(sw => {
@@ -1615,22 +2978,103 @@ export class EmergensNotes extends HTMLElement {
      qForm.querySelectorAll('[data-qcolor]').forEach(x => x.classList.toggle('on', x === sw));
     });
    });
+   const quickBody = qForm.querySelector('[data-quick-body]');
+   const fileInp = qForm.querySelector('[data-qimg-file]');
+   const addQuickImageFile = async file => {
+    if (!file || !file.type?.startsWith('image/')) return;
+    const uploaded = await this.uploadWorkspaceImage(file);
+    if (uploaded?.url) {
+     this.quickImages.push({url: uploaded.url, title: uploaded.title || file.name || 'Bild'});
+     this.render();
+     return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+     if (typeof reader.result === 'string') {
+      this.quickImages.push({url: reader.result, title: file.name || 'Bild'});
+      this.render();
+     }
+    };
+    reader.readAsDataURL(file);
+   };
+   if (quickBody) {
+    this._detachQuickPicker = attachRefPicker(quickBody, {
+     server: this.server,
+     getHeaders: () => this.graphHeaders(),
+     shadowRoot: this.root,
+     enableSlash: true,
+     onOpenFinder: () => this.openFinder(),
+     onOpenView: view => {
+      this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}}));
+     },
+     onInsertImage: item => {
+      if (!item?.url) return;
+      this.quickImages.push({url: item.url, title: item.title || 'Bild'});
+      this.render();
+     },
+     onUploadImage: file => void addQuickImageFile(file)
+    });
+    quickBody.addEventListener('paste', e => {
+     const items = Array.from(e.clipboardData?.items || []);
+     const imgItem = items.find(it => it.type?.startsWith('image/'));
+     const imgFile = imgItem?.getAsFile?.();
+     if (imgFile) {
+      e.preventDefault();
+      void addQuickImageFile(imgFile);
+     }
+    });
+   }
+   qForm.querySelector('[data-qimg-pick]')?.addEventListener('click', () => {
+    fileInp?.click();
+   });
+   fileInp?.addEventListener('change', () => {
+    const file = fileInp.files?.[0];
+    if (file) void addQuickImageFile(file);
+    fileInp.value = '';
+   });
+   qForm.querySelectorAll('[data-qimg-rm]').forEach(btn => {
+    btn.addEventListener('click', () => {
+     const idx = Number(btn.dataset.qimgRm);
+     if (Number.isInteger(idx) && idx >= 0) {
+      this.quickImages.splice(idx, 1);
+      this.render();
+     }
+    });
+   });
    qForm.addEventListener('submit', e => {
     e.preventDefault();
     const title = qForm.elements.title.value.trim();
-    const body = qForm.elements.body.value.trim();
+    const body = quickBody ? serializeRichEditable(quickBody).trim() : '';
     const tags = qForm.elements.tags.value.split(/[,\s]+/).filter(Boolean);
-    if (!title && !body) return;
-    const blocks = textToBlocks(body);
+    if (!title && !body && this.quickImages.length === 0) return;
+    const blocks = body ? textToBlocks(body) : [];
+    for (const img of this.quickImages) {
+     blocks.push({
+      id: `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'image',
+      imageUrl: img.url,
+      text: img.title || 'Bild'
+     });
+    }
+    this.quickImages = [];
+    if (quickBody) quickBody.innerHTML = '';
+    qForm.reset();
     this.sendOp({
      type: 'page:add',
      title: title || body.split(/\r?\n/)[0].slice(0, 40) || 'Snabbanteckning',
+     sectionId: this.activeKeepSectionId || undefined,
      color: this.quickColor,
      tags,
      blocks
     });
+    const blurAfter = Boolean(this._blurAfterQuickSubmit);
+    this._blurAfterQuickSubmit = false;
     requestAnimationFrame(() => {
-     this.root.querySelector('[data-quick-form] textarea[name="body"]')?.focus();
+     if (blurAfter) {
+      this.shell?.focus({preventScroll: true});
+     } else {
+      this.root.querySelector('[data-quick-form] [data-quick-body]')?.focus();
+     }
     });
    });
   }
@@ -1641,6 +3085,24 @@ export class EmergensNotes extends HTMLElement {
   });
   s.querySelectorAll('[data-card-id]').forEach(card => {
    card.addEventListener('click', e => {
+    if (e.target.closest('.c-chip, .c-hover-card')) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+     if (e.target.closest('button, a[href], input, textarea, select')) return;
+     const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+     if (selText.trim()) return;
+     e.preventDefault();
+     e.stopPropagation();
+     const id = card.dataset.cardId;
+     const targetPages =
+      this.selectedIds.has(id) && this.selectedIds.size > 1
+       ? [...this.selectedIds].map(pid => this.doc.pages?.[pid]).filter(Boolean)
+       : [this.doc.pages?.[id]].filter(Boolean);
+     if (targetPages.length) {
+      void this.copyNotesObject({pages: targetPages});
+      flashCopiedElement(card);
+     }
+     return;
+    }
     if (e.shiftKey) {
      e.preventDefault();
      e.stopPropagation();
@@ -1680,7 +3142,7 @@ export class EmergensNotes extends HTMLElement {
    });
   });
 
-  // Checkboxes
+  // Checkboxes (global bind on render)
   s.querySelectorAll('[data-chk-id]').forEach(cb => {
    cb.addEventListener('change', () => {
     this.sendOp({type: 'block:toggleCheck', pageId: cb.dataset.chkPage, blockId: cb.dataset.chkBlock, itemId: cb.dataset.chkId});
@@ -1689,6 +3151,9 @@ export class EmergensNotes extends HTMLElement {
   s.querySelectorAll('[data-chk-edit-id]').forEach(inp => {
    const key = `chk:${inp.dataset.chkEditId}`;
    inp.addEventListener('input', () => {
+    if (this._lastAutoConverted?.blockId === inp.dataset.chkEditBlock) {
+     this._lastAutoConverted = null;
+    }
     this.scheduleTextOp(key, {
      type: 'block:updateCheckItem',
      pageId: inp.dataset.chkEditPage,
@@ -1701,6 +3166,9 @@ export class EmergensNotes extends HTMLElement {
     if (e.key === 'Enter' && !e.shiftKey) {
      e.preventDefault();
      e.stopPropagation();
+     if (this._lastAutoConverted?.blockId === inp.dataset.chkEditBlock) {
+      this._lastAutoConverted = null;
+     }
      this.flushTextOps(key);
      const newItemId = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
      this.sendOp({
@@ -1717,26 +3185,47 @@ export class EmergensNotes extends HTMLElement {
      });
      return;
     }
-    if (e.key === 'Backspace' && inp.value === '') {
-     const page = this.doc.pages?.[inp.dataset.chkEditPage];
-     const blk = page?.blocks?.find(b => b.id === inp.dataset.chkEditBlock);
-     const list = blk?.items || [];
-     if (list.length <= 1) return;
-     e.preventDefault();
-     e.stopPropagation();
-     const idx = list.findIndex(it => it.id === inp.dataset.chkEditId);
-     const focusTargetId = list[Math.max(0, idx - 1)]?.id;
-     this.flushTextOps(key);
-     this.sendOp({
-      type: 'block:deleteCheckItem',
-      pageId: inp.dataset.chkEditPage,
-      blockId: inp.dataset.chkEditBlock,
-      itemId: inp.dataset.chkEditId
+    if (e.key === 'Backspace') {
+     const pageId = inp.dataset.chkEditPage;
+     const blockId = inp.dataset.chkEditBlock;
+     const itemId = inp.dataset.chkEditId;
+     const page = this.doc.pages?.[pageId];
+     const blk = page?.blocks?.find(b => b.id === blockId);
+     const act = resolveListBackspaceAction({
+      items: blk?.items || [],
+      itemId,
+      value: inp.value,
+      selectionStart: inp.selectionStart ?? inp.value.length,
+      selectionEnd: inp.selectionEnd ?? inp.value.length,
+      lastAutoConverted: this._lastAutoConverted,
+      pageId,
+      blockId
      });
-     requestAnimationFrame(() => {
-      const prevEl = focusTargetId ? this.root.querySelector(`[data-chk-edit-id="${focusTargetId}"]`) : null;
-      prevEl?.focus();
-     });
+     if (act.action === 'revert-to-paragraph') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushTextOps(key);
+      this.revertListBlockToParagraph({pageId, blockId, itemId, currentValue: inp.value, act});
+      return;
+     }
+     if (act.action === 'delete-item') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushTextOps(key);
+      this.sendOp({
+       type: 'block:deleteCheckItem',
+       pageId,
+       blockId,
+       itemId
+      });
+      requestAnimationFrame(() => {
+       const prevEl = act.focusItemId ? this.root.querySelector(`[data-chk-edit-id="${act.focusItemId}"]`) : null;
+       prevEl?.focus();
+       if (prevEl && typeof prevEl.setSelectionRange === 'function') {
+        prevEl.setSelectionRange(prevEl.value.length, prevEl.value.length);
+       }
+      });
+     }
     }
    });
    inp.addEventListener('paste', e => {
@@ -1797,6 +3286,14 @@ export class EmergensNotes extends HTMLElement {
    inp.addEventListener('blur', () => this.flushTextOps(key));
   });
 
+  // Keep section filter pills
+  s.querySelectorAll('[data-keep-sec]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    this.activeKeepSectionId = btn.dataset.keepSec || '';
+    this.render();
+   });
+  });
+
   // Notebook nav
   s.querySelectorAll('[data-select-sec]').forEach(btn => {
    btn.addEventListener('click', () => {
@@ -1804,6 +3301,12 @@ export class EmergensNotes extends HTMLElement {
     const first = Object.values(this.doc.pages || {}).find(p => !p.archived && p.sectionId === btn.dataset.selectSec);
     if (first) this.doc.activePageId = first.id;
     saveViewState(this.roomId, {activeSectionId: this.doc.activeSectionId, activePageId: this.doc.activePageId});
+    this.render();
+   });
+   btn.addEventListener('dblclick', e => {
+    if (!canEditNotes(this.doc, this.me)) return;
+    e.preventDefault();
+    this.editingSectionId = btn.dataset.selectSec;
     this.render();
    });
   });
@@ -1814,12 +3317,77 @@ export class EmergensNotes extends HTMLElement {
     this.render();
    });
   });
-  s.querySelector('[data-action="add-section"]')?.addEventListener('click', () => {
-   this.sendOp({type: 'section:add', title: `Sektion ${Object.keys(this.doc.sections || {}).length + 1}`});
+  s.querySelectorAll('[data-action="add-section"]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const secId = `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const pageId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const nextNum = Object.keys(this.doc.sections || {}).length + 1;
+    this.sendOp({type: 'section:add', id: secId, title: `Sektion ${nextNum}`});
+    this.sendOp({type: 'page:add', id: pageId, title: 'Ny sida', sectionId: secId});
+    this.activeKeepSectionId = secId;
+    this.editingSectionId = secId;
+    if ((this.doc.viewMode || 'keep') === 'notebook') {
+     this.render();
+    } else {
+     this.sendOp({type: 'note:setViewMode', viewMode: 'notebook'});
+    }
+   });
   });
-  s.querySelector('[data-action="add-page"]')?.addEventListener('click', () => {
-   const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-   this.sendOp({type: 'page:add', id, title: 'Ny sida', sectionId: this.doc.activeSectionId});
+  s.querySelectorAll('[data-rename-sec]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.editingSectionId = btn.dataset.renameSec;
+    this.render();
+   });
+  });
+  s.querySelectorAll('[data-delete-sec]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const secId = btn.dataset.deleteSec;
+    if (this.activeKeepSectionId === secId) this.activeKeepSectionId = '';
+    this.sendOp({type: 'section:delete', sectionId: secId});
+   });
+  });
+  const secRenameInput = s.querySelector('[data-rename-sec-input]');
+  if (secRenameInput) {
+   requestAnimationFrame(() => {
+    secRenameInput.focus();
+    secRenameInput.select?.();
+   });
+   const commitRename = () => {
+    const nextTitle = secRenameInput.value.trim();
+    const secId = secRenameInput.dataset.renameSecInput;
+    this.editingSectionId = null;
+    if (nextTitle) {
+     this.sendOp({type: 'section:update', sectionId: secId, title: nextTitle});
+    } else {
+     this.render();
+    }
+   };
+   secRenameInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+     e.preventDefault();
+     commitRename();
+     this.shell?.focus({preventScroll: true});
+    } else if (e.key === 'Escape') {
+     e.preventDefault();
+     this.editingSectionId = null;
+     this.render();
+     this.shell?.focus({preventScroll: true});
+    }
+   });
+   secRenameInput.addEventListener('blur', commitRename);
+  }
+  s.querySelector('[data-page-section]')?.addEventListener('change', e => {
+   const secId = e.target.value;
+   this.doc.activeSectionId = secId;
+   this.sendOp({type: 'page:update', pageId: e.target.dataset.pageSection, sectionId: secId});
+  });
+  s.querySelectorAll('[data-action="add-page"]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    this.sendOp({type: 'page:add', id, title: 'Ny sida', sectionId: this.doc.activeSectionId});
+   });
   });
   s.querySelector('[data-compact-page]')?.addEventListener('change', e => {
    const pageId = e.target.value;
@@ -1866,6 +3434,7 @@ export class EmergensNotes extends HTMLElement {
 
   // Block inline edit + slash commands
   this.bindEventsForContainer(s);
+  this.bindBlockLiveAndListEvents(s);
 
   s.querySelectorAll('[data-slash-convert]').forEach(btn => {
    btn.addEventListener('click', () => {
@@ -1873,6 +3442,14 @@ export class EmergensNotes extends HTMLElement {
     this.slashBlockId = null;
     this.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.blkId, kind, text: ''});
     this.render();
+   });
+  });
+  s.querySelectorAll('[data-slash-finder]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    this.slashBlockId = null;
+    this.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.blkId, text: ''});
+    this.render();
+    this.openFinder();
    });
   });
 
@@ -1888,8 +3465,178 @@ export class EmergensNotes extends HTMLElement {
     this.sendOp({type: 'block:delete', pageId: btn.dataset.pageId, blockId: btn.dataset.delBlk});
    });
   });
-  s.querySelectorAll('[data-blk-id]').forEach(blkEl => {
+  s.querySelectorAll('[data-move-blk]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const pageId = btn.dataset.pageId;
+    const blockId = btn.dataset.moveBlk;
+    const dir = Number(btn.dataset.dir) || 0;
+    const page = this.doc?.pages?.[pageId];
+    const blocks = page?.blocks || [];
+    const curIdx = blocks.findIndex(b => b.id === blockId);
+    if (curIdx < 0 || !dir) return;
+    const targetIdx = Math.max(0, Math.min(blocks.length - 1, curIdx + dir));
+    if (targetIdx !== curIdx) {
+     this.sendOp({type: 'block:move', pageId, blockId, targetIndex: targetIdx});
+    }
+   });
+  });
+  s.querySelectorAll('[data-copy-card]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const page = this.doc?.pages?.[btn.dataset.copyCard];
+    if (page) void this.copyNotesObject({page});
+   });
+  });
+  s.querySelectorAll('[data-copy-block]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const page = this.doc?.pages?.[btn.dataset.pageId];
+    const blk = page?.blocks?.find(b => b.id === btn.dataset.copyBlock);
+    if (page && blk) void this.copyNotesObject({page, block: blk});
+   });
+  });
+  s.querySelectorAll('[data-copy-img]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const page = this.doc?.pages?.[btn.dataset.pageId];
+    const blk = page?.blocks?.find(b => b.id === btn.dataset.copyImg);
+    if (blk?.imageUrl) {
+     void this.copyNotesObject({page, block: blk, imageOnly: true});
+    }
+   });
+  });
+  s.querySelectorAll('[data-copy-img-url]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const url = btn.dataset.copyImgUrl;
+    const title = btn.dataset.copyImgTitle || 'Bild';
+    if (!url) return;
+    void navigator.clipboard?.writeText?.(url);
+    pushClipboardEntry({
+     kind: 'image',
+     sourceTool: 'notes',
+     sourceTitle: title,
+     preview: title,
+     plainText: url,
+     imageUrl: url,
+     payload: {kind: 'image', imageUrl: url, text: title}
+    });
+    this.showToast(`Kopierade bild "${title}" ✓`);
+   });
+  });
+  s.querySelectorAll('[data-n-img-enlarge]').forEach(el => {
+   el.addEventListener('click', e => {
+    e.stopPropagation();
+    const page = this.doc?.pages?.[el.dataset.pageId];
+    const blk = page?.blocks?.find(b => b.id === el.dataset.nImgEnlarge);
+    if (blk?.imageUrl) {
+     openMediaViewer(this.root, {src: blk.imageUrl, title: blk.text || page?.title || 'Bild', caption: blk.text || ''});
+    }
+   });
+  });
+  s.querySelectorAll('[data-n-img-align]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.nImgAlign, align: btn.dataset.align});
+   });
+  });
+  s.querySelectorAll('[data-n-img-step]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const pageId = btn.dataset.pageId;
+    const blockId = btn.dataset.nImgStep;
+    const delta = Number(btn.dataset.delta) || 0;
+    const page = this.doc?.pages?.[pageId];
+    const blk = page?.blocks?.find(b => b.id === blockId);
+    const frame = btn.closest('.n-img-frame');
+    const curW = Math.round(blk?.w || frame?.getBoundingClientRect?.().width || 360);
+    const curH = Math.round(blk?.h || frame?.querySelector('.n-img-el')?.getBoundingClientRect?.().height || 240);
+    const nextW = Math.max(120, Math.min(1200, curW + delta));
+    const nextH = blk?.h ? Math.max(80, Math.min(900, Math.round(curH * (nextW / Math.max(1, curW))))) : undefined;
+    this.sendOp({type: 'block:update', pageId, blockId, w: nextW, ...(nextH !== undefined ? {h: nextH} : {})});
+   });
+  });
+  s.querySelectorAll('[data-n-img-resize]').forEach(handle => {
+   const blockId = handle.dataset.nImgResize;
+   const pageId = handle.dataset.pageId;
+   const frame = handle.closest('.n-img-frame');
+   const blkEl = handle.closest('[data-blk-id]');
+   if (!frame) return;
+   handle.addEventListener('dblclick', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.sendOp({type: 'block:update', pageId, blockId, w: null, h: null});
+   });
+   handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    const imgEl = frame.querySelector('.n-img-el');
+    const startW = Math.round(frame.getBoundingClientRect().width || 320);
+    const startH = Math.round(imgEl?.getBoundingClientRect?.().height || frame.getBoundingClientRect().height || 200);
+    const wasDraggable = blkEl?.getAttribute?.('draggable');
+    if (blkEl) blkEl.draggable = false;
+    frame.classList.add('is-resizing', 'has-custom-h');
+    startCornerResize({
+     event: e,
+     startW,
+     startH,
+     minW: 120,
+     maxW: 1200,
+     minH: 80,
+     maxH: 900,
+     lockAspect: true,
+     onPreview: ({w, h}) => {
+      frame.style.width = `${w}px`;
+      if (imgEl) imgEl.style.height = `${h}px`;
+     },
+     onCommit: ({w, h, changed}) => {
+      frame.classList.remove('is-resizing');
+      if (blkEl && wasDraggable !== null && wasDraggable !== undefined) {
+       blkEl.setAttribute('draggable', wasDraggable);
+      }
+      if (changed) {
+       this.sendOp({type: 'block:update', pageId, blockId, w, h});
+      }
+     }
+    });
+   });
+  });
+  s.querySelectorAll('.n-quick-img').forEach(img => {
+   img.addEventListener('click', e => {
+    e.stopPropagation();
+    const src = img.getAttribute('src') || img.src;
+    if (src) openMediaViewer(this.root, {src, title: img.alt || 'Bild'});
+   });
+  });
+  s.querySelectorAll('.n-card-img').forEach(img => {
+   img.addEventListener('dblclick', e => {
+    e.stopPropagation();
+    const src = img.getAttribute('src') || img.src;
+    if (src) openMediaViewer(this.root, {src, title: img.alt || 'Bild'});
+   });
+  });
+  s.querySelectorAll('.n-block[data-blk-id]').forEach(blkEl => {
    blkEl.addEventListener('click', e => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+     if (e.target.closest('button, a[href], input[type="checkbox"], select')) return;
+     const inpEl = e.target.closest('input, textarea');
+     if (inpEl && inpEl.selectionStart !== inpEl.selectionEnd) return;
+     const selText = this.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+     if (selText.trim()) return;
+     e.preventDefault();
+     e.stopPropagation();
+     const page = this.doc?.pages?.[blkEl.dataset.pageId];
+     const blkId = blkEl.dataset.blkId;
+     const targetBlocks =
+      this.selectedBlockIds.has(blkId) && this.selectedBlockIds.size > 1
+       ? (page?.blocks || []).filter(b => this.selectedBlockIds.has(b.id))
+       : [page?.blocks?.find(b => b.id === blkId)].filter(Boolean);
+     if (page && targetBlocks.length) {
+      void this.copyNotesObject({page, blocks: targetBlocks});
+      flashCopiedElement(blkEl);
+     }
+     return;
+    }
     if (e.shiftKey && !e.target.closest('input, textarea, select, [contenteditable]')) {
      e.preventDefault();
      e.stopPropagation();
@@ -1929,6 +3676,35 @@ export class EmergensNotes extends HTMLElement {
     if (page) this.openSendContextMenu(e.clientX, e.clientY, {page, block: blk});
    });
   });
+
+  // Double-click empty area creates default paragraph block (Notebook) or new card (Keep)
+  const mainEl = s.querySelector('.n-main');
+  if (mainEl) {
+   mainEl.addEventListener('dblclick', e => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !this.doc) return;
+    if (
+     target.closest(
+      'button, input, textarea, select, label, a, [contenteditable], .n-block, .n-card, [data-quick-form], .n-page-header, .n-add-block-bar, .n-compact-nav, .n-sidebar, .n-keep-sec-bar, .n-keep-section-label, .n-modal-backdrop, .n-modal'
+     )
+    ) {
+     return;
+    }
+    if ((this.doc.viewMode || 'keep') === 'notebook') {
+     const page = this.doc.pages?.[this.doc.activePageId];
+     if (!page || !canEditNotes(this.doc, this.me, page)) return;
+     const newId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+     this.sendOp({type: 'block:add', pageId: page.id, id: newId, kind: 'paragraph', text: ''});
+     requestAnimationFrame(() => {
+      this.root.querySelector(`[data-ce-blk="${newId}"]`)?.focus();
+     });
+     return;
+    }
+    if (canAddNotes(this.doc, this.me)) {
+     this.createQuickNewPage();
+    }
+   });
+  }
 
   // Smart clipboard paste inside active Notebook page (creates checklist/table block even if a table already exists)
   const editorEl = s.querySelector('.n-editor');
@@ -2002,10 +3778,15 @@ export class EmergensNotes extends HTMLElement {
   });
   s.querySelectorAll('[data-tbl-cell]').forEach(inp => {
    const key = `tblCell:${inp.dataset.tblCell}`;
+   const resolveCellSaveValue = () => {
+    const raw = inp.dataset.rawVal ?? '';
+    return raw && inp.value === humanizeNotesText(raw) ? raw : inp.value;
+   };
    inp.addEventListener('input', () => {
     const page = this.doc.pages?.[inp.dataset.pageId];
     const blk = page?.blocks?.find(b => b.id === inp.dataset.tblCell);
     if (!blk) return;
+    inp.dataset.rawVal = inp.value;
     const rows = (blk.rows || []).map(r => r.map(safeCell));
     rows[Number(inp.dataset.row)][Number(inp.dataset.col)] = inp.value;
     this.scheduleTextOp(key, {type: 'block:update', pageId: inp.dataset.pageId, blockId: blk.id, rows});
@@ -2021,7 +3802,7 @@ export class EmergensNotes extends HTMLElement {
     if (e.key === 'Tab' && !e.shiftKey && ri === rows.length - 1 && ci === headers.length - 1) {
      e.preventDefault();
      e.stopPropagation();
-     rows[ri][ci] = inp.value;
+     rows[ri][ci] = resolveCellSaveValue();
      rows.push(headers.map(() => ''));
      this.flushTextOps(key);
      this.sendOp({type: 'block:update', pageId: inp.dataset.pageId, blockId: blk.id, rows});
@@ -2030,7 +3811,7 @@ export class EmergensNotes extends HTMLElement {
     } else if (e.key === 'Enter' && !e.shiftKey) {
      e.preventDefault();
      e.stopPropagation();
-     rows[ri][ci] = inp.value;
+     rows[ri][ci] = resolveCellSaveValue();
      this.flushTextOps(key);
      if (ri + 1 >= rows.length) {
       rows.push(headers.map(() => ''));
@@ -2310,6 +4091,24 @@ export class EmergensNotes extends HTMLElement {
    wrap.innerHTML = '';
    return;
   }
+  const catalog = this._graphCatalog;
+  const blockHasPersonChips = blk =>
+   Boolean(blk && (textHasPersonChips(blk.text, {catalog}) || (Array.isArray(blk.items) && blk.items.some(it => textHasPersonChips(it?.text, {catalog})))));
+  let hasPersonChips = false;
+  if (viewMode === 'keep') {
+   hasPersonChips = ids.some(pid => {
+    const p = this.doc?.pages?.[pid];
+    return p && canEditNotes(this.doc, this.me, p) && (p.blocks || []).some(blockHasPersonChips);
+   });
+  } else {
+   const activePage = this.doc?.pages?.[this.doc?.activePageId];
+   if (activePage && canEditNotes(this.doc, this.me, activePage)) {
+    hasPersonChips = ids.some(bid => blockHasPersonChips((activePage.blocks || []).find(b => b.id === bid)));
+   }
+  }
+  const personSelectHtml = hasPersonChips
+   ? `<select class="suite-bulk-btn" data-bulk-person-view aria-label="Byt visningsläge på personer" title="Byt visningsläge för alla personer i markerade objekt"><option value="">Personer: @Handle ▾</option>${PERSON_CHIP_VIEWS.map(v => `<option value="${v}">${escHtml(PERSON_CHIP_VIEW_LABELS[v])}</option>`).join('')}</select>`
+   : '';
   const actions = [
    {id: 'to-board', label: '-> Board', title: 'Skicka markerade till Board'},
    {id: 'to-deck', label: '-> Deck', title: 'Skicka markerade till Deck'},
@@ -2321,7 +4120,50 @@ export class EmergensNotes extends HTMLElement {
    unitLabel: viewMode === 'keep' ? 'kort markerade' : 'block markerade',
    palette: viewMode === 'keep' ? getThemePalette(this.activeThemeId()) : [],
    actions
-  })}</div>`;
+  })}${personSelectHtml}</div>`;
+  wrap.onchange = e => {
+   const sel = e.target.closest('[data-bulk-person-view]');
+   if (!sel) return;
+   e.stopPropagation();
+   const nextView = sel.value;
+   sel.value = '';
+   if (!nextView) return;
+   const targetPages =
+    viewMode === 'keep'
+     ? ids.map(pid => this.doc?.pages?.[pid]).filter(p => p && canEditNotes(this.doc, this.me, p))
+     : [this.doc?.pages?.[this.doc?.activePageId]].filter(p => p && canEditNotes(this.doc, this.me, p));
+   const ops = [];
+   for (const page of targetPages) {
+    const blocks = viewMode === 'keep' ? page.blocks || [] : (page.blocks || []).filter(b => ids.includes(b.id));
+    for (const blk of blocks) {
+     if (typeof blk.text === 'string' && blk.text) {
+      const nextText = rewritePersonViewsInText(blk.text, nextView, {catalog});
+      if (nextText !== blk.text) ops.push({type: 'block:update', pageId: page.id, blockId: blk.id, text: nextText});
+     }
+     for (const it of blk.items || []) {
+      if (typeof it?.text === 'string' && it.text) {
+       const nextItText = rewritePersonViewsInText(it.text, nextView, {catalog});
+       if (nextItText !== it.text) {
+        ops.push({
+         type: blk.kind === 'bullets' ? 'block:updateBulletItem' : 'block:updateCheckItem',
+         pageId: page.id,
+         blockId: blk.id,
+         itemId: it.id,
+         text: nextItText
+        });
+       }
+      }
+     }
+    }
+   }
+   if (!ops.length) return;
+   if (typeof this.rt?.batch === 'function') {
+    void this.rt.batch(ops, {label: 'Byt visningsläge på personer'});
+   } else {
+    for (const op of ops) this.sendOp(op);
+    this.render();
+   }
+  };
   wrap.onclick = e => {
    e.stopPropagation();
    const color = e.target.closest('[data-bulk-color]')?.dataset.bulkColor;
@@ -2366,6 +4208,228 @@ export class EmergensNotes extends HTMLElement {
   };
  }
 
+ getSuppressedTriggersForBlock(blockId) {
+  const prefix = `${blockId}:`;
+  const out = new Set();
+  for (const key of this._suppressedAutoListBlocks || []) {
+   if (key.startsWith(prefix)) out.add(key.slice(prefix.length));
+  }
+  return out;
+ }
+
+ clearSuppressedTriggersForBlock(blockId) {
+  const prefix = `${blockId}:`;
+  for (const key of [...(this._suppressedAutoListBlocks || [])]) {
+   if (key.startsWith(prefix)) this._suppressedAutoListBlocks.delete(key);
+  }
+ }
+
+ revertListBlockToParagraph({pageId, blockId, itemId, currentValue = '', act = null}) {
+  const page = this.doc?.pages?.[pageId];
+  const blk = page?.blocks?.find(b => b.id === blockId);
+  if (!blk) return false;
+  const resolved =
+   act ||
+   resolveListBackspaceAction({
+    items: blk.items || [],
+    itemId,
+    value: currentValue,
+    selectionStart: 0,
+    selectionEnd: 0,
+    lastAutoConverted: this._lastAutoConverted,
+    pageId,
+    blockId
+   });
+  if (resolved.action !== 'revert-to-paragraph') return false;
+  this._lastAutoConverted = null;
+  if (resolved.suppressTrigger) {
+   this._suppressedAutoListBlocks.add(`${blockId}:${resolved.suppressTrigger}`);
+  }
+  this.textSync?.clear?.();
+  this._crdtMap.delete(`${pageId}:${blockId}`);
+  this.sendOp({type: 'block:update', pageId, blockId, kind: 'paragraph', text: resolved.text});
+  requestAnimationFrame(() => {
+   const ce = this.root.querySelector(`[data-ce-blk="${blockId}"][data-page-id="${pageId}"]`);
+   if (!ce) return;
+   ce.focus();
+   try {
+    const sel = this.root?.getSelection?.() || globalThis.getSelection?.();
+    const range = document.createRange();
+    range.selectNodeContents(ce);
+    range.collapse(!resolved.caretAtEnd);
+    sel?.removeAllRanges?.();
+    sel?.addRange?.(range);
+   } catch {
+    // ignore selection errors
+   }
+  });
+  return true;
+ }
+
+ bindBlockLiveAndListEvents(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-live-jump-blk]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.openLiveSourceForBlock(btn.dataset.pageId, btn.dataset.liveJumpBlk);
+   });
+  });
+  container.querySelectorAll('[data-live-unlink-blk]').forEach(btn => {
+   btn.addEventListener('click', e => {
+    e.stopPropagation();
+    this.unlinkLiveBlock(btn.dataset.pageId, btn.dataset.liveUnlinkBlk);
+   });
+  });
+
+  // Punktlistor (bullets)
+  container.querySelectorAll('[data-bul-edit-id]').forEach(inp => {
+   const key = `bul:${inp.dataset.bulEditId}`;
+   const pageId = inp.dataset.bulEditPage;
+   const blockId = inp.dataset.bulEditBlock;
+   const itemId = inp.dataset.bulEditId;
+   inp.addEventListener('input', () => {
+    if (this._lastAutoConverted?.blockId === blockId) {
+     this._lastAutoConverted = null;
+    }
+    this.scheduleTextOp(key, {
+     type: 'block:updateBulletItem',
+     pageId,
+     blockId,
+     itemId,
+     text: inp.value
+    });
+   });
+   inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+     e.preventDefault();
+     e.stopPropagation();
+     if (this._lastAutoConverted?.blockId === blockId) {
+      this._lastAutoConverted = null;
+     }
+     this.flushTextOps(key);
+     const page = this.doc.pages?.[pageId];
+     const blk = page?.blocks?.find(b => b.id === blockId);
+     const list = blk?.items || [];
+     const idx = list.findIndex(it => it.id === itemId);
+     if (inp.value === '' && list.length > 1 && idx === list.length - 1) {
+      this.sendOp({type: 'block:deleteBulletItem', pageId, blockId, itemId});
+      const blkIdx = (page?.blocks || []).findIndex(b => b.id === blockId);
+      const newParaId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+      this.sendOp({type: 'block:add', pageId, id: newParaId, kind: 'paragraph', text: '', index: blkIdx >= 0 ? blkIdx + 1 : undefined});
+      requestAnimationFrame(() => {
+       this.root.querySelector(`[data-ce-blk="${newParaId}"]`)?.focus();
+      });
+      return;
+     }
+     const newItemId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     this.sendOp({
+      type: 'block:addBulletItem',
+      pageId,
+      blockId,
+      itemId: newItemId,
+      afterItemId: itemId,
+      text: ''
+     });
+     requestAnimationFrame(() => {
+      this.root.querySelector(`[data-bul-edit-id="${newItemId}"]`)?.focus();
+     });
+     return;
+    }
+    if (e.key === 'Backspace') {
+     const page = this.doc.pages?.[pageId];
+     const blk = page?.blocks?.find(b => b.id === blockId);
+     const act = resolveListBackspaceAction({
+      items: blk?.items || [],
+      itemId,
+      value: inp.value,
+      selectionStart: inp.selectionStart ?? inp.value.length,
+      selectionEnd: inp.selectionEnd ?? inp.value.length,
+      lastAutoConverted: this._lastAutoConverted,
+      pageId,
+      blockId
+     });
+     if (act.action === 'revert-to-paragraph') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushTextOps(key);
+      this.revertListBlockToParagraph({pageId, blockId, itemId, currentValue: inp.value, act});
+      return;
+     }
+     if (act.action === 'delete-item') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushTextOps(key);
+      this.sendOp({type: 'block:deleteBulletItem', pageId, blockId, itemId});
+      requestAnimationFrame(() => {
+       const prevEl = act.focusItemId ? this.root.querySelector(`[data-bul-edit-id="${act.focusItemId}"]`) : null;
+       prevEl?.focus();
+       if (prevEl && typeof prevEl.setSelectionRange === 'function') {
+        prevEl.setSelectionRange(prevEl.value.length, prevEl.value.length);
+       }
+      });
+     }
+    }
+   });
+   inp.addEventListener('paste', e => {
+    const raw = e.clipboardData?.getData('text/plain') || '';
+    if (!raw.includes('\n')) return;
+    const lines = raw
+     .split(/\r?\n/)
+     .map(l => l.trim().replace(/^[-*•]\s+/, ''))
+     .filter(Boolean);
+    if (!lines.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.flushTextOps(key);
+    let afterId = itemId;
+    if (!inp.value.trim()) {
+     const first = lines.shift();
+     this.sendOp({type: 'block:updateBulletItem', pageId, blockId, itemId: afterId, text: first});
+    }
+    for (const lineText of lines) {
+     const nextId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     this.sendOp({type: 'block:addBulletItem', pageId, blockId, itemId: nextId, afterItemId: afterId, text: lineText});
+     afterId = nextId;
+    }
+   });
+   inp.addEventListener('blur', () => this.flushTextOps(key));
+  });
+
+  container.querySelectorAll('[data-del-bul]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    this.sendOp({
+     type: 'block:deleteBulletItem',
+     pageId: btn.dataset.pageId,
+     blockId: btn.dataset.delBul,
+     itemId: btn.dataset.itemId
+    });
+   });
+  });
+  container.querySelectorAll('[data-add-bul]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const itemId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    this.sendOp({type: 'block:addBulletItem', pageId: btn.dataset.pageId, blockId: btn.dataset.addBul, itemId, text: ''});
+    requestAnimationFrame(() => this.root.querySelector(`[data-bul-edit-id="${itemId}"]`)?.focus());
+   });
+  });
+  container.querySelectorAll('[data-bul-to-chk]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const page = this.doc.pages?.[btn.dataset.pageId];
+    const blk = page?.blocks?.find(b => b.id === btn.dataset.bulToChk);
+    if (!blk) return;
+    const items = (blk.items || []).map(it => ({
+     id: it.id || `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+     text: safeCell(it.text),
+     done: false,
+     owner: '',
+     deadline: ''
+    }));
+    this.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: blk.id, kind: 'checklist', items});
+    this.render();
+   });
+  });
+ }
+
  bindEventsForContainer(container) {
   if (!container) return;
   container.querySelectorAll('[data-ce-blk]').forEach(ce => {
@@ -2374,38 +4438,157 @@ export class EmergensNotes extends HTMLElement {
    const blockId = ce.dataset.ceBlk;
    const crdtKey = `${pageId}:${blockId}`;
 
+   attachRefPicker(ce, {
+    server: this.server,
+    getHeaders: () => this.graphHeaders(),
+    shadowRoot: this.root,
+    enableSlash: true,
+    onOpenFinder: () => this.openFinder(),
+    onOpenView: view => {
+     this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}}));
+    },
+    onInsertImage: item => {
+     if (!pageId || !item?.url) return;
+     const page = this.doc?.pages?.[pageId];
+     const idx = page?.blocks ? page.blocks.findIndex(b => b.id === blockId) : -1;
+     const imgId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     this.sendOp({
+      type: 'block:add',
+      pageId,
+      id: imgId,
+      kind: 'image',
+      imageUrl: item.url,
+      text: item.title || 'Bild',
+      index: idx >= 0 ? idx + 1 : undefined
+     });
+    },
+    onUploadImage: async file => {
+     const uploaded = await this.uploadWorkspaceImage(file);
+     if (!uploaded || !pageId) return;
+     const page = this.doc?.pages?.[pageId];
+     const idx = page?.blocks ? page.blocks.findIndex(b => b.id === blockId) : -1;
+     const imgId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     this.sendOp({
+      type: 'block:add',
+      pageId,
+      id: imgId,
+      kind: 'image',
+      imageUrl: uploaded.url,
+      text: uploaded.title || 'Bild',
+      index: idx >= 0 ? idx + 1 : undefined
+     });
+    },
+    getExtraItems: mode => {
+     if (mode !== '/') return [];
+     return [
+      {kind: 'slash-action', actionId: 'note-kind', payload: 'heading', label: '/rubrik · Rubrikblock', detail: 'Byt blocktyp'},
+      {kind: 'slash-action', actionId: 'note-kind', payload: 'checklist', label: '/checklista · Checklista', detail: 'Byt blocktyp'},
+      {kind: 'slash-action', actionId: 'note-kind', payload: 'bullets', label: '/punktlista · Punktlista', detail: 'Byt blocktyp'},
+      {kind: 'slash-action', actionId: 'note-kind', payload: 'table', label: '/tabell · Tabell', detail: 'Byt blocktyp'},
+      {kind: 'slash-action', actionId: 'note-kind', payload: 'data_source', label: '/källa · Live Datakälla', detail: 'Byt blocktyp'},
+      {kind: 'slash-action', actionId: 'note-sample', payload: 'konsulter', label: '/sample · Consid | Sample-tabell', detail: 'Syntetisk demo'}
+     ];
+    },
+    onAction: item => {
+     if (item.actionId === 'note-sample' && pageId) {
+      for (const sop of buildNotesSampleOps(this.doc, {schema: item.payload || 'konsulter', pageId})) {
+       this.sendOp(sop);
+      }
+      return;
+     }
+     if (item.actionId === 'note-kind' && pageId && blockId) {
+      const text = serializeRichEditable(ce);
+      this.sendOp({type: 'block:update', pageId, blockId, kind: item.payload, text});
+     }
+    }
+   });
+
    ce.addEventListener('focus', () => {
     if (this.rt?.crdt && pageId && blockId) {
      const blk = this.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
-     const crdt = this.ensureBlockCrdt(pageId, blockId, blk?.text ?? ce.innerText ?? '');
+     const initial = blk?.text ?? serializeRichEditable(ce) ?? '';
+     const crdt = this.ensureBlockCrdt(pageId, blockId, initial);
      this.rt.crdt(crdtKey, {op: 'sync', vector: crdt.getStateVector(), baseText: blk?.text ?? ''});
     }
    });
 
+   let converted = false;
+   const convertParagraphToList = (kind, initialText = '', done = false, trigger = '') => {
+    const blk = this.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+    if (!blk || blk.kind !== 'paragraph') return false;
+    converted = true;
+    this.slashBlockId = null;
+    this.textSync?.clear?.();
+    this._crdtMap.delete(crdtKey);
+    const isBullets = kind === 'bullets';
+    const itemId = `${isBullets ? 'bul' : 'chk'}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    this._lastAutoConverted = {pageId, blockId, itemId, trigger, fromKind: 'paragraph'};
+    this.sendOp({
+     type: 'block:update',
+     pageId,
+     blockId,
+     kind: isBullets ? 'bullets' : 'checklist',
+     text: '',
+     ...(blk.liveRef ? {liveRef: null} : {}),
+     items: isBullets ? [{id: itemId, text: initialText}] : [{id: itemId, text: initialText, done, owner: '', deadline: ''}]
+    });
+    this.render();
+    requestAnimationFrame(() => {
+     const attr = isBullets ? 'data-bul-edit-id' : 'data-chk-edit-id';
+     const inp = this.root.querySelector(`[${attr}="${itemId}"]`);
+     inp?.focus();
+     if (inp && typeof inp.setSelectionRange === 'function') {
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+     }
+    });
+    return true;
+   };
+
    ce.addEventListener('input', () => {
-    const txt = ce.innerText;
-    if (txt === '/') {
-     this.slashBlockId = blockId;
-     this.render();
+    const txt = serializeRichEditable(ce);
+    if (txt === '') {
+     this.clearSuppressedTriggersForBlock(blockId);
+    }
+    const blk = this.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+    if (blk?.kind === 'paragraph') {
+     const match = matchParagraphListShortcut(txt, {suppressedTriggers: this.getSuppressedTriggersForBlock(blockId)});
+     if (match && convertParagraphToList(match.kind, match.text, match.done, match.trigger)) {
+      return;
+     }
+    }
+    if (blk?.liveRef) {
+     this.flushTextOps(key);
+     this.sendOp({type: 'block:update', pageId, blockId, text: txt, liveRef: null});
+     this.showToast('Live-länk bortkopplad — blocket är nu statiskt');
      return;
     }
-    if (this.slashBlockId === blockId && !txt.startsWith('/')) {
-     this.slashBlockId = null;
-    }
     if (this.rt?.crdt && pageId && blockId) {
-     const blk = this.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
      const crdt = this.ensureBlockCrdt(pageId, blockId, blk?.text ?? '');
      const {changed, ops, text} = crdt.applyDiff(txt);
      if (changed && ops.length) {
       if (blk) blk.text = text;
       this.rt.crdt(crdtKey, {op: 'update', ops});
+      this.emitSourceUpdated();
       return;
      }
     }
     this.scheduleTextOp(key, {type: 'block:update', pageId, blockId, text: txt});
    });
    ce.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
+    if (this.root.querySelector('.suite-ref-popover')) return;
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+     const rawTxt = serializeRichEditable(ce);
+     if (!e.shiftKey && !ce.classList.contains('n-ce-h1') && !ce.classList.contains('n-ce-h2')) {
+      const match = matchParagraphListShortcut(rawTxt, {
+       suppressedTriggers: this.getSuppressedTriggersForBlock(blockId),
+       allowBareTrigger: true
+      });
+      if (match) {
+       e.preventDefault();
+       convertParagraphToList(match.kind, match.text, match.done, match.trigger);
+       return;
+      }
+     }
      if (ce.classList.contains('n-ce-h1') || ce.classList.contains('n-ce-h2')) {
       e.preventDefault();
       this.flushTextOps(key);
@@ -2415,11 +4598,30 @@ export class EmergensNotes extends HTMLElement {
      }
     }
    });
-   ce.addEventListener('blur', () => this.flushTextOps(key));
+   ce.addEventListener('blur', () => {
+    if (this.root.querySelector('.suite-ref-popover')) return;
+    if (!converted && ce.isConnected) this.flushTextOps(key);
+   });
   });
+ }
+
+ applySuggestedEdit(review) {
+  if (!review?.targetId || typeof review.suggestedText !== 'string') return false;
+  const sep = review.targetId.indexOf(':');
+  if (sep < 0) return false;
+  const pageId = review.targetId.slice(0, sep);
+  const blockId = review.targetId.slice(sep + 1);
+  const page = this.doc?.pages?.[pageId];
+  const blk = page?.blocks?.find(b => b.id === blockId);
+  if (!blk) return false;
+  const current = safeCell(blk.text);
+  const selTxt = safeCell(review.selectedText);
+  const nextText = selTxt && current.includes(selTxt) ? current.replace(selTxt, review.suggestedText) : review.suggestedText;
+  this.sendOp({type: 'block:update', pageId, blockId, text: nextText});
+  return true;
  }
 }
 
-if (!customElements.get('emergens-notes')) {
- customElements.define('emergens-notes', EmergensNotes);
+if (globalThis.customElements && !globalThis.customElements.get('emergens-notes')) {
+ globalThis.customElements.define('emergens-notes', EmergensNotes);
 }

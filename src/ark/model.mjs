@@ -1,15 +1,47 @@
 // Datamodell och realtime-reducer för Concept | Ark (<emergens-ark>):
 // Flera blad, kolumntyper, säkra formler, namngivna områden, KPI-markörer och atomiska batch-operationer.
 
+import {ARK_CHART_TYPES, normalizeChartLayout} from './charts.mjs';
 import {cellKey, colIndexToLabel, evaluateSheet, evaluateWorkbook, parseCellKey, parseNumericInput, parseRangeRef, shiftFormulaReferences} from './formula.mjs';
 import {normalizeFormatRule} from './formatRules.mjs';
 import {ARK_VISIBILITIES, ARK_WIDGET_KINDS, snapshotArkInputs} from './scenarios.mjs';
+import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
+import {sortSheetInPlace} from './sort.mjs';
+import {buildTableTotalsCells, isTotalsRowAt, parseTableBounds, restoreTableSortOrderInSheet, shiftRangeRefByEdit, sortTableRowsInSheet} from './tables.mjs';
 
 export const ARK_TEMPLATES = ['blank', 'budget', 'kpi_tracker', 'project_plan'];
 export const ARK_COLUMN_TYPES = ['text', 'number', 'currency', 'percent', 'date', 'checkbox', 'status', 'person', 'progress'];
 export const ARK_DEFAULT_STATUS_OPTIONS = ['Att göra', 'Pågår', 'Klart', 'Blockerad'];
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
+
+function normalizeLiveRef(ref) {
+ if (!ref || typeof ref !== 'object') return null;
+ const sourceRoomId = safeStr(ref.sourceRoomId).trim();
+ const sourcePageId = safeStr(ref.sourcePageId).trim();
+ const sourceEntityId = safeStr(ref.sourceEntityId).trim();
+ if (!sourceRoomId || (!sourcePageId && !sourceEntityId)) return null;
+ const out = {
+  sourceTool: safeStr(ref.sourceTool || 'notes').trim() || 'notes',
+  sourceRoomId,
+  field: safeStr(ref.field || 'block').trim() || 'block'
+ };
+ if (sourcePageId) out.sourcePageId = sourcePageId;
+ if (ref.sourceBlockId) out.sourceBlockId = safeStr(ref.sourceBlockId).trim();
+ if (sourceEntityId) out.sourceEntityId = sourceEntityId;
+ if (ref.sourceTitle) out.sourceTitle = safeStr(ref.sourceTitle).trim().slice(0, 120);
+ if (ref.itemIndex !== undefined && ref.itemIndex !== null && Number.isInteger(Number(ref.itemIndex))) {
+  out.itemIndex = Number(ref.itemIndex);
+ }
+ if (ref.rowIndex !== undefined && ref.rowIndex !== null && Number.isInteger(Number(ref.rowIndex))) {
+  out.rowIndex = Number(ref.rowIndex);
+ }
+ if (ref.colIndex !== undefined && ref.colIndex !== null && Number.isInteger(Number(ref.colIndex))) {
+  out.colIndex = Number(ref.colIndex);
+ }
+ if (ref.itemId) out.itemId = safeStr(ref.itemId).trim();
+ return out;
+}
 
 function nextId(prefix) {
  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -24,9 +56,16 @@ function makeSheet({
  rowCount = 25,
  colCount = 10,
  columns = {},
+ rowHeights = {},
+ rowDatabars = {},
  cells = {},
  namedRanges = {},
- formatRules = []
+ formatRules = [],
+ tables = {},
+ charts = {},
+ sortState = null,
+ cellSecurity = undefined,
+ declassifiedKeys = undefined
 }) {
  return {
   id,
@@ -37,10 +76,25 @@ function makeSheet({
   rowCount: Math.max(5, Math.min(500, Number(rowCount) || 25)),
   colCount: Math.max(3, Math.min(52, Number(colCount) || 10)),
   columns,
+  rowHeights: rowHeights && typeof rowHeights === 'object' ? rowHeights : {},
+  rowDatabars: rowDatabars && typeof rowDatabars === 'object' ? rowDatabars : {},
   cells,
   namedRanges,
-  formatRules: Array.isArray(formatRules) ? formatRules : []
+  formatRules: Array.isArray(formatRules) ? formatRules : [],
+  tables: tables && typeof tables === 'object' ? tables : {},
+  charts: charts && typeof charts === 'object' ? charts : {},
+  ...(sortState && typeof sortState === 'object' ? {sortState} : {}),
+  ...(cellSecurity && typeof cellSecurity === 'object' ? {cellSecurity} : {}),
+  ...(Array.isArray(declassifiedKeys) && declassifiedKeys.length ? {declassifiedKeys} : {})
  };
+}
+
+/** Avgör om stapelvisualisering ska appliceras horisontellt per rad ('row') eller vertikalt per kolumn ('col'). */
+export function resolveDatabarAxis(bounds) {
+ if (!bounds) return 'col';
+ const spanC = Math.max(0, Number(bounds.c2) - Number(bounds.c1));
+ const spanR = Math.max(0, Number(bounds.r2) - Number(bounds.r1));
+ return spanC > spanR ? 'row' : 'col';
 }
 
 function makeCell(raw, extra = {}) {
@@ -52,6 +106,8 @@ function makeCell(raw, extra = {}) {
  if (extra.note) cell.note = safeStr(extra.note);
  if (extra.kpi) cell.kpi = true;
  if (extra.kpiLabel) cell.kpiLabel = safeStr(extra.kpiLabel);
+ const liveRef = normalizeLiveRef(extra.liveRef);
+ if (liveRef) cell.liveRef = liveRef;
  return cell;
 }
 
@@ -233,13 +289,22 @@ function buildProjectPlanTemplate(now) {
  };
 }
 
-export function createArkState({id = `a_${Date.now().toString(36)}`, title = 'Concept | Ark', theme = 'space', watermark = null, template = 'blank'} = {}) {
+export function createArkState({
+ id = `a_${Date.now().toString(36)}`,
+ title = 'Concept | Ark',
+ theme = 'space',
+ watermark = null,
+ template = 'blank',
+ randomSeed = null
+} = {}) {
  const now = Date.now();
  const base = {
   kind: 'ark',
   id,
   title: safeStr(title).trim() || 'Concept | Ark',
   theme: safeStr(theme) || 'space',
+  randomSeed: safeStr(randomSeed).trim() || id,
+  randomSeeds: {},
   watermark: watermark || {preset: 'none', text: '', imageUrl: ''},
   timer: null,
   permissions: {
@@ -295,22 +360,40 @@ export function canEditArk(doc, actor) {
  return getArkPermissions(doc).editMode === 'collab';
 }
 
+function sheetHasRenewFormula(sheet) {
+ for (const cell of Object.values(sheet?.cells || {})) {
+  if (
+   typeof cell?.raw === 'string' &&
+   cell.raw.startsWith('=') &&
+   /\b(?:SLUMP|RANDOM|RAND|RANDBETWEEN|VAL|PICK|EXEMPEL|SAMPLE)\s*\([^)]*["']renew["']/i.test(cell.raw)
+  ) {
+   return true;
+  }
+ }
+ return false;
+}
+
 function cleanCellRecord(cell) {
  if (!cell || typeof cell !== 'object') return null;
  const out = {raw: safeStr(cell.raw)};
  if (cell.bg) out.bg = safeStr(cell.bg);
  if (cell.bold) out.bold = true;
  if (cell.italic) out.italic = true;
+ if (cell.underline) out.underline = true;
+ if (cell.strike) out.strike = true;
  if (cell.align && ['left', 'center', 'right'].includes(cell.align)) out.align = cell.align;
  if (cell.note) out.note = safeStr(cell.note);
  if (cell.kpi) out.kpi = true;
  if (cell.kpiLabel) out.kpiLabel = safeStr(cell.kpiLabel);
- const hasAttr = Boolean(out.bg || out.bold || out.italic || out.align || out.note || out.kpi || out.kpiLabel);
+ if (cell.updatedBy) out.updatedBy = safeStr(cell.updatedBy);
+ const liveRef = normalizeLiveRef(cell.liveRef);
+ if (liveRef) out.liveRef = liveRef;
+ const hasAttr = Boolean(out.bg || out.bold || out.italic || out.underline || out.strike || out.align || out.note || out.kpi || out.kpiLabel || out.liveRef);
  if (out.raw === '' && !hasAttr) return null;
  return out;
 }
 
-function applySingleCellChange(sheet, change) {
+function applySingleCellChange(sheet, change, actor = null) {
  const parsed = parseCellKey(change?.key);
  if (!parsed) return false;
  const canon = parsed.key;
@@ -324,7 +407,10 @@ function applySingleCellChange(sheet, change) {
 
  const existing = sheet.cells[canon] || {raw: ''};
  const nextCell = {...existing};
- if (change.raw !== undefined) nextCell.raw = safeStr(change.raw);
+ if (change.raw !== undefined) {
+  nextCell.raw = safeStr(change.raw);
+  if (actor?.name) nextCell.updatedBy = safeStr(actor.name);
+ }
  if (change.bg !== undefined) {
   if (change.bg) nextCell.bg = safeStr(change.bg);
   else delete nextCell.bg;
@@ -336,6 +422,14 @@ function applySingleCellChange(sheet, change) {
  if (change.italic !== undefined) {
   if (change.italic) nextCell.italic = true;
   else delete nextCell.italic;
+ }
+ if (change.underline !== undefined) {
+  if (change.underline) nextCell.underline = true;
+  else delete nextCell.underline;
+ }
+ if (change.strike !== undefined) {
+  if (change.strike) nextCell.strike = true;
+  else delete nextCell.strike;
  }
  if (change.align !== undefined) {
   if (change.align) nextCell.align = safeStr(change.align);
@@ -355,6 +449,11 @@ function applySingleCellChange(sheet, change) {
  if (change.kpiLabel !== undefined) {
   if (change.kpiLabel) nextCell.kpiLabel = safeStr(change.kpiLabel);
   else delete nextCell.kpiLabel;
+ }
+ if (change.liveRef !== undefined) {
+  const normalized = change.liveRef ? normalizeLiveRef(change.liveRef) : null;
+  if (normalized) nextCell.liveRef = normalized;
+  else delete nextCell.liveRef;
  }
 
  const cleaned = cleanCellRecord(nextCell);
@@ -385,6 +484,18 @@ function shiftSheetCells(sheet, dCol, dRow, {minCol = 0, minRow = 0} = {}) {
  sheet.cells = nextCells;
 }
 
+function shiftSheetObjects(sheet, {dCol = 0, dRow = 0, minCol = 0, minRow = 0} = {}) {
+ for (const mapKey of ['tables', 'charts']) {
+  const map = sheet?.[mapKey];
+  if (!map || typeof map !== 'object') continue;
+  for (const item of Object.values(map)) {
+   if (item?.range) {
+    item.range = shiftRangeRefByEdit(item.range, {dCol, dRow, minCol, minRow});
+   }
+  }
+ }
+}
+
 function shiftSheetColumns(sheet, dCol, minCol) {
  const nextCols = {};
  for (const [idxStr, meta] of Object.entries(sheet.columns || {})) {
@@ -392,9 +503,65 @@ function shiftSheetColumns(sheet, dCol, minCol) {
   if (!Number.isInteger(idx)) continue;
   if (dCol < 0 && idx >= minCol && idx < minCol - dCol) continue;
   const newIdx = idx >= minCol ? idx + dCol : idx;
-  if (newIdx >= 0) nextCols[String(newIdx)] = meta;
+  if (newIdx >= 0) {
+   const clonedMeta = meta && typeof meta === 'object' ? {...meta} : {};
+   if (clonedMeta.title === colIndexToLabel(idx)) {
+    clonedMeta.title = colIndexToLabel(newIdx);
+   }
+   nextCols[String(newIdx)] = clonedMeta;
+  }
  }
  sheet.columns = nextCols;
+}
+
+function shiftSheetRowHeights(sheet, dRow, minRow) {
+ if (!sheet?.rowHeights || typeof sheet.rowHeights !== 'object') return;
+ const nextHeights = {};
+ for (const [idxStr, hVal] of Object.entries(sheet.rowHeights)) {
+  const idx = Number(idxStr);
+  if (!Number.isInteger(idx)) continue;
+  if (dRow < 0 && idx >= minRow && idx < minRow - dRow) continue;
+  const newIdx = idx >= minRow ? idx + dRow : idx;
+  if (newIdx >= 0 && Number.isFinite(Number(hVal))) {
+   nextHeights[String(newIdx)] = Number(hVal);
+  }
+ }
+ sheet.rowHeights = nextHeights;
+}
+
+function shiftSheetRowDatabars(sheet, {dRow = 0, minRow = 0, dCol = 0, minCol = 0} = {}) {
+ if (!sheet?.rowDatabars || typeof sheet.rowDatabars !== 'object') return;
+ const nextBars = {};
+ for (const [idxStr, val] of Object.entries(sheet.rowDatabars)) {
+  const idx = Number(idxStr);
+  if (!Number.isInteger(idx) || !val) continue;
+  if (dRow !== 0) {
+   if (dRow < 0 && idx >= minRow && idx < minRow - dRow) continue;
+   const newIdx = idx >= minRow ? idx + dRow : idx;
+   if (newIdx >= 0) nextBars[String(newIdx)] = val;
+   continue;
+  }
+  if (dCol !== 0 && typeof val === 'object') {
+   let c1 = Math.trunc(Number(val.c1) || 0);
+   let c2 = Math.trunc(Number(val.c2) || 0);
+   if (c1 >= minCol) c1 = Math.max(minCol, c1 + dCol);
+   if (c2 >= minCol) c2 = Math.max(minCol - 1, c2 + dCol);
+   if (c2 >= c1) nextBars[String(idx)] = {c1, c2};
+   continue;
+  }
+  nextBars[String(idx)] = val;
+ }
+ sheet.rowDatabars = nextBars;
+}
+
+function resetSortHistories(sheet) {
+ if (!sheet) return;
+ if (sheet.sortState) sheet.sortState = null;
+ if (sheet.tables && typeof sheet.tables === 'object') {
+  for (const tbl of Object.values(sheet.tables)) {
+   if (tbl && tbl.sortOriginOrder) tbl.sortOriginOrder = null;
+  }
+ }
 }
 
 export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role: 'member'}) {
@@ -425,6 +592,22 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
   case 'ark:setTimer': {
    if (!isAdmin) return doc;
    next.timer = op.timer?.endsAt ? {endsAt: Number(op.timer.endsAt), durationMs: Number(op.timer.durationMs || 0), label: safeStr(op.timer.label)} : null;
+   return next;
+  }
+  case 'widget.update': {
+   const isLockedOrFrozen = Boolean(next.locked || next.frozen || next.closedAt || next.settings?.frozen);
+   const isGuest = !actor || actor.role === 'guest' || actor.isGuest === true || actor.via === 'name' || String(actor.id ?? '').startsWith('g:');
+   const isViewer = actor?.role === 'viewer';
+   const canEdit = isAdmin || (!isLockedOrFrozen && !isGuest && !isViewer && canEditArk(next, actor));
+   const allowGuestPoll = !isLockedOrFrozen && !isViewer;
+   const prevWidgets = next.liveWidgets && typeof next.liveWidgets === 'object' && !Array.isArray(next.liveWidgets) ? next.liveWidgets : {};
+   const res = applyLiveWidgetUpdate(prevWidgets, op, actor, Number.isFinite(Number(op.now)) ? Number(op.now) : Date.now(), {
+    canEdit,
+    allowGuestPoll,
+    participants: []
+   });
+   if (!res.ok) return doc;
+   next.liveWidgets = res.state;
    return next;
   }
   case 'ark:setPermissions': {
@@ -520,82 +703,9 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
    if (!sheet) return doc;
-   const col = Math.max(0, Math.trunc(Number(op.col) || 0));
-   const dir = op.dir === 'desc' ? -1 : 1;
-   const keepHeaderRow = op.keepHeaderRow !== false;
-   const startRow = keepHeaderRow ? 1 : 0;
-
    const evaluated = evaluateSheet(next, sheet.id);
-   const rowsMap = new Map();
-   let maxRow = -1;
-   for (const [k, cell] of Object.entries(sheet.cells || {})) {
-    const p = parseCellKey(k);
-    if (!p) continue;
-    if (p.row > maxRow) maxRow = p.row;
-    if (p.row < startRow) continue;
-    if (!rowsMap.has(p.row)) rowsMap.set(p.row, {});
-    rowsMap.get(p.row)[p.col] = {cell, evalRec: evaluated.cells[k]};
-   }
-   const rowIndices = [...rowsMap.keys()].sort((a, b) => a - b);
-   if (rowIndices.length < 2) return doc;
-
-   // Exkludera eventuell ren summeringsrad längst ner om första kolumnen säger "Totalt" eller "Summering" och har formler
-   let sortable = rowIndices;
-   let footerRowIdx = null;
-   const lastIdx = rowIndices[rowIndices.length - 1];
-   const lastCells = rowsMap.get(lastIdx) || {};
-   const lastFirstRaw = safeStr(lastCells[0]?.cell?.raw).trim().toLowerCase();
-   const hasFooterFormula = Object.values(lastCells).some(x => x.cell?.raw?.startsWith('='));
-   if ((lastFirstRaw === 'totalt' || lastFirstRaw === 'summa' || lastFirstRaw === 'summering') && hasFooterFormula) {
-    footerRowIdx = lastIdx;
-    sortable = rowIndices.slice(0, -1);
-   }
-
-   const getSortKey = rIdx => {
-    const entry = rowsMap.get(rIdx)?.[col];
-    if (!entry) return {empty: true, num: null, str: ''};
-    const val = entry.evalRec ? entry.evalRec.value : entry.cell?.raw;
-    if (val === '' || val === null || val === undefined) return {empty: true, num: null, str: ''};
-    if (typeof val === 'number' && Number.isFinite(val)) return {empty: false, num: val, str: String(val)};
-    const p = parseNumericInput(val);
-    if (p && p.kind !== 'boolean') return {empty: false, num: p.numeric, str: String(val)};
-    return {empty: false, num: null, str: String(val).toLowerCase()};
-   };
-
-   const sorted = [...sortable].sort((ra, rb) => {
-    const a = getSortKey(ra);
-    const b = getSortKey(rb);
-    if (a.empty && b.empty) return ra - rb;
-    if (a.empty) return 1;
-    if (b.empty) return -1;
-    if (a.num !== null && b.num !== null) return (a.num - b.num) * dir;
-    return a.str.localeCompare(b.str, 'sv') * dir;
-   });
-
-   const nextCells = {};
-   // Bevara rader ovanför startRow och eventuell footerRow
-   for (const [k, cell] of Object.entries(sheet.cells || {})) {
-    const p = parseCellKey(k);
-    if (!p) continue;
-    if (p.row < startRow || (footerRowIdx !== null && p.row === footerRowIdx)) {
-     nextCells[k] = cell;
-    }
-   }
-   sorted.forEach((oldRow, idx) => {
-    const targetRow = startRow + idx;
-    const dRow = targetRow - oldRow;
-    const rowCols = rowsMap.get(oldRow) || {};
-    for (const [cStr, entry] of Object.entries(rowCols)) {
-     const c = Number(cStr);
-     const cloned = {...entry.cell};
-     if (cloned.raw && cloned.raw.startsWith('=') && dRow !== 0) {
-      cloned.raw = shiftFormulaReferences(cloned.raw, 0, dRow);
-     }
-     nextCells[cellKey(c, targetRow)] = cloned;
-    }
-   });
-   sheet.cells = nextCells;
-   return next;
+   const changed = sortSheetInPlace(sheet, evaluated.cells, op);
+   return changed ? next : doc;
   }
 
   // Celloperationer
@@ -603,7 +713,8 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
    if (!sheet) return doc;
-   if (!applySingleCellChange(sheet, op)) return doc;
+   if (!applySingleCellChange(sheet, op, actor)) return doc;
+   if (sheetHasRenewFormula(sheet)) sheet.evalNonce = (Number(sheet.evalNonce) || 0) + 1;
    return next;
   }
   case 'cell:batch': {
@@ -612,9 +723,41 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet || !Array.isArray(op.changes) || op.changes.length === 0) return doc;
    let changed = false;
    for (const ch of op.changes) {
-    if (applySingleCellChange(sheet, ch)) changed = true;
+    if (applySingleCellChange(sheet, ch, actor)) changed = true;
    }
+   if (changed && sheetHasRenewFormula(sheet)) sheet.evalNonce = (Number(sheet.evalNonce) || 0) + 1;
    return changed ? next : doc;
+  }
+  case 'ark:rerollSeed': {
+   if (!canEditArk(next, actor)) return doc;
+   if (op.randomSeed !== undefined || op.randomSeeds !== undefined || op.evalNonces !== undefined) {
+    if (op.randomSeed !== undefined) next.randomSeed = safeStr(op.randomSeed) || next.id || 'ark_seed';
+    if (op.randomSeeds && typeof op.randomSeeds === 'object') next.randomSeeds = {...op.randomSeeds};
+    if (op.evalNonces && typeof op.evalNonces === 'object') {
+     for (const [sid, val] of Object.entries(op.evalNonces)) {
+      if (next.sheets?.[sid]) next.sheets[sid].evalNonce = Number(val) || 0;
+     }
+    }
+    return next;
+   }
+   if (op.group) {
+    const groupKey = safeStr(op.group).trim();
+    if (!groupKey) return doc;
+    next.randomSeeds = {...(next.randomSeeds || {}), [groupKey]: safeStr(op.seed).trim() || nextId('seed')};
+    return next;
+   }
+   next.randomSeed = safeStr(op.seed).trim() || nextId('seed');
+   if (op.all) {
+    const updatedGroups = {...(next.randomSeeds || {})};
+    for (const k of Object.keys(updatedGroups)) {
+     updatedGroups[k] = nextId('seed');
+    }
+    next.randomSeeds = updatedGroups;
+    for (const s of Object.values(next.sheets || {})) {
+     if (s) s.evalNonce = (Number(s.evalNonce) || 0) + 1;
+    }
+   }
+   return next;
   }
   case 'cell:style': {
    if (!canEditArk(next, actor)) return doc;
@@ -622,7 +765,7 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet || !Array.isArray(op.keys) || !op.patch) return doc;
    let changed = false;
    for (const key of op.keys) {
-    if (applySingleCellChange(sheet, {key, ...op.patch})) changed = true;
+    if (applySingleCellChange(sheet, {key, ...op.patch}, actor)) changed = true;
    }
    return changed ? next : doc;
   }
@@ -634,7 +777,7 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!parsed) return doc;
    const cur = safeStr(sheet.cells?.[parsed.key]?.raw).trim().toLowerCase();
    const isOn = cur === 'true' || cur === '1' || cur === 'sant' || cur === 'ja';
-   applySingleCellChange(sheet, {key: parsed.key, raw: isOn ? 'false' : 'true'});
+   applySingleCellChange(sheet, {key: parsed.key, raw: isOn ? 'false' : 'true'}, actor);
    return next;
   }
 
@@ -646,6 +789,10 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    const atRow = Math.max(0, Math.trunc(Number(op.atRow) || 0));
    const count = Math.max(1, Math.min(50, Math.trunc(Number(op.count) || 1)));
    shiftSheetCells(sheet, 0, count, {minCol: 0, minRow: atRow});
+   shiftSheetRowHeights(sheet, count, atRow);
+   shiftSheetRowDatabars(sheet, {dRow: count, minRow: atRow});
+   shiftSheetObjects(sheet, {dRow: count, minRow: atRow});
+   resetSortHistories(sheet);
    sheet.rowCount = Math.min(500, sheet.rowCount + count);
    return next;
   }
@@ -656,6 +803,10 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    const atRow = Math.max(0, Math.trunc(Number(op.atRow) || 0));
    const count = Math.max(1, Math.min(50, Math.trunc(Number(op.count) || 1)));
    shiftSheetCells(sheet, 0, -count, {minCol: 0, minRow: atRow});
+   shiftSheetRowHeights(sheet, -count, atRow);
+   shiftSheetRowDatabars(sheet, {dRow: -count, minRow: atRow});
+   shiftSheetObjects(sheet, {dRow: -count, minRow: atRow});
+   resetSortHistories(sheet);
    sheet.rowCount = Math.max(5, sheet.rowCount - count);
    return next;
   }
@@ -667,6 +818,9 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    const count = Math.max(1, Math.min(20, Math.trunc(Number(op.count) || 1)));
    shiftSheetCells(sheet, count, 0, {minCol: atCol, minRow: 0});
    shiftSheetColumns(sheet, count, atCol);
+   shiftSheetRowDatabars(sheet, {dCol: count, minCol: atCol});
+   shiftSheetObjects(sheet, {dCol: count, minCol: atCol});
+   resetSortHistories(sheet);
    sheet.colCount = Math.min(52, sheet.colCount + count);
    return next;
   }
@@ -678,28 +832,109 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    const count = Math.max(1, Math.min(20, Math.trunc(Number(op.count) || 1)));
    shiftSheetCells(sheet, -count, 0, {minCol: atCol, minRow: 0});
    shiftSheetColumns(sheet, -count, atCol);
+   shiftSheetRowDatabars(sheet, {dCol: -count, minCol: atCol});
+   shiftSheetObjects(sheet, {dCol: -count, minCol: atCol});
+   resetSortHistories(sheet);
    sheet.colCount = Math.max(3, sheet.colCount - count);
    return next;
   }
   case 'col:update': {
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
-   const col = Math.trunc(Number(op.col));
-   if (!sheet || !Number.isInteger(col) || col < 0 || !op.patch) return doc;
-   const cur = sheet.columns[String(col)] || {title: colIndexToLabel(col), type: 'text', width: 130};
-   const updated = {...cur};
-   if (op.patch.title !== undefined) updated.title = safeStr(op.patch.title).slice(0, 60);
-   if (op.patch.type !== undefined && ARK_COLUMN_TYPES.includes(op.patch.type)) updated.type = op.patch.type;
-   if (op.patch.width !== undefined) updated.width = Math.max(56, Math.min(480, Math.round(Number(op.patch.width) || 130)));
-   if (op.patch.currency !== undefined) updated.currency = safeStr(op.patch.currency).toUpperCase().slice(0, 6) || 'SEK';
-   if (op.patch.decimals !== undefined) {
-    updated.decimals = op.patch.decimals === null ? null : Math.max(0, Math.min(6, Math.trunc(Number(op.patch.decimals) || 0)));
+   if (!sheet || !op.patch) return doc;
+   const rawCols = Array.isArray(op.cols) ? op.cols : op.col !== undefined ? [op.col] : [];
+   const cols = rawCols.map(v => Math.trunc(Number(v))).filter(c => Number.isInteger(c) && c >= 0);
+   if (!cols.length) return doc;
+   for (const col of cols) {
+    const cur = sheet.columns[String(col)] || {title: colIndexToLabel(col), type: 'text', width: 130};
+    const updated = {...cur};
+    if (op.patch.title !== undefined && cols.length === 1) {
+     const cleanTitle = safeStr(op.patch.title).trim().slice(0, 60);
+     updated.title = cleanTitle || colIndexToLabel(col);
+    }
+    if (op.patch.type !== undefined && ARK_COLUMN_TYPES.includes(op.patch.type)) updated.type = op.patch.type;
+    if (op.patch.width !== undefined) updated.width = Math.max(56, Math.min(800, Math.round(Number(op.patch.width) || 130)));
+    if (op.patch.currency !== undefined) updated.currency = safeStr(op.patch.currency).toUpperCase().slice(0, 6) || 'SEK';
+    if (op.patch.decimals !== undefined) {
+     updated.decimals = op.patch.decimals === null ? null : Math.max(0, Math.min(6, Math.trunc(Number(op.patch.decimals) || 0)));
+    }
+    if (Array.isArray(op.patch.options)) updated.options = op.patch.options.map(safeStr).filter(Boolean).slice(0, 24);
+    if (op.patch.align !== undefined) updated.align = ['left', 'center', 'right'].includes(op.patch.align) ? op.patch.align : undefined;
+    if (op.patch.databar !== undefined) updated.databar = Boolean(op.patch.databar);
+    sheet.columns[String(col)] = updated;
    }
-   if (Array.isArray(op.patch.options)) updated.options = op.patch.options.map(safeStr).filter(Boolean).slice(0, 24);
-   if (op.patch.align !== undefined) updated.align = ['left', 'center', 'right'].includes(op.patch.align) ? op.patch.align : undefined;
-   if (op.patch.databar !== undefined) updated.databar = Boolean(op.patch.databar);
-   sheet.columns[String(col)] = updated;
    return next;
+  }
+  case 'row:update': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet) return doc;
+   const maxRows = Math.max(500, sheet.rowCount || 25);
+   sheet.rowHeights = {...(sheet.rowHeights || {})};
+   sheet.rowDatabars = {...(sheet.rowDatabars || {})};
+   let changed = false;
+   if (op.heights && typeof op.heights === 'object') {
+    for (const [rKey, hVal] of Object.entries(op.heights)) {
+     const r = Math.trunc(Number(rKey));
+     if (!Number.isInteger(r) || r < 0 || r >= maxRows) continue;
+     if (hVal === null || hVal === '' || hVal === undefined || Number(hVal) <= 0) {
+      delete sheet.rowHeights[String(r)];
+     } else {
+      const h = Math.max(24, Math.min(360, Math.round(Number(hVal) || 29)));
+      if (h === 29) delete sheet.rowHeights[String(r)];
+      else sheet.rowHeights[String(r)] = h;
+     }
+     changed = true;
+    }
+    return changed ? next : doc;
+   }
+   if (op.databars && typeof op.databars === 'object') {
+    for (const [rKey, dbVal] of Object.entries(op.databars)) {
+     const r = Math.trunc(Number(rKey));
+     if (!Number.isInteger(r) || r < 0 || r >= maxRows) continue;
+     if (!dbVal) delete sheet.rowDatabars[String(r)];
+     else if (typeof dbVal === 'object') {
+      const c1 = Math.max(0, Math.trunc(Number(dbVal.c1) || 0));
+      const c2 = Math.max(c1, Math.trunc(Number(dbVal.c2) || 0));
+      sheet.rowDatabars[String(r)] = {c1, c2};
+     } else sheet.rowDatabars[String(r)] = true;
+     changed = true;
+    }
+    return changed ? next : doc;
+   }
+   if (!op.patch || typeof op.patch !== 'object' || (op.patch.height === undefined && op.patch.databar === undefined)) return doc;
+   const rawRows = Array.isArray(op.rows) ? op.rows : op.row !== undefined ? [op.row] : [];
+   const rows = rawRows.map(v => Math.trunc(Number(v))).filter(r => Number.isInteger(r) && r >= 0 && r < maxRows);
+   if (!rows.length) return doc;
+   if (op.patch.height !== undefined) {
+    const rawH = op.patch.height;
+    for (const r of rows) {
+     if (rawH === null || rawH === '' || Number(rawH) <= 0) {
+      delete sheet.rowHeights[String(r)];
+     } else {
+      const h = Math.max(24, Math.min(360, Math.round(Number(rawH) || 29)));
+      if (h === 29) delete sheet.rowHeights[String(r)];
+      else sheet.rowHeights[String(r)] = h;
+     }
+     changed = true;
+    }
+   }
+   if (op.patch.databar !== undefined) {
+    const rawDb = op.patch.databar;
+    for (const r of rows) {
+     if (!rawDb) {
+      delete sheet.rowDatabars[String(r)];
+     } else if (typeof rawDb === 'object') {
+      const c1 = Math.max(0, Math.trunc(Number(rawDb.c1) || 0));
+      const c2 = Math.max(c1, Math.trunc(Number(rawDb.c2) || 0));
+      sheet.rowDatabars[String(r)] = {c1, c2};
+     } else {
+      sheet.rowDatabars[String(r)] = true;
+     }
+     changed = true;
+    }
+   }
+   return changed ? next : doc;
   }
 
   // Namngivna områden & KPI-publicering
@@ -867,6 +1102,153 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!next.widgets?.[op.id]) return doc;
    next.widgets = {...next.widgets};
    delete next.widgets[op.id];
+   return next;
+  }
+
+  // Strukturerade sök- och sorteringsbara tabeller
+  case 'table:create': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet) return doc;
+   const parsed = parseRangeRef(op.range, sheet.name);
+   if (!parsed || parsed.end.row <= parsed.start.row) return doc;
+   sheet.tables = {...(sheet.tables || {})};
+   const count = Object.keys(sheet.tables).length + 1;
+   const id = safeStr(op.id || nextId('tbl')).replace(/[^A-Za-z0-9_-]/g, '') || nextId('tbl');
+   const canonRange = `${parsed.start.key}:${parsed.end.key}`;
+   const showTotalsRow = op.showTotalsRow !== undefined ? Boolean(op.showTotalsRow) : isTotalsRowAt(sheet, parsed.start.col, parsed.end.row);
+   // Markera rubrikraden som fet om den har text
+   for (let c = parsed.start.col; c <= parsed.end.col; c++) {
+    const hdrKey = cellKey(c, parsed.start.row);
+    if (sheet.cells?.[hdrKey]?.raw) {
+     sheet.cells[hdrKey] = {...sheet.cells[hdrKey], bold: true};
+    } else if (op.seedHeaders !== false && !sheet.cells?.[hdrKey]) {
+     sheet.cells[hdrKey] = makeCell(sheet.columns?.[String(c)]?.title || `Kolumn ${c - parsed.start.col + 1}`, {bold: true});
+    }
+   }
+   sheet.tables[id] = {
+    id,
+    name: safeStr(op.name).trim().slice(0, 60) || `Tabell ${count}`,
+    range: canonRange,
+    bandedRows: op.bandedRows !== false,
+    showTotalsRow,
+    autoTotalsRow: false,
+    sortCol: null,
+    sortDir: null,
+    createdAt: Date.now()
+   };
+   return next;
+  }
+  case 'table:update': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   const tbl = sheet?.tables?.[op.tableId];
+   if (!sheet || !tbl || !op.patch) return doc;
+   const updated = {...tbl};
+   if (op.patch.name !== undefined) updated.name = safeStr(op.patch.name).trim().slice(0, 60) || tbl.name;
+   if (op.patch.bandedRows !== undefined) updated.bandedRows = Boolean(op.patch.bandedRows);
+   if (op.patch.range !== undefined) {
+    const parsed = parseRangeRef(op.patch.range, sheet.name);
+    if (parsed && parsed.end.row > parsed.start.row) {
+     updated.range = `${parsed.start.key}:${parsed.end.key}`;
+    }
+   }
+   if (op.patch.showTotalsRow !== undefined) {
+    const nextTotals = Boolean(op.patch.showTotalsRow);
+    const bounds = parseTableBounds(updated, sheet.name);
+    if (bounds && nextTotals && !tbl.showTotalsRow) {
+     const lastIsTotals = isTotalsRowAt(sheet, bounds.c1, bounds.r2);
+     const totalsRowIdx = lastIsTotals ? bounds.r2 : bounds.r2 + 1;
+     if (!lastIsTotals) {
+      if (totalsRowIdx + 1 > sheet.rowCount) sheet.rowCount = Math.min(500, totalsRowIdx + 3);
+      updated.range = `${cellKey(bounds.c1, bounds.r1)}:${cellKey(bounds.c2, totalsRowIdx)}`;
+      updated.autoTotalsRow = true;
+     }
+     const ev = evaluateSheet(next, sheet.id);
+     const totalsCells = buildTableTotalsCells(sheet, ev.cells, updated, totalsRowIdx);
+     for (const [k, cell] of Object.entries(totalsCells)) {
+      sheet.cells[k] = cell;
+     }
+     updated.showTotalsRow = true;
+    } else if (bounds && !nextTotals && tbl.showTotalsRow) {
+     if (tbl.autoTotalsRow && bounds.r2 > bounds.r1 + 1) {
+      for (let c = bounds.c1; c <= bounds.c2; c++) {
+       delete sheet.cells[cellKey(c, bounds.r2)];
+      }
+      updated.range = `${cellKey(bounds.c1, bounds.r1)}:${cellKey(bounds.c2, bounds.r2 - 1)}`;
+     }
+     updated.autoTotalsRow = false;
+     updated.showTotalsRow = false;
+    }
+   }
+   sheet.tables[op.tableId] = updated;
+   return next;
+  }
+  case 'table:delete': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet?.tables?.[op.tableId]) return doc;
+   sheet.tables = {...sheet.tables};
+   delete sheet.tables[op.tableId];
+   return next;
+  }
+  case 'table:sort': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   const tbl = sheet?.tables?.[op.tableId];
+   if (!sheet || !tbl) return doc;
+   const updatedTbl = {...tbl};
+   if (op.dir === 'none') {
+    const restored = restoreTableSortOrderInSheet(sheet, updatedTbl);
+    if (!restored) return doc;
+    sheet.tables[op.tableId] = {...updatedTbl, sortCol: null, sortDir: null, sortOriginOrder: null};
+    return next;
+   }
+   const ev = evaluateSheet(next, sheet.id);
+   const dir = op.dir === 'desc' ? 'desc' : 'asc';
+   const col = Math.trunc(Number(op.col));
+   const changed = sortTableRowsInSheet(sheet, ev.cells, updatedTbl, col, dir);
+   if (!changed) return doc;
+   sheet.tables[op.tableId] = {...updatedTbl, sortCol: col, sortDir: dir};
+   return next;
+  }
+
+  // Live-diagram
+  case 'chart:upsert': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet) return doc;
+   const parsed = parseRangeRef(op.range, sheet.name);
+   if (!parsed) return doc;
+   sheet.charts = {...(sheet.charts || {})};
+   const existing = op.id && sheet.charts[op.id] ? sheet.charts[op.id] : null;
+   const id = safeStr(op.id || existing?.id || nextId('ch')).replace(/[^A-Za-z0-9_-]/g, '') || nextId('ch');
+   const chartType = op.chartType ?? existing?.type ?? 'bar';
+   const type = ARK_CHART_TYPES.includes(chartType) ? chartType : (existing?.type ?? 'bar');
+   const canonRange = `${parsed.start.key}:${parsed.end.key}`;
+   sheet.charts[id] = {
+    id,
+    title:
+     safeStr(op.title ?? existing?.title ?? `Diagram (${canonRange})`)
+      .trim()
+      .slice(0, 80) || 'Diagram',
+    type,
+    range: canonRange,
+    tableId: op.tableId !== undefined ? (op.tableId ? safeStr(op.tableId) : null) : (existing?.tableId ?? null),
+    excludeTotals: op.excludeTotals !== undefined ? Boolean(op.excludeTotals) : (existing?.excludeTotals ?? true),
+    showValues: op.showValues !== undefined ? Boolean(op.showValues) : (existing?.showValues ?? true),
+    showLegend: op.showLegend !== undefined ? Boolean(op.showLegend) : (existing?.showLegend ?? true),
+    ...normalizeChartLayout(op, existing),
+    updatedAt: Date.now()
+   };
+   return next;
+  }
+  case 'chart:delete': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet?.charts?.[op.chartId]) return doc;
+   sheet.charts = {...sheet.charts};
+   delete sheet.charts[op.chartId];
    return next;
   }
 

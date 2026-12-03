@@ -14,6 +14,61 @@ const TOOL_LABELS = {
  studio: 'Space'
 };
 
+function formatBlockerBadge(b) {
+ if (!b || typeof b !== 'object') return 'Väntar';
+ if (b.kind === 'date') return `Datum: ${String(b.until || '').slice(0, 10)}`;
+ if (b.kind === 'principal') return `Väntar på: ${b.principalId}${b.note ? ` (${b.note})` : ''}`;
+ if (b.kind === 'event') return `Efter möte: ${b.nodeId}${b.condition ? ` (${b.condition})` : ''}`;
+ if (b.kind === 'action') return `Kräver: ${b.actionId}`;
+ return 'Väntar';
+}
+
+/**
+ * Delar upp Concept Core Actions deterministiskt i 3 tydliga flöden (`Att göra nu`, `Precis upplåst`, `Väntar`)
+ * samt `done`, med svenska blocker-etiketter.
+ */
+export function partitionInboxActions(actions = [], {unlockedActionIds = [], now = Date.now()} = {}) {
+ const nowMs = typeof now === 'string' ? Date.parse(now) : Number(now) || Date.now();
+ const unlockedSet = new Set(Array.isArray(unlockedActionIds) ? unlockedActionIds : []);
+ const actionable = [];
+ const unlocked = [];
+ const waiting = [];
+ const done = [];
+
+ for (const raw of Array.isArray(actions) ? actions : []) {
+  if (!raw || typeof raw !== 'object') continue;
+  if (raw.status === 'done') {
+   done.push(raw);
+   continue;
+  }
+
+  const activeBlockers = (Array.isArray(raw.blockedBy) ? raw.blockedBy : []).filter(b => {
+   if (!b || b.resolved) return false;
+   if (b.kind === 'date') {
+    const untilMs = Date.parse(String(b.until || ''));
+    return !Number.isFinite(untilMs) || nowMs < untilMs;
+   }
+   return true;
+  });
+
+  const isWaiting = raw.status === 'blocked' || raw.isActionable === false || activeBlockers.length > 0;
+  if (isWaiting) {
+   waiting.push({
+    ...raw,
+    blockerBadges: activeBlockers.length > 0 ? activeBlockers.map(formatBlockerBadge) : ['Väntar']
+   });
+   continue;
+  }
+
+  actionable.push(raw);
+  if (unlockedSet.has(raw.id)) {
+   unlocked.push(raw);
+  }
+ }
+
+ return {actionable, unlocked, waiting, done};
+}
+
 /**
  * Skapar en fristående controller för slide-over-inkorgen `Mitt`.
  */
@@ -21,6 +76,7 @@ export function createMyInboxController({
  getServer = () => '',
  getHeaders = () => ({}),
  getHostEl = () => globalThis.document?.body,
+ getCoreActions = null,
  onOpenDoc = null,
  toolUrl = null,
  onCountsChanged = null,
@@ -32,6 +88,7 @@ export function createMyInboxController({
  let loading = false;
  let errorMsg = '';
  let state = {todos: [], mentions: [], openTodoCount: 0, unreadCount: 0};
+ let coreLanes = {actionable: [], unlocked: [], waiting: [], done: []};
 
  const base = () => String(getServer?.() || globalThis.location?.origin || '').replace(/\/+$/, '');
  const reqHeaders = () => ({
@@ -53,6 +110,12 @@ export function createMyInboxController({
     openTodoCount: Number(data.openTodoCount ?? 0),
     unreadCount: Number(data.unreadCount ?? 0)
    };
+   if (typeof getCoreActions === 'function') {
+    const coreData = await getCoreActions();
+    if (coreData && Array.isArray(coreData.actions)) {
+     coreLanes = partitionInboxActions(coreData.actions, {unlockedActionIds: coreData.unlockedActionIds});
+    }
+   }
    onCountsChanged?.({openTodoCount: state.openTodoCount, unreadCount: state.unreadCount});
   } catch (err) {
    errorMsg = err?.message || 'Kunde inte hämta Mitt.';
@@ -242,6 +305,7 @@ export function createMyInboxController({
   toggle,
   refresh,
   isOpen: () => isOpen,
+  getCoreLanes: () => coreLanes,
   destroy
  };
 }

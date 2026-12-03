@@ -206,6 +206,7 @@ export function textToBlocks(text) {
  const lines = String(text ?? '').split(/\r?\n/);
  const blocks = [];
  let pendingChecklist = [];
+ let pendingBullets = [];
  let pendingParagraph = [];
 
  const flushParagraph = () => {
@@ -220,18 +221,42 @@ export function textToBlocks(text) {
    pendingChecklist = [];
   }
  };
+ const flushBullets = () => {
+  if (pendingBullets.length > 0) {
+   blocks.push({id: nextId('blk'), kind: 'bullets', items: pendingBullets});
+   pendingBullets = [];
+  }
+ };
 
  for (const raw of lines) {
   const line = raw.trimEnd();
   if (!line.trim()) {
    flushParagraph();
    flushChecklist();
+   flushBullets();
+   continue;
+  }
+  const imgTok = line.match(/^\[\[img:([^|\]]+)(?:\|([^\]]*))?\]\]$/i);
+  if (imgTok) {
+   flushParagraph();
+   flushChecklist();
+   flushBullets();
+   blocks.push({id: nextId('blk'), kind: 'image', imageUrl: imgTok[1].trim(), text: String(imgTok[2] || '').trim()});
+   continue;
+  }
+  const mdImg = line.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+  if (mdImg) {
+   flushParagraph();
+   flushChecklist();
+   flushBullets();
+   blocks.push({id: nextId('blk'), kind: 'image', imageUrl: mdImg[2].trim(), text: String(mdImg[1] || '').trim()});
    continue;
   }
   const h1 = line.match(/^#\s+(.+)$/);
   if (h1) {
    flushParagraph();
    flushChecklist();
+   flushBullets();
    blocks.push({id: nextId('blk'), kind: 'heading', level: 1, text: h1[1].trim()});
    continue;
   }
@@ -239,19 +264,122 @@ export function textToBlocks(text) {
   if (h2) {
    flushParagraph();
    flushChecklist();
+   flushBullets();
    blocks.push({id: nextId('blk'), kind: 'heading', level: 2, text: h2[1].trim()});
    continue;
   }
-  const chk = line.match(/^[-*]\s*\[([ xX])\]\s+(.+)$/);
+  const chk = line.match(/^(?:[-*+]\s*)?\[([ xX]?)\]\s+(.+)$/);
   if (chk) {
    flushParagraph();
+   flushBullets();
    pendingChecklist.push({id: nextId('chk'), text: chk[2].trim(), done: chk[1].toLowerCase() === 'x', owner: '', deadline: ''});
    continue;
   }
+  const plusChk = line.match(/^\+\s+(.+)$/);
+  if (plusChk) {
+   flushParagraph();
+   flushBullets();
+   pendingChecklist.push({id: nextId('chk'), text: plusChk[1].trim(), done: false, owner: '', deadline: ''});
+   continue;
+  }
+  const starBullet = line.match(/^\*\s+(.+)$/);
+  if (starBullet) {
+   flushParagraph();
+   flushChecklist();
+   pendingBullets.push({id: nextId('bul'), text: starBullet[1].trim()});
+   continue;
+  }
   flushChecklist();
+  flushBullets();
   pendingParagraph.push(line);
  }
  flushParagraph();
  flushChecklist();
+ flushBullets();
  return blocks.length > 0 ? blocks : [{id: nextId('blk'), kind: 'paragraph', text: ''}];
+}
+
+/**
+ * Matchar + (checklista), * (punktlista) eller [ ]/[x] i början av ett textblock.
+ * Matchar aldrig *kursiv* eller **fetstil** eftersom mellanslag krävs efter *.
+ */
+export function matchParagraphListShortcut(text, {suppressedTriggers = null, allowBareTrigger = false} = {}) {
+ const raw = String(text ?? '');
+ const isSuppressed = trigger => Boolean(suppressedTriggers && typeof suppressedTriggers.has === 'function' && suppressedTriggers.has(trigger));
+
+ const plusMatch = raw.match(/^\+(?:\s+|\u00a0)(.*)$/);
+ if (plusMatch) {
+  if (isSuppressed('+')) return null;
+  return {kind: 'checklist', text: plusMatch[1].trimStart(), done: false, trigger: '+'};
+ }
+
+ const starMatch = raw.match(/^\*(?:\s+|\u00a0)(.*)$/);
+ if (starMatch) {
+  if (isSuppressed('*')) return null;
+  return {kind: 'bullets', text: starMatch[1].trimStart(), done: false, trigger: '*'};
+ }
+
+ const boxMatch = raw.match(/^((?:[-*+]\s*)?\[([ xX]?)\])(?:\s+|\u00a0)(.*)$/);
+ if (boxMatch) {
+  const trigger = boxMatch[1];
+  if (isSuppressed(trigger)) return null;
+  return {kind: 'checklist', text: boxMatch[3].trimStart(), done: boxMatch[2].toLowerCase() === 'x', trigger};
+ }
+
+ if (allowBareTrigger) {
+  const trimmed = raw.trim();
+  if (trimmed === '+' && !isSuppressed('+')) {
+   return {kind: 'checklist', text: '', done: false, trigger: '+'};
+  }
+  if (trimmed === '*' && !isSuppressed('*')) {
+   return {kind: 'bullets', text: '', done: false, trigger: '*'};
+  }
+ }
+
+ return null;
+}
+
+/**
+ * Avgör vad Backspace i en checklista eller punktlista ska göra:
+ * - På den enda raden (tom eller vid markörposition 0): växla tillbaka till vanligt textblock
+ *   (behåller '+' eller '*' om blocket precis auto-konverterades och fältet är tomt).
+ * - På tom rad bland flera rader: ta bort raden och flytta fokus till föregående rad.
+ */
+export function resolveListBackspaceAction({
+ items = [],
+ itemId,
+ value = '',
+ selectionStart = 0,
+ selectionEnd = 0,
+ lastAutoConverted = null,
+ pageId = '',
+ blockId = ''
+} = {}) {
+ const list = Array.isArray(items) ? items : [];
+ const atStart = selectionStart === 0 && selectionEnd === 0;
+
+ if (list.length <= 1 && (value === '' || atStart)) {
+  const wasJustAutoConverted = Boolean(
+   lastAutoConverted && lastAutoConverted.pageId === pageId && lastAutoConverted.blockId === blockId && lastAutoConverted.itemId === itemId
+  );
+  const trigger = wasJustAutoConverted ? String(lastAutoConverted.trigger || '') : '';
+  const restoreTrigger = Boolean(wasJustAutoConverted && value === '' && trigger);
+  return {
+   action: 'revert-to-paragraph',
+   text: restoreTrigger ? trigger : String(value ?? ''),
+   suppressTrigger: restoreTrigger ? trigger : '',
+   caretAtEnd: restoreTrigger
+  };
+ }
+
+ if (list.length > 1 && value === '') {
+  const idx = list.findIndex(it => it.id === itemId);
+  const focusItemId = list[Math.max(0, idx - 1)]?.id || null;
+  return {
+   action: 'delete-item',
+   focusItemId
+  };
+ }
+
+ return {action: 'none'};
 }

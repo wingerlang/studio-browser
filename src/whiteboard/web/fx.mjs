@@ -2,7 +2,7 @@
 
 const reduceMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function toast(root, text, {tone = 'info', ms = 3200} = {}) {
+export function toast(root, text, {tone = 'info', ms, actionLabel = '', actionHref = '', onAction = null} = {}) {
  let stack = root.querySelector('.toasts');
  if (!stack) {
   stack = document.createElement('div');
@@ -12,13 +12,51 @@ export function toast(root, text, {tone = 'info', ms = 3200} = {}) {
   root.append(stack);
  }
  const el = document.createElement('div');
- el.className = `toast toast-${tone}`;
- el.textContent = text;
- stack.append(el);
- setTimeout(() => {
+ el.className = `toast toast-${tone}${actionLabel ? ' has-action' : ''}`;
+ const msgEl = document.createElement('span');
+ msgEl.className = 'toast-msg';
+ msgEl.textContent = text;
+ el.append(msgEl);
+
+ const durationMs = Number.isFinite(Number(ms)) ? Number(ms) : actionLabel ? 7500 : 3200;
+ let dismissTimer = null;
+ const dismiss = () => {
+  clearTimeout(dismissTimer);
   el.classList.add('out');
-  setTimeout(() => el.remove(), 300);
- }, ms);
+  const t = setTimeout(() => el.remove(), 300);
+  t?.unref?.();
+ };
+ const armDismiss = () => {
+  clearTimeout(dismissTimer);
+  dismissTimer = setTimeout(dismiss, durationMs);
+  dismissTimer?.unref?.();
+ };
+
+ if (actionLabel) {
+  const actEl = actionHref && !onAction ? document.createElement('a') : document.createElement('button');
+  actEl.className = 'toast-action';
+  actEl.textContent = actionLabel;
+  if (actEl.tagName === 'A') {
+   actEl.href = actionHref;
+   actEl.target = '_blank';
+   actEl.rel = 'noopener';
+   actEl.addEventListener('click', () => dismiss());
+  } else {
+   actEl.type = 'button';
+   actEl.addEventListener('click', ev => {
+    ev.stopPropagation();
+    onAction?.();
+    dismiss();
+   });
+  }
+  el.append(actEl);
+  el.addEventListener('pointerenter', () => clearTimeout(dismissTimer));
+  el.addEventListener('pointerleave', () => armDismiss());
+ }
+
+ stack.append(el);
+ armDismiss();
+ return el;
 }
 
 /** Emojis som sprutar ut från en punkt (skärmkoordinater i root). */

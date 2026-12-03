@@ -2,7 +2,10 @@
 
 import {qrSvg} from '../qr/qr.mjs';
 import {createAiCommandBarController} from './aiCommandBar.mjs';
+import {openPaletteForHost, registerCommandHost} from './commandPalette.mjs';
+import {queryLiveSpaceDocs} from './graphClient.mjs';
 import {createMyInboxController} from './myInbox.mjs';
+import {attachRootRefPicker} from './refPicker.mjs';
 import {escHtml} from './tokens.mjs';
 
 const TOOL_SEGMENTS = {
@@ -116,7 +119,8 @@ export function describeAccessPill(access) {
  * Renderar in i valfritt mount-element (som döljs automatiskt av `:host([in-studio])`).
  */
 export function createDocumentBarController({
- mountEl,
+ mountEl = null,
+ hostEl = null,
  popoverHostEl = null,
  tool = 'whiteboard',
  getRoomId,
@@ -165,17 +169,32 @@ export function createDocumentBarController({
 
  const getHost = () => popoverHostEl || mountEl?.getRootNode?.()?.querySelector?.('div') || mountEl;
 
+ const authHeaders = () => {
+  const h = {};
+  const adm = typeof getAdminKey === 'function' ? getAdminKey() : getAdminKey;
+  const tkt = typeof getTicket === 'function' ? getTicket() : getTicket;
+  if (adm) h['x-admin-key'] = adm;
+  if (tkt) h.authorization = `Bearer ${tkt}`;
+  return h;
+ };
+
+ const rootNode = mountEl?.getRootNode?.();
+ const detachRefPicker =
+  tool !== 'studio' && rootNode && rootNode !== globalThis.document
+   ? attachRootRefPicker(rootNode, {
+      getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
+      getHeaders: authHeaders,
+      popoverHostEl: getHost(),
+      queryDocs: () => queryLiveSpaceDocs(rootNode?.host || mountEl),
+      onOpenFinder: () => rootNode?.host?.openFinder?.(),
+      humanMentions: tool === 'notes'
+     })
+   : () => {};
+
  const aiBar = createAiCommandBarController({
   getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
   getRoomId,
-  getHeaders: () => {
-   const h = {};
-   const adm = typeof getAdminKey === 'function' ? getAdminKey() : getAdminKey;
-   const tkt = typeof getTicket === 'function' ? getTicket() : getTicket;
-   if (adm) h['x-admin-key'] = adm;
-   if (tkt) h.authorization = `Bearer ${tkt}`;
-   return h;
-  },
+  getHeaders: authHeaders,
   getHostEl: getHost,
   canUse: () => showInbox() && Boolean(getRoomId?.()),
   onToast: msg => onToast?.(msg)
@@ -183,14 +202,7 @@ export function createDocumentBarController({
 
  const inbox = createMyInboxController({
   getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
-  getHeaders: () => {
-   const h = {};
-   const adm = typeof getAdminKey === 'function' ? getAdminKey() : getAdminKey;
-   const tkt = typeof getTicket === 'function' ? getTicket() : getTicket;
-   if (adm) h['x-admin-key'] = adm;
-   if (tkt) h.authorization = `Bearer ${tkt}`;
-   return h;
-  },
+  getHeaders: authHeaders,
   getHostEl: getHost,
   onOpenDoc,
   toolUrl: adapter.toolUrl,
@@ -267,6 +279,7 @@ export function createDocumentBarController({
   const pop = document.createElement('div');
   pop.className = 'suite-doc-popover';
   pop.setAttribute('role', 'dialog');
+  let shareUrl = getShareUrl?.() || (globalThis.location ? `${globalThis.location.origin}${adapter.toolUrl(roomId, tool)}` : '');
 
   if (openMenu === 'file') {
    if (subView === 'open') {
@@ -339,7 +352,6 @@ export function createDocumentBarController({
    }
   } else if (openMenu === 'access') {
    const pill = describeAccessPill(access);
-   const shareUrl = getShareUrl?.() || (globalThis.location ? `${globalThis.location.origin}${adapter.toolUrl(roomId, tool)}` : '');
    const invites = Array.isArray(access.invites) ? access.invites : [];
    const qr = access.mode === 'public' && shareUrl ? qrSvg(shareUrl, {size: 168, dark: '#0f172a', light: '#ffffff'}) : '';
 
@@ -594,6 +606,7 @@ export function createDocumentBarController({
     <button type="button" class="suite-doc-btn" data-doc-menu="file" aria-haspopup="menu" aria-expanded="${openMenu === 'file' ? 'true' : 'false'}">Arkiv ▾</button>
    </div>
    <div class="suite-docbar-right">
+    <button type="button" class="suite-doc-btn" data-doc-action="palette" aria-haspopup="dialog" title="Kommandopalett &amp; snabbsök (Ctrl+K)">⌘K</button>
     ${
      inboxEligible
       ? `<button type="button" class="suite-doc-btn" data-doc-action="ai" aria-haspopup="dialog" title="Concept AI (Ctrl+J)">✦</button><button type="button" class="suite-doc-btn suite-doc-mitt" data-doc-action="mitt" aria-haspopup="dialog" title="Mitt — Taggningar & uppgifter">Mitt${inboxBadge > 0 ? ` <span class="suite-doc-mitt-badge">${inboxBadge}</span>` : ''}</button>`
@@ -618,6 +631,14 @@ export function createDocumentBarController({
     titleInp.blur();
    }
    e.stopPropagation();
+  });
+
+  mountEl.querySelector('[data-doc-action="palette"]')?.addEventListener('click', e => {
+   e.stopPropagation();
+   closeMenu();
+   inbox.close();
+   aiBar.close();
+   openPalette();
   });
 
   mountEl.querySelector('[data-doc-action="ai"]')?.addEventListener('click', e => {
@@ -656,13 +677,46 @@ export function createDocumentBarController({
   });
  }
 
+ const resolvedHost = hostEl || mountEl?.getRootNode?.()?.host || popoverHostEl?.getRootNode?.()?.host || null;
+ const unregisterCommandHost = resolvedHost
+  ? registerCommandHost(resolvedHost, () => ({
+     tool,
+     adapter,
+     getRoomId,
+     getServer,
+     getTitle,
+     getAccess,
+     getSaveState,
+     getShareUrl,
+     isAdmin,
+     onRename,
+     onOpenDoc,
+     onImport,
+     onExport,
+     onHistory,
+     onAccessChanged,
+     onToast,
+     aiBar,
+     inbox,
+     navigateToDoc,
+     popoverHostEl: getHost()
+    }))
+  : () => {};
+
+ function openPalette(opts = {}) {
+  if (!resolvedHost) return null;
+  return openPaletteForHost(resolvedHost, {initialMode: 'hybrid', ...opts});
+ }
+
  function destroy() {
   globalThis.removeEventListener?.('pointerdown', onDocPointerDown, true);
   globalThis.removeEventListener?.('keydown', onDocKeyDown, true);
+  unregisterCommandHost();
+  detachRefPicker?.();
   aiBar.destroy();
   inbox.destroy();
   removePopover();
  }
 
- return {sync, closeMenu, destroy, adapter, inbox, aiBar};
+ return {sync, closeMenu, destroy, openPalette, adapter, inbox, aiBar};
 }

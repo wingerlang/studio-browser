@@ -1,6 +1,8 @@
 // Datamodell för Studio | Mind: radiell/organisk/träd-tankekarta med live-förflyttningar, färgpalett, hopfällning, röster och behörighetsstyrning.
 // Ren ESM utan beroenden så samma kod körs i webbläsaren och servern.
 
+import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
+
 export const MINDMAP_COLORS = [
  '#38bdf8',
  '#a855f7',
@@ -85,6 +87,7 @@ export function createMindmapState({id = 'm_1', title = 'Tankekarta', rootLabel 
   permissions: {editMode: 'collab', allowVotes: true},
   timer: null,
   watermark: null,
+  liveWidgets: {},
   rootId: 'root',
   people: {},
   nodes: {
@@ -179,6 +182,8 @@ export const MINDMAP_OPS = {
     order: nextOrder,
     dx: Number.isFinite(Number(op.dx)) ? Math.round(Number(op.dx)) : 0,
     dy: Number.isFinite(Number(op.dy)) ? Math.round(Number(op.dy)) : 0,
+    ...(Number.isFinite(Number(op.w)) ? {w: Math.max(112, Math.min(560, Math.round(Number(op.w))))} : {}),
+    ...(Number.isFinite(Number(op.h)) ? {h: Math.max(36, Math.min(360, Math.round(Number(op.h))))} : {}),
     ...(dir ? {dir} : {}),
     ...(Number.isFinite(Number(op.fx)) && Number.isFinite(Number(op.fy)) ? {fx: Math.round(Number(op.fx)), fy: Math.round(Number(op.fy))} : {}),
     authorId: actor.id,
@@ -204,6 +209,8 @@ export const MINDMAP_OPS = {
   const dy = op.dy !== undefined ? Math.max(-1200, Math.min(1200, Math.round(Number(op.dy) || 0))) : (n.dy ?? 0);
   const fx = op.fx !== undefined && Number.isFinite(Number(op.fx)) ? Math.round(Number(op.fx)) : n.fx;
   const fy = op.fy !== undefined && Number.isFinite(Number(op.fy)) ? Math.round(Number(op.fy)) : n.fy;
+  const w = op.w === null ? undefined : op.w !== undefined && Number.isFinite(Number(op.w)) ? Math.max(112, Math.min(560, Math.round(Number(op.w)))) : n.w;
+  const h = op.h === null ? undefined : op.h !== undefined && Number.isFinite(Number(op.h)) ? Math.max(36, Math.min(360, Math.round(Number(op.h)))) : n.h;
   const updated = {
    ...n,
    text: text || n.text,
@@ -215,6 +222,10 @@ export const MINDMAP_OPS = {
    dy,
    ...(Number.isFinite(fx) && Number.isFinite(fy) ? {fx, fy} : {})
   };
+  if (Number.isFinite(w)) updated.w = w;
+  else delete updated.w;
+  if (Number.isFinite(h)) updated.h = h;
+  else delete updated.h;
   const nextNodes = {...state.nodes, [n.id]: updated};
   const touchedNodes = [n.id];
   if (op.recolorSubtree && isHex(op.color)) {
@@ -347,6 +358,23 @@ export const MINDMAP_OPS = {
     : null;
   }
   return {ok: true, state: next, touched: {all: true}};
+ },
+
+ 'widget.update'(state, op, actor, at) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Tankekartan är avslutad.');
+  const isLockedOrFrozen = Boolean(state.locked || state.frozen || state.settings?.frozen);
+  const isGuest = !actor || actor.role === 'guest' || actor.isGuest === true || actor.via === 'name' || String(actor.id ?? '').startsWith('g:');
+  const isViewer = actor?.role === 'viewer';
+  const allowVotes = getMindmapPermissions(state).allowVotes !== false;
+  if (String(op?.kind || '').toLowerCase() === 'poll' && String(op?.action || '').toLowerCase() === 'vote' && !allowVotes && actor?.role !== 'admin') {
+   return fail('Röstning är avstängd.');
+  }
+  const canEdit = actor?.role === 'admin' || (!isLockedOrFrozen && !isGuest && !isViewer && canEditMindmap(state, actor));
+  const allowGuestPoll = !state.closedAt && !isLockedOrFrozen && !isViewer && allowVotes;
+  const prevWidgets = state.liveWidgets && typeof state.liveWidgets === 'object' && !Array.isArray(state.liveWidgets) ? state.liveWidgets : {};
+  const res = applyLiveWidgetUpdate(prevWidgets, op, actor, at, {canEdit, allowGuestPoll, participants: []});
+  if (!res.ok) return fail(res.error);
+  return {ok: true, state: {...state, liveWidgets: res.state}, touched: {widgets: true}};
  }
 };
 
@@ -360,7 +388,9 @@ export function applyMindmapOp(state, op, actor = {id: 'sys', name: 'Facilitator
 }
 
 export function projectMindmapState(state) {
- return state;
+ if (!state || typeof state !== 'object') return state;
+ const liveWidgets = state.liveWidgets && typeof state.liveWidgets === 'object' && !Array.isArray(state.liveWidgets) ? state.liveWidgets : {};
+ return state.liveWidgets === liveWidgets ? state : {...state, liveWidgets};
 }
 
 export function patchForMindmap(state, touched) {
@@ -370,6 +400,7 @@ export function patchForMindmap(state, touched) {
   patch.nodes = {};
   for (const id of touched.nodes) patch.nodes[id] = state.nodes[id] ?? null;
  }
+ if (touched.widgets) patch.liveWidgets = state.liveWidgets ?? {};
  if (touched.meta) patch.title = state.title;
  return patch;
 }
@@ -384,6 +415,7 @@ export function applyMindmapPatch(state, patch) {
    else delete next.nodes[id];
   }
  }
+ if (patch.liveWidgets && typeof patch.liveWidgets === 'object') next.liveWidgets = patch.liveWidgets;
  if ('title' in patch) next.title = patch.title;
  return next;
 }
@@ -410,9 +442,11 @@ function resolveNodeOverlaps(rawPos, rootId, detailMode = 'compact') {
   const descLines = isRich && p.node?.description ? Math.min(3, Math.ceil(String(p.node.description).length / 32)) : 0;
   const secretExtra = detailMode === 'facilitator' && p.node?.hiddenNotes ? 26 : 0;
   const isRoot = p.id === rootId;
+  const autoW = isRoot ? Math.max(170, Math.min(270, len * 9.2 + 76)) : Math.max(isRich ? 190 : 144, Math.min(266, len * 8.6 + 70));
+  const autoH = (isRoot ? 60 : 52) + descLines * 16 + secretExtra;
   dims.set(p.id, {
-   w: isRoot ? Math.max(170, Math.min(270, len * 9.2 + 76)) : Math.max(isRich ? 190 : 144, Math.min(266, len * 8.6 + 70)),
-   h: (isRoot ? 60 : 52) + descLines * 16 + secretExtra
+   w: Number.isFinite(p.node?.w) ? Math.max(autoW, p.node.w) : autoW,
+   h: Number.isFinite(p.node?.h) ? Math.max(autoH, p.node.h) : autoH
   });
  }
  const padX = 20;
@@ -469,7 +503,7 @@ function resolveNodeOverlaps(rawPos, rootId, detailMode = 'compact') {
 export function layoutMindmap(state, modeOverride = null) {
  const nodes = state.nodes ?? {};
  const children = buildChildrenMap(nodes);
- const mode = MINDMAP_LAYOUTS.includes(modeOverride) ? modeOverride : MINDMAP_LAYOUTS.includes(state.layoutMode) ? state.layoutMode : 'tree';
+ const mode = MINDMAP_LAYOUTS.includes(modeOverride) ? modeOverride : MINDMAP_LAYOUTS.includes(state.layoutMode) ? state.layoutMode : 'radial';
 
  const leafCount = new Map();
  const countLeaves = id => {

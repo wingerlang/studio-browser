@@ -176,6 +176,9 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
    case 'ref-update':
     emit('ref-update', msg);
     break;
+   case 'session':
+    emit('session', msg);
+    break;
    case 'crdt':
     emit('crdt', msg);
     break;

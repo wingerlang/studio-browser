@@ -96,6 +96,7 @@ export function openContextMenu(root, {x = 12, y = 12, title = '', items = []} =
  };
  const onKey = ev => {
   if (ev.key === 'Escape') {
+   ev.preventDefault();
    ev.stopPropagation();
    close();
   }

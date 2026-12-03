@@ -2,7 +2,15 @@
 // vyer (Kort, Galleri, Tabell, Träd), lokal mappsynk (File System Access API) och Blob Store.
 
 import {connectRealtime} from '../../realtime/client.mjs';
+import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
+import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {syncIdleFooter} from '../../suite/docStats.mjs';
+import {openMediaViewer} from '../../suite/mediaViewer.mjs';
+import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
+import {attachToolStyles} from '../../suite/styleLoader.mjs';
+import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
+import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -226,6 +234,7 @@ export class EmergensSource extends HTMLElement {
   this._unbindShortcuts = null;
   this._unbindRemoteUndo = null;
   this._onKeyDown = e => {
+   if (isEventInsideSuiteModal(e)) return;
    if (e.key === 'Escape') {
     if (this.modalKind) {
      this.modalKind = null;
@@ -270,6 +279,9 @@ export class EmergensSource extends HTMLElement {
  }
 
  activeThemeId() {
+  if (this.hasAttribute('in-studio') || this.dataset?.view === 'embedded') {
+   return normalizeStudioThemeId(this.getAttribute('theme') || this.doc?.theme || 'space');
+  }
   return normalizeStudioThemeId(this.doc?.theme || this.getAttribute('theme') || 'space');
  }
 
@@ -279,20 +291,23 @@ export class EmergensSource extends HTMLElement {
 
  connectedCallback() {
   if (!this.shell) {
-   const suiteLink = document.createElement('link');
-   suiteLink.rel = 'stylesheet';
-   suiteLink.href = new URL('../../suite/suite.css', import.meta.url).href;
-   const cssLink = document.createElement('link');
-   cssLink.rel = 'stylesheet';
-   cssLink.href = new URL('./source.css', import.meta.url).href;
    this.shell = document.createElement('div');
    this.shell.className = 'src-root';
-   this.root.append(suiteLink, cssLink, this.shell);
+   this.root.append(this.shell);
+   attachToolStyles(this.root, {
+    hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./source.css', import.meta.url).href],
+    revealEl: this.shell
+   });
   }
   this._unbindShortcuts = bindHistoryShortcuts(globalThis, {
    onUndo: () => this.undo(),
    onRedo: () => this.redo()
   });
+  this._onCommandCollect = e => this.handleCommandCollect(e);
+  this.addEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
+  this._detachTextFormat = attachUniversalTextFormatShortcuts(this.root, {shouldIgnore: isEventInsideSuiteModal});
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = attachPointerMotionGuard(this.shell);
   globalThis.addEventListener('click', this._onDocClick);
   globalThis.addEventListener('keydown', this._onKeyDown);
   void this.loadCatalog();
@@ -305,8 +320,13 @@ export class EmergensSource extends HTMLElement {
   this._connectRescueTimer = null;
   this._unbindShortcuts?.();
   this._unbindRemoteUndo?.();
+  this._detachTextFormat?.();
+  this._detachTextFormat = null;
+  this._detachMotionGuard?.();
+  this._detachMotionGuard = null;
   globalThis.removeEventListener('click', this._onDocClick);
   globalThis.removeEventListener('keydown', this._onKeyDown);
+  this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
   this.docBar?.destroy?.();
   this.rt?.close?.();
  }
@@ -328,6 +348,9 @@ export class EmergensSource extends HTMLElement {
     }
    }
   } else {
+   if (name === 'theme' && this.shell) {
+    applyStudioTheme(this.shell, this.activeThemeId());
+   }
    this.render();
   }
  }
@@ -587,6 +610,70 @@ export class EmergensSource extends HTMLElement {
    this.render();
   }
   return res;
+ }
+
+ async saveNow() {
+  await this.rt?.flushNow?.();
+  if (this.doc && String(this.roomId || '').startsWith('src_loc_')) {
+   saveLocalDoc(this.doc);
+  }
+  this.statusBanner = 'Sparat ✓';
+  this.render();
+  setTimeout(() => {
+   if (this.statusBanner === 'Sparat ✓') {
+    this.statusBanner = '';
+    this.render();
+   }
+  }, 2000);
+ }
+
+ handleCommandCollect(e) {
+  const collector = e.detail;
+  if (!collector) return;
+  collector.setCapability('openSearch', () => {
+   const inp = this.shell?.querySelector('[data-src-search], [data-hub-search]');
+   inp?.focus?.();
+  });
+  if (!this.doc) return;
+  collector.setCapability('openQr', () => {
+   const info = resolveShareInfo({
+    roomId: this.roomId,
+    tool: 'source',
+    server: this.server,
+    shareUrl: this.getAttribute('share-url') || '',
+    code: this.getAttribute('room-code') || ''
+   });
+   openShareQrModal(this.shell || this.root, {
+    title: `Dela & QR · ${this.doc?.title || 'Concept | Source'}`,
+    ...info,
+    onCopied: () => {
+     this.statusBanner = 'Länk kopierad!';
+     this.render();
+    }
+   });
+  });
+  const allObjs = Object.values(this.doc.objects || {});
+  const picked = this.selectedIds?.size ? allObjs.filter(o => this.selectedIds.has(o.id)) : allObjs.filter(o => o.status === 'approved' || o.public);
+  const transferPool = picked.length ? picked : allObjs;
+  if (transferPool.length) {
+   collector.setCapability('sendToTool', targetTool => this.sendToTarget(targetTool, transferPool));
+   const subtitle = `${transferPool.length} objekt`;
+   for (const t of [
+    {tool: 'deck', label: 'Skicka till Deck', aliases: ['deck', 'slides']},
+    {tool: 'whiteboard', label: 'Skicka till Board', aliases: ['board', 'whiteboard']},
+    {tool: 'notes', label: 'Skicka till Notes', aliases: ['notes']},
+    {tool: 'ark', label: 'Skicka till Ark', aliases: ['ark']}
+   ]) {
+    collector.addMoveAction({
+     id: `source-send:${t.tool}`,
+     title: t.label,
+     subtitle,
+     icon: '↗',
+     aliases: t.aliases,
+     run: () => this.sendToTarget(t.tool, transferPool)
+    });
+   }
+  }
  }
 
  async undo() {
@@ -1014,7 +1101,7 @@ export class EmergensSource extends HTMLElement {
    <label class="src-check-wrap" title="Markera för massåtgärd eller export">
     <input type="checkbox" class="src-card-check" data-select-obj="${escHtml(o.id)}" ${selected ? 'checked' : ''} aria-label="Markera ${escHtml(o.title)}">
    </label>
-   ${imgUrl ? `<img class="src-card-img" src="${escHtml(imgUrl)}" alt="${escHtml(o.title)}">` : ''}
+   ${imgUrl ? `<div class="src-card-img-wrap"><img class="src-card-img" data-src-enlarge="${escHtml(o.id)}" src="${escHtml(imgUrl)}" alt="${escHtml(o.title)}"><button type="button" class="src-img-zoom-btn" data-src-enlarge="${escHtml(o.id)}" title="Förstora bild">⤢</button></div>` : ''}
    <div class="src-card-body">
     <div class="src-card-top">
      <h3 class="src-card-title">${KIND_ICONS[o.kind] || '🗂'} ${escHtml(o.title)}</h3>
@@ -1635,34 +1722,38 @@ export class EmergensSource extends HTMLElement {
   if (!inStudio) {
    const slot = this.shell.querySelector('[data-docbar-slot]');
    slot?.replaceWith(this.docBarEl);
-   if (!this.docBar) {
-    this.docBar = createDocumentBarController({
-     mountEl: this.docBarEl,
-     popoverHostEl: this.shell,
-     tool: 'source',
-     getServer: () => this.server,
-     getRoomId: () => this.roomId,
-     getTitle: () => this.doc?.title || 'Concept | Source',
-     getAccess: () => this.docAccess,
-     isAdmin: () => this.isAdmin,
-     canRename: () => this.canMutate,
-     getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
-     getTicket: () => this.getAttribute('ticket') || '',
-     onRename: title => this.op({type: 'source.title', title}),
-     onAccessChanged: acc => {
-      this.docAccess = acc;
-      this.docBar?.sync();
-     },
-     onExport: () => {
-      this.modalKind = 'export';
-      this.render();
-     }
-    });
-   }
+  }
+  if (!this.docBar) {
+   this.docBar = createDocumentBarController({
+    mountEl: inStudio ? null : this.docBarEl,
+    hostEl: this,
+    popoverHostEl: this.shell,
+    tool: 'source',
+    getServer: () => this.server,
+    getRoomId: () => this.roomId,
+    getTitle: () => this.doc?.title || 'Concept | Source',
+    getAccess: () => this.docAccess,
+    isAdmin: () => this.isAdmin,
+    canRename: () => this.canMutate,
+    getAdminKey: () => this.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${this.roomId}`) || '',
+    getTicket: () => this.getAttribute('ticket') || '',
+    onRename: title => this.op({type: 'source.title', title}),
+    onAccessChanged: acc => {
+     this.docAccess = acc;
+     this.docBar?.sync();
+    },
+    onExport: () => {
+     this.modalKind = 'export';
+     this.render();
+    }
+   });
+  }
+  if (!inStudio) {
    this.docBar.sync();
   }
 
   this.wireEvents(items);
+  if (this.doc) syncIdleFooter(this.shell, this, 'source');
  }
 
  renderBulkDock(allObjects) {
@@ -1857,6 +1948,23 @@ export class EmergensSource extends HTMLElement {
    a.click();
    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
+  this.shell.querySelectorAll('[data-src-enlarge]').forEach(el =>
+   el.addEventListener('click', e => {
+    e.stopPropagation();
+    const obj = this.doc?.objects?.[el.dataset.srcEnlarge];
+    const url = obj?.media?.[0]?.url || el.getAttribute?.('src') || '';
+    if (url) {
+     openMediaViewer(this.root, {src: url, title: obj?.title || 'Bild', caption: obj?.summary || ''});
+    }
+   })
+  );
+  this.shell.querySelectorAll('.src-insp-preview').forEach(img =>
+   img.addEventListener('click', e => {
+    e.stopPropagation();
+    const url = img.getAttribute('src') || img.src;
+    if (url) openMediaViewer(this.root, {src: url, title: img.alt || 'Förhandsvisning'});
+   })
+  );
   this.shell.querySelectorAll('[data-approve-id]').forEach(btn =>
    btn.addEventListener('click', e => {
     e.stopPropagation();

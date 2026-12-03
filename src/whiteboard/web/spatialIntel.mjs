@@ -1,5 +1,7 @@
 // Spatial intelligens för Whiteboard: staplade kort, genomträngning, utspridning & målsektion.
 
+import {computeSpreadLayout} from '../../suite/spatialLayout.mjs';
+
 /**
  * Hittar alla kort på aktiv flik som ligger under en världskoordinat, överst först.
  */
@@ -28,27 +30,11 @@ export function nextStackedNoteId(stack, currentId) {
  */
 export function computeSpreadPositions(notes, gap = 22) {
  if (!Array.isArray(notes) || notes.length < 2) return [];
- const sorted = [...notes].sort((a, b) => a.y - b.y || a.x - b.x);
- const baseX = Math.min(...sorted.map(n => n.x));
- const baseY = Math.min(...sorted.map(n => n.y));
- const cols = Math.min(3, Math.ceil(Math.sqrt(sorted.length * 1.4)));
- let cx = baseX;
- let cy = baseY;
- let rowH = 0;
- const moves = [];
- sorted.forEach((n, idx) => {
-  if (idx > 0 && idx % cols === 0) {
-   cx = baseX;
-   cy += rowH + gap;
-   rowH = 0;
-  }
-  const w = n.w ?? 200;
-  const h = n.h ?? 150;
-  moves.push({id: n.id, x: Math.round(cx), y: Math.round(cy)});
-  cx += w + gap;
-  rowH = Math.max(rowH, h);
- });
- return moves;
+ return computeSpreadLayout(notes, {gap, maxCols: 3}).map(m => ({
+  id: m.id,
+  x: Math.round(m.x),
+  y: Math.round(m.y)
+ }));
 }
 
 /**
