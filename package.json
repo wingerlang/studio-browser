@@ -43,10 +43,12 @@
     "./suite/startView": "./src/suite/startView.mjs",
     "./suite/liveStage": "./src/suite/liveStage.mjs",
     "./suite/dailyLenses": "./src/suite/dailyLenses.mjs",
+    "./suite/datasets": "./src/suite/datasets.mjs",
     "./protocol/aiPlanner": "./src/protocol/aiPlanner.mjs",
     "./protocol/geminiPlanner": "./src/protocol/geminiPlanner.mjs",
     "./protocol/registry": "./src/protocol/registry.mjs",
     "./deck/manifest": "./src/deck/manifest.mjs",
+    "./deck/model": "./src/deck/model.mjs",
     "./suite/suite.css": "./src/suite/suite.css"
   }
 }
