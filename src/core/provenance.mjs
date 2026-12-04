@@ -1,6 +1,7 @@
 // Enhetlig spårbarhet ("våra tillägg"), revisionsstegning och gemensam undo/redo-motor
 // för alla Concept-linser i @emergens/tools. Ren ESM utan externa beroenden.
 
+/** @param {number | string} [now] */
 function toIsoTimestamp(now = Date.now()) {
  if (typeof now === 'string' && now.trim()) {
   const parsed = Date.parse(now);

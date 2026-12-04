@@ -14,11 +14,12 @@ function cleanSheetToken(sheetPrefix) {
 function resolveNamedRangeKeys(sheet, formulaRaw, selfKey) {
  const keys = [];
  const named = sheet?.namedRanges || {};
- for (const [name, entry] of Object.entries(named)) {
-  if (!name) continue;
-  const rx = new RegExp(`(^|[^A-Za-z0-9_.])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_(])`, 'i');
+ for (const [key, entry] of Object.entries(named)) {
+  const rangeName = typeof entry === 'string' ? key : String(entry?.name || key || '').trim();
+  if (!rangeName) continue;
+  const rx = new RegExp(`(^|[^A-Za-z0-9_.])${rangeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_(])`, 'i');
   if (!rx.test(formulaRaw)) continue;
-  const ref = typeof entry === 'string' ? entry : entry?.ref || '';
+  const ref = typeof entry === 'string' ? entry : entry?.range || entry?.ref || '';
   const parsed = parseRangeRef(ref);
   if (!parsed) continue;
   for (const item of expandRange(parsed.start, parsed.end, 200)) {
@@ -322,8 +323,37 @@ export function computeFormulaTaint(doc, sheetId, cellSecurityByKey = {}, {decla
  }
 
  const graphs = new Map();
- for (const sid of Object.keys(sheets)) {
+ const relevantCellsBySheet = new Map();
+ for (const [sid, sh] of Object.entries(sheets)) {
   graphs.set(sid, buildSheetDependencyGraph(doc, sid));
+  const coordMap = new Map();
+  for (const rawK of Object.keys(sh?.cells || {})) {
+   const parsed = parseCellKey(rawK);
+   if (parsed) coordMap.set(parsed.key, parsed);
+  }
+  relevantCellsBySheet.set(sid, coordMap);
+ }
+ for (const rawK of Object.keys(cellSecurityByKey || {})) {
+  const bang = rawK.indexOf('!');
+  const targetSid = bang > 0 ? rawK.slice(0, bang) : sheetId;
+  const cellPart = bang > 0 ? rawK.slice(bang + 1) : rawK;
+  const parsed = parseCellKey(cellPart);
+  if (!parsed || !relevantCellsBySheet.has(targetSid)) continue;
+  relevantCellsBySheet.get(targetSid).set(parsed.key, parsed);
+ }
+
+ function pushBoxDeps(targetSid, c1, c2, r1, r2, selfSid, selfKey, pushDep) {
+  const coordMap = relevantCellsBySheet.get(targetSid);
+  if (!coordMap) return;
+  const minC = Math.min(c1, c2);
+  const maxC = Math.max(c1, c2);
+  const minR = Math.min(r1, r2);
+  const maxR = Math.max(r1, r2);
+  for (const [itemKey, p] of coordMap.entries()) {
+   if (p.col < minC || p.col > maxC || p.row < minR || p.row > maxR) continue;
+   if (targetSid === selfSid && itemKey === selfKey) continue;
+   pushDep(targetSid, itemKey);
+  }
  }
 
  function ownSecurityFor(sid, canon) {
@@ -346,34 +376,51 @@ export function computeFormulaTaint(doc, sheetId, cellSecurityByKey = {}, {decla
   for (const k of g.precedents.get(canon) || []) {
    pushDep(sid, k);
   }
-  for (const xref of g.crossSheet.get(canon) || []) {
-   const targetSid = sheetNameToId.get(
-    String(xref.sheetName || '')
-     .trim()
-     .toLowerCase()
-   );
-   if (!targetSid) continue;
-   const parsed = parseRangeRef(xref.addr);
-   if (!parsed) continue;
-   for (const item of expandRange(parsed.start, parsed.end, 200)) {
-    pushDep(targetSid, item.key);
-   }
-  }
-  // Korsblads-namedRanges (t.ex. `=Lönepott*2` på Blad2 där Lönepott är definierat på Blad1)
+  // Fullständig områdestäckning (utan 200-cellers begränsning) för både samma blad och korsblad
   const rawFormula = String(sheets[sid]?.cells?.[canon]?.raw ?? '');
   if (rawFormula.startsWith('=')) {
+   for (const tok of extractFormulaRefTokens(rawFormula)) {
+    const ref = tok.ref;
+    const bang = ref.lastIndexOf('!');
+    let targetSid = sid;
+    let addr = ref;
+    if (bang > 0) {
+     const prefix = cleanSheetToken(ref.slice(0, bang));
+     const isSameSheet = prefix.toLowerCase() === String(sheets[sid]?.name || '').toLowerCase() || prefix === sid;
+     if (!isSameSheet) {
+      targetSid = sheetNameToId.get(prefix.trim().toLowerCase()) || '';
+      if (!targetSid) continue;
+     }
+     addr = ref.slice(bang + 1);
+    }
+    const parsedRange = parseRangeRef(addr);
+    if (parsedRange) {
+     pushBoxDeps(targetSid, parsedRange.start.col, parsedRange.end.col, parsedRange.start.row, parsedRange.end.row, sid, canon, pushDep);
+    } else {
+     const colRange = parseColumnRangeRef(addr);
+     if (colRange) {
+      pushBoxDeps(targetSid, colRange.col1, colRange.col2, 0, Number.MAX_SAFE_INTEGER, sid, canon, pushDep);
+     }
+    }
+   }
+   // Korsblads- och lokalblads-namedRanges (matchar explicit entry.name + entry.range utan 200-cellgräns)
    for (const [nrSid, nrSheet] of Object.entries(sheets)) {
-    for (const [name, entry] of Object.entries(nrSheet?.namedRanges || {})) {
-     if (!name) continue;
-     const rx = new RegExp(`(^|[^A-Za-z0-9_.])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_(])`, 'i');
+    for (const [nrKey, entry] of Object.entries(nrSheet?.namedRanges || {})) {
+     const rangeName = typeof entry === 'string' ? nrKey : String(entry?.name || nrKey || '').trim();
+     if (!rangeName) continue;
+     const rx = new RegExp(`(^|[^A-Za-z0-9_.])${rangeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_(])`, 'i');
      if (!rx.test(rawFormula)) continue;
      const refStr = typeof entry === 'string' ? entry : entry?.range || entry?.ref || '';
-     const parsed = parseRangeRef(refStr);
-     if (!parsed) continue;
-     const targetSid = parsed.sheetName ? sheetNameToId.get(String(parsed.sheetName).trim().toLowerCase()) || nrSid : nrSid;
-     for (const item of expandRange(parsed.start, parsed.end, 200)) {
-      if (targetSid === sid && item.key === canon) continue;
-      pushDep(targetSid, item.key);
+     const parsedRange = parseRangeRef(refStr);
+     if (parsedRange) {
+      const targetSid = parsedRange.sheetName ? sheetNameToId.get(String(parsedRange.sheetName).trim().toLowerCase()) || nrSid : nrSid;
+      pushBoxDeps(targetSid, parsedRange.start.col, parsedRange.end.col, parsedRange.start.row, parsedRange.end.row, sid, canon, pushDep);
+      continue;
+     }
+     const colRange = parseColumnRangeRef(refStr);
+     if (colRange) {
+      const targetSid = colRange.sheetName ? sheetNameToId.get(String(colRange.sheetName).trim().toLowerCase()) || nrSid : nrSid;
+      pushBoxDeps(targetSid, colRange.col1, colRange.col2, 0, Number.MAX_SAFE_INTEGER, sid, canon, pushDep);
      }
     }
    }
@@ -583,11 +630,57 @@ export function projectArkSheetForPrincipal(
   };
  }
 
+ const isKeyAllowed = rawKey => {
+  const s = String(rawKey ?? '').trim();
+  const bang = s.indexOf('!');
+  if (bang > 0 && s.slice(0, bang) !== sheetId) return false;
+  const cellPart = bang > 0 ? s.slice(bang + 1) : s;
+  const canon = parseCellKey(cellPart)?.key || cellPart.toUpperCase();
+  const secRec = taint.byKey[canon] || null;
+  if (!secRec || (secRec.labels.length === 0 && secRec.rules.length === 0 && secRec.taintedByKeys.length === 0 && secRec.inheritParent !== false)) {
+   return Boolean(sheetAccessAllowed);
+  }
+  return cellAllowed(secRec);
+ };
+
+ const rawSheet = doc?.sheets?.[sheetId];
+ const projectedCellHistory = {};
+ for (const [k, list] of Object.entries(rawSheet?.cellHistory || {})) {
+  const canon = parseCellKey(k)?.key || k.toUpperCase();
+  if (isKeyAllowed(canon)) {
+   projectedCellHistory[canon] = Array.isArray(list) ? list.map(entry => ({...entry})) : list;
+  }
+ }
+
+ const projectedCellSecurity = {};
+ for (const [k, rec] of Object.entries(rawSheet?.cellSecurity || {})) {
+  if (isKeyAllowed(k)) {
+   projectedCellSecurity[k] = structuredClone(rec);
+  }
+ }
+
+ const projectedDeclassifiedKeys = Array.isArray(rawSheet?.declassifiedKeys) ? rawSheet.declassifiedKeys.filter(k => isKeyAllowed(k)) : [];
+
+ const projectedScenarios = Array.isArray(rawSheet?.scenarios)
+  ? rawSheet.scenarios.map(sc => {
+     if (!sc || typeof sc !== 'object' || !sc.overrides || typeof sc.overrides !== 'object') return sc;
+     const nextOverrides = {};
+     for (const [k, v] of Object.entries(sc.overrides)) {
+      if (isKeyAllowed(k)) nextOverrides[k] = v;
+     }
+     return {...sc, overrides: nextOverrides};
+    })
+  : undefined;
+
  return {
   id: evaluated.id,
   name: evaluated.name,
   cells: projectedCells,
-  taintedKeys: [...taint.taintedKeys].filter(k => Boolean(projectedCells[k]) && !projectedCells[k].redacted)
+  taintedKeys: [...taint.taintedKeys].filter(k => Boolean(projectedCells[k]) && !projectedCells[k].redacted),
+  cellHistory: projectedCellHistory,
+  cellSecurity: projectedCellSecurity,
+  declassifiedKeys: projectedDeclassifiedKeys,
+  ...(projectedScenarios !== undefined ? {scenarios: projectedScenarios} : {})
  };
 }
 

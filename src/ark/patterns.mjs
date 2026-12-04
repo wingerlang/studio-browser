@@ -275,12 +275,14 @@ function scanRelationsInRows(sheet, evalCells, c1, c2, dataStart, r2) {
      const bV = rows.map(r => getEval(sheet, evalCells, cb, r).numeric);
      if (bV.some(v => v === null)) continue;
      const lb = colIndexToLabel(cb);
-     for (const [sym, fn] of [
+     /** @type {Array<[string, (a: number, b: number) => number]>} */
+     const binaryOps = [
       ['+', (a, b) => a + b],
       ['-', (a, b) => a - b],
       ['*', (a, b) => a * b],
       ['/', (a, b) => (Math.abs(b) > EPS ? a / b : NaN)]
-     ]) {
+     ];
+     for (const [sym, fn] of binaryOps) {
       if (rows.every((_, i) => Math.abs(fn(aV[i], bV[i]) - tNum[i]) < EPS)) {
        return mkRel(tc, 'binary_relation', `${lt} = ${la} ${sym} ${lb}`, 0.96, `=${la}{r}${sym}${lb}{r}`, r => `=${la}${r + 1}${sym}${lb}${r + 1}`);
       }

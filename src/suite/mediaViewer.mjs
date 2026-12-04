@@ -1,6 +1,9 @@
 // Gemensam zoombar lightbox-visare för bilder, diagram och objekt i hela Concept-sviten.
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {escHtml, sanitizeImageUrl} from '../core/sanitize.mjs';
+import {trackOpenSuiteModal} from './toolElementBase.mjs';
+
+const esc = escHtml;
 
 function isSafeMediaHref(url) {
  const s = String(url || '').trim();
@@ -71,7 +74,7 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
 
  const dialog = backdrop.querySelector('[data-mv-dialog]');
  const stage = backdrop.querySelector('[data-mv-stage]');
- const canvas = backdrop.querySelector('[data-mv-canvas]');
+ const canvas = /** @type {HTMLElement | null} */ (backdrop.querySelector('[data-mv-canvas]'));
  const pctBtn = backdrop.querySelector('[data-mv-zoom="reset"]');
 
  let zoom = 1;
@@ -138,7 +141,7 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
 
  backdrop.querySelectorAll('[data-mv-zoom]').forEach(btn => {
   btn.addEventListener('click', () => {
-   const mode = btn.dataset.mvZoom;
+   const mode = btn instanceof HTMLElement ? btn.dataset.mvZoom : '';
    if (mode === 'in') setZoom(zoom + 0.25);
    else if (mode === 'out') setZoom(zoom - 0.25);
    else {
@@ -153,7 +156,7 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
   'wheel',
   e => {
    e.preventDefault();
-   const delta = e.deltaY < 0 ? 0.2 : -0.2;
+   const delta = /** @type {WheelEvent} */ (e).deltaY < 0 ? 0.2 : -0.2;
    setZoom(zoom + delta);
   },
   {passive: false}
@@ -172,14 +175,16 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
 
  let panDrag = null;
  stage?.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || zoom <= 1) return;
-  e.preventDefault();
-  panDrag = {sx: e.clientX, sy: e.clientY, ox: panX, oy: panY};
+  const pe = /** @type {PointerEvent} */ (e);
+  if (pe.button !== 0 || zoom <= 1) return;
+  pe.preventDefault();
+  panDrag = {sx: pe.clientX, sy: pe.clientY, ox: panX, oy: panY};
   stage.classList.add('is-panning');
   const onMove = mv => {
    if (!panDrag) return;
-   panX = panDrag.ox + (mv.clientX - panDrag.sx);
-   panY = panDrag.oy + (mv.clientY - panDrag.sy);
+   const mve = /** @type {PointerEvent} */ (mv);
+   panX = panDrag.ox + (mve.clientX - panDrag.sx);
+   panY = panDrag.oy + (mve.clientY - panDrag.sy);
    syncTransform();
   };
   const onUp = () => {
@@ -195,6 +200,6 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
  });
 
  syncTransform();
- backdrop.querySelector('[data-mv-close]')?.focus?.();
+ /** @type {HTMLElement | null} */ (backdrop.querySelector('[data-mv-close]'))?.focus?.();
  return {close, setZoom};
 }

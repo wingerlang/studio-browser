@@ -151,7 +151,8 @@ export function resolveRuleToneColors(toneSpec, themeId = 'space', themeMode = n
   const ink = pickReadableInk(bg);
   return {bgHex: bg, inkHex: ink, label: semantic.label};
  }
- const hex = resolveColorTone(toneSpec, theme.id);
+ const toneIdx = resolveColorTone(toneSpec);
+ const hex = toneIdx !== null ? theme.palette[toneIdx]?.hex || null : /^#[0-9a-f]{3,8}$/i.test(String(toneSpec || '').trim()) ? String(toneSpec).trim() : null;
  if (!hex) return null;
  return {bgHex: hex, inkHex: pickReadableInk(hex), label: toneSpec};
 }

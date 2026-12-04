@@ -16,11 +16,11 @@ function cleanNumericSolution(rawX, evalFn, targetNum, tolerance) {
 /**
  * Löser vilket värde i `byKey` som gör att formelcellen `targetKey` når `targetValue`.
  * Returnerar `{ok: true, solvedInput, achievedTarget, op, ...}` eller `{ok: false, error, errorCode}`.
+ * @param {Record<string, any>} doc
+ * @param {{sheetId?: string, targetKey?: string, targetValue?: string | number, byKey?: string, tolerance?: number, maxIterations?: number, maxTimeMs?: number, minBound?: number, maxBound?: number}} [opts]
  */
-export function solveGoalSeek(
- doc,
- {sheetId, targetKey, targetValue, byKey, tolerance = 1e-6, maxIterations = 80, maxTimeMs = 250, minBound = -1e12, maxBound = 1e12} = {}
-) {
+export function solveGoalSeek(doc, opts = {}) {
+ const {sheetId, targetKey, targetValue, byKey, tolerance = 1e-6, maxIterations = 80, maxTimeMs = 250, minBound = -1e12, maxBound = 1e12} = opts;
  const startedAt = Date.now();
  const sId = sheetId || doc?.activeSheetId;
  const sheet = doc?.sheets?.[sId];

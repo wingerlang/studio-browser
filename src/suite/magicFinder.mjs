@@ -1,8 +1,10 @@
+// @ts-nocheck — legacy DOM finder module (typed incrementally in follow-up waves)
 // Concept Magic Finder (T-1508 / T-1512): Universell Infoga-brygga med drill-down, kopia/live/genväg, filer, bilder och externa källor.
 
 import {extractArkKpis, extractArkRangeTable} from '../ark/model.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText} from '../notes/parsers.mjs';
 import {consumePendingPaletteIntent, openCommandPalette} from './commandPalette.mjs';
+import {getHostAdapter} from './hostAdapter.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
@@ -634,11 +636,16 @@ export function prepareFinderInsertItems(pickedItems, mode = 'copy') {
  });
 }
 
-async function fetchC3BuiltinItems(apiBase) {
+async function fetchHostBuiltinItems(apiBase) {
  const items = [];
+ const adapter = getHostAdapter();
+ const sources = Array.isArray(adapter.dataSources) ? adapter.dataSources : [];
+ if (sources.length === 0) return items;
+
  const safeFetchJson = async path => {
   try {
-   const res = await fetch(`${apiBase}${path}`, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+   const url = /^https?:\/\//i.test(path) ? path : `${apiBase}${path}`;
+   const res = await fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
    if (!res.ok) return null;
    return await res.json();
   } catch {
@@ -646,88 +653,43 @@ async function fetchC3BuiltinItems(apiBase) {
   }
  };
 
- const [usersData, roomsData, eventsData, annData] = await Promise.all([
-  safeFetchJson('/api/data-sources/c3_users'),
-  safeFetchJson('/api/data-sources/c3_rooms'),
-  safeFetchJson('/api/data-sources/c3_upcoming_events'),
-  safeFetchJson('/api/data-sources/c3_announcements')
- ]);
-
- if (usersData?.rows?.length) {
-  for (const row of usersData.rows.slice(0, 30)) {
-   const [name, email, role] = Array.isArray(row) ? row : [row?.name, row?.email, row?.role];
-   if (!name) continue;
+ const results = await Promise.all(sources.map(ds => safeFetchJson(ds.endpoint || `/api/data-sources/${encodeURIComponent(ds.id)}`)));
+ sources.forEach((ds, idx) => {
+  const data = results[idx];
+  if (!data?.rows?.length) return;
+  if (ds.kind === 'people') {
+   for (const row of data.rows.slice(0, 30)) {
+    const [name, email, role] = Array.isArray(row) ? row : [row?.name, row?.email, row?.role];
+    if (!name) continue;
+    items.push(
+     makeItem({
+      id: `person:${email || name}`,
+      category: 'people',
+      kind: 'person',
+      title: safeStr(name),
+      text: [safeStr(role), safeStr(email)].filter(Boolean).join(' · '),
+      subtitle: safeStr(role || 'Kontakt'),
+      personName: safeStr(name),
+      personEmail: safeStr(email),
+      personRole: safeStr(role || 'Kontakt')
+     })
+    );
+   }
+  } else {
+   const rows = data.rows.slice(0, 20);
    items.push(
     makeItem({
-     id: `person:${email || name}`,
-     category: 'people',
-     kind: 'person',
-     title: safeStr(name),
-     text: [safeStr(role), safeStr(email)].filter(Boolean).join(' · '),
-     subtitle: safeStr(role || 'Kollega'),
-     personName: safeStr(name),
-     personEmail: safeStr(email),
-     personRole: safeStr(role || 'Kollega')
+     id: `ds:${ds.id || idx}`,
+     category: ds.category || 'data',
+     kind: 'table',
+     title: ds.title || 'Datakälla',
+     subtitle: `Datakälla · ${rows.length} poster`,
+     items: data.headers || ds.headers || ['Titel', 'Detalj'],
+     rows
     })
    );
   }
- }
-
- if (roomsData?.rows?.length) {
-  const roomRows = roomsData.rows.slice(0, 20);
-  items.push(
-   makeItem({
-    id: 'ds:c3_rooms',
-    category: 'data',
-    kind: 'table',
-    title: 'Aktiva Concept-rum',
-    subtitle: `Datakälla · ${roomRows.length} rum`,
-    items: roomsData.headers || ['Titel', 'Verktyg', 'Rums-ID'],
-    rows: roomRows,
-    children: roomRows.map(r =>
-     makeItem({
-      id: `room:${r[2] || r[0]}`,
-      category: 'data',
-      kind: 'shortcut',
-      title: safeStr(r[0]),
-      text: `${safeStr(r[1])} · ${safeStr(r[2])}`,
-      subtitle: `Öppna ${safeStr(r[1])}`,
-      sourceTool: safeStr(r[1]).toLowerCase() || 'whiteboard',
-      sourceRoomId: safeStr(r[2]),
-      shortcut: {targetTool: safeStr(r[1]).toLowerCase() || 'whiteboard', targetRoomId: safeStr(r[2]), label: safeStr(r[0])}
-     })
-    )
-   })
-  );
- }
-
- if (eventsData?.rows?.length) {
-  items.push(
-   makeItem({
-    id: 'ds:c3_events',
-    category: 'data',
-    kind: 'table',
-    title: 'Kommande aktiviteter (C3)',
-    subtitle: `Datakälla · ${eventsData.rows.length} händelser`,
-    items: eventsData.headers || ['Datum', 'Aktivitet'],
-    rows: eventsData.rows
-   })
-  );
- }
-
- if (annData?.rows?.length) {
-  items.push(
-   makeItem({
-    id: 'ds:c3_announcements',
-    category: 'data',
-    kind: 'table',
-    title: 'Senaste anslag & nyheter',
-    subtitle: `Datakälla · ${annData.rows.length} poster`,
-    items: annData.headers || ['Titel', 'Sammanfattning'],
-    rows: annData.rows
-   })
-  );
- }
+ });
 
  return items;
 }
@@ -768,7 +730,8 @@ export function openMagicFinder(opts = {}) {
    extractFileSlices,
    prepareFinderInsertItems,
    listFinderProviders,
-   fetchC3BuiltinItems,
+   fetchHostBuiltinItems,
+   fetchC3BuiltinItems: fetchHostBuiltinItems,
    readLocalFile
   }
  });

@@ -6,7 +6,9 @@ import {COMMAND_COLLECT_EVENT, isEventInsideSuiteModal, openCommandPalette, open
 import {computeLiveLinkUpdateOps, docToTransferItems, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {getHostAdapter, resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
+import {defineCustomElementOnce} from '../../suite/toolElementBase.mjs';
 import {
  applyStudioTheme,
  describeSaveState,
@@ -25,7 +27,7 @@ import {
  toolFullName,
  toolShortName
 } from '../../suite/tokens.mjs';
-import {applyStudioOp, applyStudioPatch, getVisiblePaneCount} from '../model.mjs';
+import {applyStudioOp, applyStudioPatch, getVisiblePaneCount, mergeStudioLocalView} from '../model.mjs';
 import {studioToHtml, studioToMarkdown} from '../report.mjs';
 import {computeOverlayPosition} from './overlay.mjs';
 
@@ -235,7 +237,7 @@ export class EmergensStudio extends HTMLElement {
  }
 
  get apiBase() {
-  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
+  return resolveToolApiBase(this.server, this.getAttribute('api-base'));
  }
 
  get roomId() {
@@ -250,9 +252,16 @@ export class EmergensStudio extends HTMLElement {
    this.root.append(this.shell);
    attachToolStyles(this.root, {
     hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./studio.css', import.meta.url).href],
-    hostCss: ':host{display:block;min-height:640px;background:#070b16;color:#f8fafc}',
+    hostCss: ':host{display:block;min-height:0}',
     revealEl: this.shell
    });
+   if (!this.root.querySelector('[aria-live]')) {
+    const sr = document.createElement('div');
+    sr.setAttribute('aria-live', 'polite');
+    sr.setAttribute('role', 'status');
+    sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+    this.root.appendChild(sr);
+   }
   }
 
   this.addEventListener('studio-transfer', this._onTransfer);
@@ -323,18 +332,7 @@ export class EmergensStudio extends HTMLElement {
   });
   const applyLocalView = doc => {
    if (!doc) return doc;
-   const saved = loadViewState(this.roomId);
-   const validTabIds = new Set((doc.tabs || []).map(t => t.tabId));
-   const panes = Array.isArray(saved.panes) && saved.panes.every(id => validTabIds.has(id)) ? saved.panes : doc.panes;
-   return {
-    ...doc,
-    layout: saved.layout || doc.layout,
-    splitRatio: saved.splitRatio || doc.splitRatio,
-    panes,
-    activePaneIndex: typeof saved.activePaneIndex === 'number' ? saved.activePaneIndex : doc.activePaneIndex,
-    theme: saved.theme || doc.theme,
-    surface: saved.surface || doc.surface
-   };
+   return mergeStudioLocalView(doc, loadViewState(this.roomId));
   };
   this.rt.on('welcome', (msg, initialDoc) => {
    this.me = msg?.me ?? this.rt.me;
@@ -375,6 +373,7 @@ export class EmergensStudio extends HTMLElement {
    splitRatio: this.doc?.splitRatio,
    panes: this.doc?.panes,
    activePaneIndex: this.doc?.activePaneIndex,
+   knownTabIds: (this.doc?.tabs || []).map(t => t.tabId),
    theme: this.doc?.theme,
    surface: this.doc?.surface
   });
@@ -696,7 +695,7 @@ export class EmergensStudio extends HTMLElement {
    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
    const xsrfMatch = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
    const xsrf = xsrfMatch ? decodeURIComponent(xsrfMatch[1]) : '';
-   const res = await fetch(`${this.apiBase}/api/sessions`, {
+   const res = await fetch(`${this.apiBase}${getHostAdapter().sessionsEndpoint || '/api/sessions'}`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
@@ -2097,6 +2096,4 @@ export class EmergensStudio extends HTMLElement {
  }
 }
 
-if (!customElements.get('emergens-studio')) {
- customElements.define('emergens-studio', EmergensStudio);
-}
+defineCustomElementOnce('emergens-studio', EmergensStudio);

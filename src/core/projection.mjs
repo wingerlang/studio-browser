@@ -3,7 +3,8 @@
 // varken `redacted` (innehållslös stub) eller `invisible` (helt strippad).
 // Driver också säker sökning och "vad är delat med vem"-översikt.
 
-import {createPseudonymMapper} from '../ark/anonymize.mjs';
+import {anonymizeWorkbookInMemory, createPseudonymMapper} from '../ark/anonymize.mjs';
+import {projectArkSheetForPrincipal} from '../ark/deps.mjs';
 import {getChildren, getNode, resolveRefTarget} from './node.mjs';
 import {evaluateAccess, expandPrincipalIds} from './security.mjs';
 
@@ -45,7 +46,13 @@ function buildRedactedStub(node, access) {
  *  labelRegistry?: any,
  *  partitionStore?: any,
  *  includeChildren?: boolean,
- *  action?: 'READ' | 'WRITE' | 'SHARE' | 'PRESENT' | 'DECLASSIFY'
+ *  action?: 'READ' | 'WRITE' | 'SHARE' | 'PRESENT' | 'DECLASSIFY',
+ *  demoAnonymize?: boolean,
+ *  demoSeed?: string | null,
+ *  cellSecurityBySheet?: Record<string, any> | null,
+ *  declassifiedKeysBySheet?: Record<string, unknown> | null,
+ *  stripSpeakerNotes?: boolean,
+ *  _demoMapper?: { scrubText: (text: string) => string, mapPerson?: (orig: string) => string, mapEmail?: (orig: string, linked?: string | null) => string, mapEntity?: (kind: string, orig: string) => string } | null
  * }} [ctx]
  */
 export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
@@ -57,6 +64,9 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
   action = 'READ',
   demoAnonymize = false,
   demoSeed = null,
+  cellSecurityBySheet = null,
+  declassifiedKeysBySheet = null,
+  stripSpeakerNotes = false,
   _demoMapper = null
  } = ctx;
 
@@ -74,7 +84,50 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
  const activeMapper = demoAnonymize ? _demoMapper || createPseudonymMapper(demoSeed || `core_demo_${graph.id || 'g'}`) : null;
  const childCtx = activeMapper ? {...ctx, _demoMapper: activeMapper} : ctx;
 
- const payload = partitionStore && partitionStore.has(node.payloadRef) ? partitionStore.get(node.payloadRef) : structuredClone(node.payload ?? null);
+ let payload = partitionStore && partitionStore.has(node.payloadRef) ? partitionStore.get(node.payloadRef) : structuredClone(node.payload ?? null);
+
+ const isArkPayload = (node.appType === 'ark' || payload?.kind === 'ark') && payload?.sheets && typeof payload.sheets === 'object';
+ if (isArkPayload) {
+  const nextSheets = {};
+  for (const [sheetId, sheet] of Object.entries(payload.sheets)) {
+   const secMap = cellSecurityBySheet?.[sheetId] || sheet?.cellSecurity || {};
+   const declassList = declassifiedKeysBySheet?.[sheetId] || sheet?.declassifiedKeys || [];
+   const sheetProj = projectArkSheetForPrincipal(payload, sheetId, principalId, secMap, {
+    directory,
+    labelRegistry,
+    declassifiedKeys: new Set(declassList),
+    sheetAccessAllowed: true
+   });
+   const nextSheet = {
+    ...sheet,
+    cells: sheetProj.cells,
+    taintedKeys: sheetProj.taintedKeys
+   };
+   if ('cellHistory' in sheet) nextSheet.cellHistory = sheetProj.cellHistory;
+   if ('cellSecurity' in sheet) nextSheet.cellSecurity = sheetProj.cellSecurity;
+   if ('declassifiedKeys' in sheet) nextSheet.declassifiedKeys = sheetProj.declassifiedKeys;
+   if ('scenarios' in sheetProj) nextSheet.scenarios = sheetProj.scenarios;
+   nextSheets[sheetId] = nextSheet;
+  }
+  payload = {...payload, sheets: nextSheets};
+  if (demoAnonymize) {
+   payload = anonymizeWorkbookInMemory(payload, {seed: demoSeed || `demo_${node.id}`});
+  }
+ }
+
+ const isDeckPayload = (node.appType === 'deck' || payload?.kind === 'deck') && Array.isArray(payload?.slides);
+ if (isDeckPayload) {
+  const canSeeSpeakerNotes =
+   !stripSpeakerNotes &&
+   (evaluateAccess(graph, node.id, principalId, 'WRITE', {directory, labelRegistry}).allowed ||
+    evaluateAccess(graph, node.id, principalId, 'PRESENT', {directory, labelRegistry}).allowed);
+  if (!canSeeSpeakerNotes) {
+   payload = {
+    ...payload,
+    slides: payload.slides.map(slide => (slide && typeof slide === 'object' ? {...slide, notes: ''} : slide))
+   };
+  }
+ }
 
  const out = {
   id: node.id,
@@ -136,7 +189,7 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
 
  if (activeMapper) {
   out.title = activeMapper.scrubText(out.title);
-  if (out.appType !== 'ark' && out.payload !== null) {
+  if (!isArkPayload && out.payload !== null) {
    out.payload = scrubPayloadForDemo(out.payload, activeMapper);
   }
   out.demoAnonymized = true;

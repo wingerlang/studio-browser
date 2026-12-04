@@ -1,10 +1,14 @@
 // Delade konstanter, färgpalett, teman, varumärke, vattenmärke och timer-hjälpare för hela sviten.
 
+import {escHtml, sanitizeImageUrl} from '../core/sanitize.mjs';
+export {escHtml};
+
 export {
  configureSuiteBrand,
  DEFAULT_SUITE_BRAND,
  getSuiteBrand,
  normalizeBrandToolKey,
+ registerSuiteBrandTool,
  resetSuiteBrand,
  SUITE_BRAND,
  suiteName,
@@ -110,8 +114,6 @@ export function saveViewState(roomId, patch) {
  }
 }
 
-export const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
-
 export function formatTimerMs(ms) {
  const total = Math.max(0, Math.ceil(ms / 1000));
  const m = Math.floor(total / 60);
@@ -125,7 +127,9 @@ export function renderWatermarkMarkup(wm) {
   return `<div class="wm-svg" aria-hidden="true"><svg viewBox="0 0 280 64" width="320" height="74" fill="currentColor"><text x="50%" y="46" text-anchor="middle" font-family="'Consid Sans', sans-serif" font-weight="800" font-size="44" letter-spacing="6">CONSID</text></svg>${wm.text ? `<span style="display:block;font-size:14px;letter-spacing:2px;margin-top:4px">${escHtml(wm.text)}</span>` : ''}</div>`;
  }
  if (wm.preset === 'image' && wm.imageUrl) {
-  return `<img class="wm-img" src="${escHtml(wm.imageUrl)}" alt="">${wm.text ? `<span>${escHtml(wm.text)}</span>` : ''}`;
+  const safeImg = sanitizeImageUrl(wm.imageUrl);
+  if (!safeImg) return wm.text ? `<span>${escHtml(wm.text)}</span>` : '';
+  return `<img class="wm-img" src="${escHtml(safeImg)}" alt="">${wm.text ? `<span>${escHtml(wm.text)}</span>` : ''}`;
  }
  return `<span>${escHtml(wm.text)}</span>`;
 }
@@ -194,7 +198,7 @@ export function createHistoryStack(limit = 50) {
  };
 }
 
-export function bindRemoteBatchUndo(rt, history, {onBatch, getActorId} = {}) {
+export function bindRemoteBatchUndo(rt, history, {onBatch = undefined, getActorId = undefined} = {}) {
  if (!rt?.on || !history?.push) return () => {};
  return rt.on('batch', info => {
   if (!info?.batchId) return;
@@ -216,7 +220,7 @@ export function bindRemoteBatchUndo(rt, history, {onBatch, getActorId} = {}) {
  });
 }
 
-export function bindHistoryShortcuts(target, {onUndo, onRedo, onSave} = {}) {
+export function bindHistoryShortcuts(target, {onUndo = undefined, onRedo = undefined, onSave = undefined} = {}) {
  if (!target?.addEventListener) return () => {};
  const onKeyDown = e => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;

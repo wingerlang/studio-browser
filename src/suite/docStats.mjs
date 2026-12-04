@@ -1,9 +1,11 @@
 // Gemensam dokumentstatistik, sparningsspårning, idle-footer-text och universella modaler
 // för /about ("Om nuvarande dokument") och /revisions ("Revisioner & historik") i hela Concept-sviten.
 
+import {escHtml} from '../core/sanitize.mjs';
 import {normalizeBrandToolKey, toolFullName} from './brand.mjs';
+import {trackOpenSuiteModal} from './toolElementBase.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 function formatRelSv(ts, now = Date.now()) {
  const num = typeof ts === 'number' ? ts : ts ? Date.parse(String(ts)) : NaN;
@@ -24,10 +26,7 @@ function formatRelSv(ts, now = Date.now()) {
 }
 
 function registerModalOpen(el, open) {
- if (!el) return;
- if (!globalThis.__conceptOpenSuiteModals) globalThis.__conceptOpenSuiteModals = new Set();
- if (open) globalThis.__conceptOpenSuiteModals.add(el);
- else globalThis.__conceptOpenSuiteModals.delete(el);
+ trackOpenSuiteModal(el, open);
 }
 
 /** Räknar läsbara ord i en råtextsträng efter att ha rensat Concept-tokens och markdown-markeringar. */
@@ -308,7 +307,8 @@ function mountInfoModal(hostRoot, {title, subtitle, bodyHtml, onBind}) {
  };
 
  backdrop.addEventListener('click', e => {
-  if (e.target === backdrop || e.target.closest?.('[data-info-close]')) close();
+  const target = e.target instanceof Element ? e.target : null;
+  if (e.target === backdrop || target?.closest('[data-info-close]')) close();
  });
  globalThis.addEventListener?.('keydown', onEsc, true);
  registerModalOpen(backdrop, true);

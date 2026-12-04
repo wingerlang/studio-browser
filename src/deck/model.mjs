@@ -1,7 +1,10 @@
 // Datamodell för Studio | Deck: interaktiv presentation i realtid med instant-redigering, stegvis avslöjande, live-förflyttningar och granulär behörighetsstyrning.
 
+import {sanitizeImageUrl} from '../core/sanitize.mjs';
 import {createSourceBinding, freezeSourceBinding, unfreezeSourceBinding} from '../protocol/contract.mjs';
+import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
 import {resolveBuiltinConst} from '../protocol/graph.mjs';
+import {getHostAdapter} from '../suite/hostAdapter.mjs';
 import {applyLiveWidgetUpdate, canVoteInLiveWidgets, regenerateLiveWidgetIdsInText} from '../suite/liveWidgets.mjs';
 
 const clampText = (s, max = 200) =>
@@ -36,6 +39,7 @@ const DYNAMIC_EXPR_RE = /\{\{[^}]+\}\}|\[\[ref:[^\]]+\]\]|@(?:konst|const)\.[a-z
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 
+/** @param {Date | number | string} [dateInput] */
 export function toIsoDateStockholm(dateInput = new Date()) {
  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
  if (Number.isNaN(d.getTime())) return '';
@@ -83,6 +87,7 @@ export function getDeckContext(stateOrRaw, fallbackOfficeName = '') {
   c.frozenValues && typeof c.frozenValues === 'object'
    ? {
       nowIso: ISO_DATE_RE.test(String(c.frozenValues.nowIso || '')) ? c.frozenValues.nowIso : '',
+      organizationName: clampText(c.frozenValues.organizationName || c.frozenValues.orgName || '', 80),
       officeName: clampText(c.frozenValues.officeName, 80),
       meetingDate: ISO_DATE_RE.test(String(c.frozenValues.meetingDate || '')) ? c.frozenValues.meetingDate : '',
       meetingTime: clampText(c.frozenValues.meetingTime, 20),
@@ -91,6 +96,7 @@ export function getDeckContext(stateOrRaw, fallbackOfficeName = '') {
      }
    : null;
  return {
+  organizationName: clampText(c.organizationName || c.orgName || '', 80),
   officeName: clampText(c.officeName || c.office || fallbackOfficeName, 80),
   meetingDate: ISO_DATE_RE.test(String(c.meetingDate || c.date || '')) ? c.meetingDate || c.date : '',
   meetingTime: clampText(c.meetingTime || c.time, 20),
@@ -114,7 +120,8 @@ export function resolveDeckTokens(text, stateOrContext = null, opts = {}) {
  const meetingIso = active.meetingDate || todayIso;
  const periodEndIso = active.periodEnd || meetingIso;
  const periodStartIso = active.periodStart || '';
- const office = active.officeName || clampText(opts.fallbackOfficeName || 'Consid', 80);
+ const org = active.organizationName || clampText(opts.organizationName || getHostAdapter().defaultOrganizationName || '', 80);
+ const office = active.officeName || clampText(opts.fallbackOfficeName || org || 'Organisation', 80);
  const effectiveNow = active.nowIso ? new Date(`${active.nowIso}T12:00:00Z`) : (opts.nowDate ?? new Date());
 
  let out = str;
@@ -138,6 +145,8 @@ export function resolveDeckTokens(text, stateOrContext = null, opts = {}) {
     });
    if (key === 'meeting.time') return active.meetingTime || '';
    if (key === 'meeting.month') return capitalize(formatSvDate(meetingIso, {month: 'long', year: 'numeric'}));
+   if (key === 'org.name') return org || 'Organisation';
+   if (key === 'org.prefix') return org && org.toLowerCase() !== office.toLowerCase() ? `${org} ` : '';
    if (key === 'office.name') return office;
    if (key === 'period.range') {
     if (!periodStartIso) return formatSvDate(periodEndIso, {day: 'numeric', month: 'short'});
@@ -174,7 +183,7 @@ export function resolveDeckTokens(text, stateOrContext = null, opts = {}) {
  return out;
 }
 
-export function computeAutoToc(state, {tocSlideId = null, fallbackOfficeName = '', nowDate} = {}) {
+export function computeAutoToc(state, {tocSlideId = null, fallbackOfficeName = '', nowDate = undefined} = {}) {
  const slides = state?.slides ?? [];
  const tocIdx = tocSlideId ? slides.findIndex(s => s.id === tocSlideId) : -1;
  const ctx = getDeckContext(state, fallbackOfficeName);
@@ -519,7 +528,7 @@ export const DECK_TEMPLATES = {
   slides: [
    {
     layout: 'title',
-    title: 'Consid {{office.name}} · Månadsmöte',
+    title: '{{org.prefix}}{{office.name}} · Månadsmöte',
     subtitle: '{{meeting.date.long}}',
     accent: '#a855f7',
     notes: 'Välkommen! Datum och kontor hämtas automatiskt från möteskontexten.'
@@ -542,13 +551,13 @@ export const DECK_TEMPLATES = {
     kpis: [
      {
       value: '304 MSEK',
-      label: 'Consid omsättning',
+      label: 'Omsättning',
       delta: 'Månadsrekord',
-      source: 'Fredagsmejlet'
+      source: 'Månadsrapport'
      },
      {
       value: '12,2 MSEK',
-      label: 'Region C3',
+      label: 'Regionresultat',
       delta: 'All-time high',
       source: 'Månadsrapport'
      },
@@ -556,10 +565,10 @@ export const DECK_TEMPLATES = {
       value: '{{office.name}}',
       label: 'Kontorspuls',
       delta: 'Synkad',
-      source: 'C3'
+      source: 'Värdapp'
      }
     ],
-    body: '- Nyckeltal & höjdpunkter från fredagsmejlet och C3\n- Ekonomi- och marknadsläge inför kommande månad',
+    body: '- Nyckeltal & höjdpunkter från verksamheten\n- Ekonomi- och marknadsläge inför kommande månad',
     revealMode: 'top-down'
    },
    {
@@ -582,12 +591,12 @@ export const DECK_TEMPLATES = {
    {
     layout: 'upcoming',
     title: 'Planerade aktiviteter',
-    subtitle: 'Levande aggregat från C3 & Outlook',
+    subtitle: 'Levande aggregat från kalender & Outlook',
     ownerName: 'Kontoret',
     estimatedMinutes: 4,
     accent: '#38bdf8',
     dataBinding: {
-     source: 'c3_upcoming_events',
+     source: getHostAdapter().eventsSourceKey || 'upcoming_events',
      horizonDays: 60,
      includeOutlook: true,
      includeRoutines: true,
@@ -686,7 +695,7 @@ function sanitizeDataBinding(raw) {
      .slice(0, 80)
   : [];
  return {
-  source: clampText(raw.source || 'c3_upcoming_events', 64) || 'c3_upcoming_events',
+  source: clampText(raw.source || getHostAdapter().eventsSourceKey || 'upcoming_events', 64) || 'upcoming_events',
   horizonDays: Math.max(7, Math.min(365, Math.round(Number(raw.horizonDays) || 60))),
   includeOutlook: raw.includeOutlook !== false,
   includeRoutines: raw.includeRoutines !== false,
@@ -717,7 +726,7 @@ function sanitizeSpotlight(raw) {
   facts,
   qrUrl: typeof raw.qrUrl === 'string' ? raw.qrUrl.slice(0, 400) : '',
   qrLabel: clampText(raw.qrLabel, 80),
-  imageUrl: typeof raw.imageUrl === 'string' ? raw.imageUrl.slice(0, 400) : ''
+  imageUrl: sanitizeImageUrl(raw.imageUrl, {maxLength: 400})
  };
 }
 
@@ -835,7 +844,7 @@ function sanitizeFreeBlock(raw = {}, fallbackId = 'fb_1') {
   id: isId(raw?.id) ? raw.id : fallbackId,
   kind: DECK_FREE_BLOCK_KINDS.includes(raw?.kind) ? raw.kind : 'text',
   text: clampMultiline(raw?.text ?? '', 1000),
-  imageUrl: typeof raw?.imageUrl === 'string' && /^(?:\/|data:image\/|https?:\/\/)/i.test(raw.imageUrl.trim()) ? raw.imageUrl.trim().slice(0, 600) : '',
+  imageUrl: sanitizeImageUrl(raw?.imageUrl, {maxLength: 600}),
   x,
   y,
   w,
@@ -935,6 +944,7 @@ export function createDeckState({
  title = 'Concept | Deck',
  template = 'blank',
  createdAt = Date.now(),
+ organizationName = '',
  officeName = '',
  meetingDate = '',
  periodStart = ''
@@ -942,7 +952,7 @@ export function createDeckState({
  const tpl = DECK_TEMPLATES[template] ?? DECK_TEMPLATES.blank;
  const slides = tpl.slides.map((s, idx) => makeSlide(s, `s_${idx + 1}`));
  return {
-  kind: 'deck',
+  ...createBaseDocMeta('deck', {createdAt}),
   id,
   title: clampText(title, 120) || 'Concept | Deck',
   createdAt,
@@ -951,6 +961,7 @@ export function createDeckState({
   surface: 'nebula',
   followOnly: false,
   context: getDeckContext({
+   organizationName,
    officeName,
    meetingDate: meetingDate || (template === 'monthly_meeting' ? toIsoDateStockholm(createdAt) : ''),
    periodStart
@@ -1235,6 +1246,7 @@ export const DECK_OPS = {
   const merged = getDeckContext({
    context: {
     ...cur,
+    ...(op.organizationName !== undefined ? {organizationName: op.organizationName} : {}),
     ...(op.officeName !== undefined ? {officeName: op.officeName} : {}),
     ...(op.meetingDate !== undefined ? {meetingDate: op.meetingDate} : {}),
     ...(op.meetingTime !== undefined ? {meetingTime: op.meetingTime} : {}),
@@ -1248,6 +1260,7 @@ export const DECK_OPS = {
    const nowIso = toIsoDateStockholm(at);
    const frozenValues = {
     nowIso,
+    organizationName: merged.organizationName,
     officeName: merged.officeName,
     meetingDate: merged.meetingDate || nowIso,
     meetingTime: merged.meetingTime,

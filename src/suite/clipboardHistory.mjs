@@ -3,6 +3,7 @@
 // fästning och formel- vs värde-inklistring.
 
 import {normalizeBrandToolKey, toolShortName} from './brand.mjs';
+import {SUITE_MODAL_CLIP_SEL, trackOpenSuiteModal} from './toolElementBase.mjs';
 
 export const CLIPBOARD_STORAGE_KEY = 'concept.suite.clipboardHistory.v1';
 export const CONCEPT_CLIPBOARD_MIME = 'application/x-concept-clipboard';
@@ -11,8 +12,6 @@ export const CLIPBOARD_MAX_ENTRIES = 30;
 const memoryStore = new Map();
 let lastProgrammaticCopy = null;
 const EDITABLE_CLIP_SEL = 'input, textarea, select, [contenteditable]';
-const SUITE_MODAL_CLIP_SEL =
- '.suite-info-backdrop, .suite-shortcuts-backdrop, .suite-ref-popover, .panel-backdrop, .modal-backdrop, .s-modal-backdrop, .mf-backdrop, .suite-mv-backdrop';
 
 function isNodeEditableForClipboard(node) {
  if (!node || typeof node !== 'object') return false;
@@ -254,10 +253,7 @@ function writeRawList(list, opts = {}) {
 }
 
 function registerModalOpen(el, open) {
- if (!el) return;
- if (!globalThis.__conceptOpenSuiteModals) globalThis.__conceptOpenSuiteModals = new Set();
- if (open) globalThis.__conceptOpenSuiteModals.add(el);
- else globalThis.__conceptOpenSuiteModals.delete(el);
+ trackOpenSuiteModal(el, open);
 }
 
 function safeClonePayload(payload) {
@@ -1206,8 +1202,9 @@ export function normalizePasteGroup(
 
  if (!rawItems.length) return [];
 
- const anchorX = anchor?.xPct !== undefined ? (finiteNum(anchor.xPct, 12.5) / 100) * stageW : finiteNum(anchor?.x, 120);
- const anchorY = anchor?.yPct !== undefined ? (finiteNum(anchor.yPct, 22.2) / 100) * stageH : finiteNum(anchor?.y, 120);
+ const anchorObj = /** @type {{ x?: number, y?: number, xPct?: number, yPct?: number } | null} */ (anchor);
+ const anchorX = anchorObj?.xPct !== undefined ? (finiteNum(anchorObj.xPct, 12.5) / 100) * stageW : finiteNum(anchorObj?.x, 120);
+ const anchorY = anchorObj?.yPct !== undefined ? (finiteNum(anchorObj.yPct, 22.2) / 100) * stageH : finiteNum(anchorObj?.y, 120);
 
  if (target === 'whiteboard') {
   return rawItems.map(it => {

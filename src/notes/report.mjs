@@ -1,18 +1,8 @@
 // Export av Studio | Notes till Markdown och fristående HTML-rapport.
 
-import {escHtml} from '../suite/tokens.mjs';
+import {escHtml} from '../core/sanitize.mjs';
+import {buildWidgetCtx} from '../protocol/reportBase.mjs';
 import {renderLiveWidgetsToPlainText} from '../suite/liveWidgets.mjs';
-
-function buildNotesWidgetCtx(doc) {
- const roomTimer = doc?.timer || doc?.settings?.timer || null;
- return {
-  doc,
-  widgets: doc?.liveWidgets && typeof doc.liveWidgets === 'object' ? doc.liveWidgets : {},
-  ...(roomTimer
-   ? {getRoomTimer: id => (id === 'room' ? {running: true, durationMs: roomTimer.durationMs ?? roomTimer.duration ?? 0, ...roomTimer} : null)}
-   : {})
- };
-}
 
 /** Omvandlar interna graph-/Entra-länk-taggar och live-widgets till läsbar löptext (t.ex. @André) i Notes. */
 export function humanizeNotesText(raw, ctx = {}) {
@@ -28,9 +18,25 @@ export function humanizeNotesText(raw, ctx = {}) {
  return renderLiveWidgetsToPlainText(out, ctx);
 }
 
+export function buildNotesReport(doc) {
+ const wctx = buildWidgetCtx(doc);
+ const pages = Object.values(doc?.pages || {}).filter(p => !p.archived);
+ const sections = Object.values(doc?.sections || {});
+ const markdown = notesToMarkdown(doc);
+ return {
+  kind: 'notes',
+  id: doc?.id || '',
+  title: humanizeNotesText(doc?.title || 'Concept | Notes', wctx),
+  sectionCount: sections.length,
+  itemCount: pages.length,
+  summary: `${sections.length} sektioner · ${pages.length} sidor`,
+  markdown
+ };
+}
+
 export function notesToMarkdown(doc) {
- const wctx = buildNotesWidgetCtx(doc);
- const lines = [`# ${humanizeNotesText(doc?.title || 'Studio Notes', wctx)}`, ''];
+ const wctx = buildWidgetCtx(doc);
+ const lines = [`# ${humanizeNotesText(doc?.title || 'Concept | Notes', wctx)}`, ''];
  const sections = Object.values(doc?.sections || {}).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
  const pages = Object.values(doc?.pages || {})
   .filter(p => !p.archived)
@@ -85,7 +91,7 @@ export function notesToMarkdown(doc) {
 }
 
 export function notesToHtml(doc) {
- const wctx = buildNotesWidgetCtx(doc);
+ const wctx = buildWidgetCtx(doc);
  const sections = Object.values(doc?.sections || {}).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
  const pages = Object.values(doc?.pages || {})
   .filter(p => !p.archived)
@@ -130,6 +136,6 @@ export function notesToHtml(doc) {
   })
   .join('');
 
- const docTitle = humanizeNotesText(doc?.title || 'Studio Notes', wctx);
+ const docTitle = humanizeNotesText(doc?.title || 'Concept | Notes', wctx);
  return `<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>${escHtml(docTitle)}</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:32px auto;padding:0 20px;color:#0f172a;background:#f8fafc}h1{margin-bottom:24px}.card{background:#fff;border-radius:12px;padding:18px 20px;margin-bottom:16px;box-shadow:0 2px 10px rgba(15,23,42,.06)}.tags{display:flex;gap:6px;margin-bottom:10px}.tag{font-size:12px;background:#e2e8f0;padding:2px 8px;border-radius:999px}table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #cbd5e1;padding:6px 10px;text-align:left}th{background:#f1f5f9}</style></head><body><h1>${escHtml(docTitle)}</h1>${body}</body></html>`;
 }

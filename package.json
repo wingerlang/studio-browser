@@ -1,8 +1,9 @@
 {
   "name": "@emergens/tools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
+  "types": "./src/core/browser.d.mts",
   "engines": {
     "node": ">=22.13.0"
   },
@@ -27,8 +28,13 @@
     "./studio/element": "./src/studio/web/element.mjs",
     "./realtime/client": "./src/realtime/client.mjs",
     "./suite/brand": "./src/suite/brand.mjs",
+    "./suite/hostAdapter": "./src/suite/hostAdapter.mjs",
+    "./suite/connectionState": "./src/suite/connectionState.mjs",
+    "./suite/toolElementBase": "./src/suite/toolElementBase.mjs",
+    "./suite/themes": "./src/suite/themes.mjs",
     "./suite/graphClient": "./src/suite/graphClient.mjs",
     "./core/browser": "./src/core/browser.mjs",
+    "./core/sanitize": "./src/core/sanitize.mjs",
     "./core/node": "./src/core/node.mjs",
     "./core/provenance": "./src/core/provenance.mjs",
     "./core/security": "./src/core/security.mjs",
@@ -44,11 +50,14 @@
     "./suite/liveStage": "./src/suite/liveStage.mjs",
     "./suite/dailyLenses": "./src/suite/dailyLenses.mjs",
     "./suite/datasets": "./src/suite/datasets.mjs",
+    "./protocol/modelPrimitives": "./src/protocol/modelPrimitives.mjs",
+    "./protocol/reportBase": "./src/protocol/reportBase.mjs",
     "./protocol/aiPlanner": "./src/protocol/aiPlanner.mjs",
     "./protocol/geminiPlanner": "./src/protocol/geminiPlanner.mjs",
     "./protocol/registry": "./src/protocol/registry.mjs",
     "./deck/manifest": "./src/deck/manifest.mjs",
     "./deck/model": "./src/deck/model.mjs",
+    "./deck/pptxImport": "./src/deck/pptxImport.mjs",
     "./suite/suite.css": "./src/suite/suite.css"
   }
 }

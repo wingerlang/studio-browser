@@ -1,3 +1,4 @@
+// @ts-nocheck — legacy parser module (typed incrementally in follow-up waves)
 // Parsers & 2-vägskonverterare för Studio | Notes:
 // CSV / JSON / Markdown-tabell <-> Tabellblock / Checklista / Studio-block
 

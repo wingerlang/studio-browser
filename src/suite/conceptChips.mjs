@@ -1,3 +1,4 @@
+// @ts-nocheck — legacy DOM chip module (typed incrementally in follow-up waves)
 // Delade Concept-chips: renderar @person, /link, /data, /sum, /img och live-klockor som stilrena kapslar
 // (utan att exponera råa `[[ref:...]]`-koder) med hovringskort, visningslägen och "Konvertera till text".
 

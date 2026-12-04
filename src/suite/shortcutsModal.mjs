@@ -2,6 +2,7 @@
 // Ren ESM utan externa beroenden; använder svitens delade `.suite-info-*`-modalmönster.
 
 import {normalizeBrandToolKey, toolFullName, toolShortName} from './brand.mjs';
+import {trackOpenSuiteModal} from './toolElementBase.mjs';
 
 const CANVAS_TOOLS = new Set(['deck', 'whiteboard', 'mindmap']);
 
@@ -19,12 +20,11 @@ const COMMON_SHORTCUTS = Object.freeze([
 ]);
 
 const CANVAS_OBJECT_SHORTCUTS = Object.freeze([
- {keys: 'Dubbelklick på tom yta', label: 'Skapa default-objekt'},
+ {keys: 'Dubbelklick på tom yta', label: 'Skapa standardobjekt'},
  {keys: 'Dra på tom yta', label: 'Lasso-markering'},
  {keys: 'Shift+Klick', label: 'Fler-markering'},
  {keys: 'Ctrl+D', label: 'Duplicera'},
  {keys: 'Alt+Dra', label: 'Dra ut kopia'},
- {keys: 'Ctrl+C / Ctrl+V', label: 'Kopiera och klistra in hela objekt/entiteter'},
  {keys: 'Piltangenter / Shift+Pil', label: 'Knuffa 1 / 10 px'},
  {keys: 'Alt under drag', label: 'Stäng av Smart Guides tillfälligt'},
  {keys: 'Delete / Backspace', label: 'Ta bort markerade'}
@@ -84,10 +84,7 @@ const TOOL_SPECIFIC_SHORTCUTS = Object.freeze({
 });
 
 function registerModalOpen(el, open) {
- if (!el) return;
- if (!globalThis.__conceptOpenSuiteModals) globalThis.__conceptOpenSuiteModals = new Set();
- if (open) globalThis.__conceptOpenSuiteModals.add(el);
- else globalThis.__conceptOpenSuiteModals.delete(el);
+ trackOpenSuiteModal(el, open);
 }
 
 /**

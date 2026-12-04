@@ -2,8 +2,21 @@
 // Flera blad, kolumntyper, säkra formler, namngivna områden, KPI-markörer och atomiska batch-operationer.
 
 import {ARK_CHART_TYPES, normalizeChartLayout} from './charts.mjs';
-import {cellKey, colIndexToLabel, evaluateSheet, evaluateWorkbook, parseCellKey, parseNumericInput, parseRangeRef, shiftFormulaReferences} from './formula.mjs';
+import {mergeCellSecurityIntoOrigin, shiftSheetCellSecurity} from './cellSecurityShift.mjs';
+import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
+import {
+ cellKey,
+ colIndexToLabel,
+ evaluateSheet,
+ evaluateWorkbook,
+ parseCellKey,
+ parseNumericInput,
+ parseRangeRef,
+ rewriteFormulaSheetRename,
+ shiftFormulaReferences
+} from './formula.mjs';
 import {normalizeFormatRule} from './formatRules.mjs';
+import {expandBoundsForMerges, findMergeAt, mergesOverlap, normalizeMergeRange, resolveCellMergeRangeFromOp, shiftMerges} from './merges.mjs';
 import {ARK_VISIBILITIES, ARK_WIDGET_KINDS, snapshotArkInputs} from './scenarios.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 import {sortSheetInPlace} from './sort.mjs';
@@ -63,6 +76,8 @@ function makeSheet({
  formatRules = [],
  tables = {},
  charts = {},
+ merges = [],
+ cellHistory = {},
  sortState = null,
  cellSecurity = undefined,
  declassifiedKeys = undefined
@@ -83,6 +98,8 @@ function makeSheet({
   formatRules: Array.isArray(formatRules) ? formatRules : [],
   tables: tables && typeof tables === 'object' ? tables : {},
   charts: charts && typeof charts === 'object' ? charts : {},
+  merges: Array.isArray(merges) ? merges : [],
+  cellHistory: cellHistory && typeof cellHistory === 'object' ? cellHistory : {},
   ...(sortState && typeof sortState === 'object' ? {sortState} : {}),
   ...(cellSecurity && typeof cellSecurity === 'object' ? {cellSecurity} : {}),
   ...(Array.isArray(declassifiedKeys) && declassifiedKeys.length ? {declassifiedKeys} : {})
@@ -99,7 +116,8 @@ export function resolveDatabarAxis(bounds) {
 
 function makeCell(raw, extra = {}) {
  const cell = {raw: safeStr(raw)};
- if (extra.bg) cell.bg = safeStr(extra.bg);
+ const safeBg = sanitizeCssColor(extra.bg);
+ if (safeBg) cell.bg = safeBg;
  if (extra.bold) cell.bold = true;
  if (extra.italic) cell.italic = true;
  if (extra.align) cell.align = safeStr(extra.align);
@@ -376,7 +394,8 @@ function sheetHasRenewFormula(sheet) {
 function cleanCellRecord(cell) {
  if (!cell || typeof cell !== 'object') return null;
  const out = {raw: safeStr(cell.raw)};
- if (cell.bg) out.bg = safeStr(cell.bg);
+ const safeBg = sanitizeCssColor(cell.bg);
+ if (safeBg) out.bg = safeBg;
  if (cell.bold) out.bold = true;
  if (cell.italic) out.italic = true;
  if (cell.underline) out.underline = true;
@@ -386,11 +405,28 @@ function cleanCellRecord(cell) {
  if (cell.kpi) out.kpi = true;
  if (cell.kpiLabel) out.kpiLabel = safeStr(cell.kpiLabel);
  if (cell.updatedBy) out.updatedBy = safeStr(cell.updatedBy);
+ if (cell.updatedById) out.updatedById = safeStr(cell.updatedById);
  const liveRef = normalizeLiveRef(cell.liveRef);
  if (liveRef) out.liveRef = liveRef;
  const hasAttr = Boolean(out.bg || out.bold || out.italic || out.underline || out.strike || out.align || out.note || out.kpi || out.kpiLabel || out.liveRef);
  if (out.raw === '' && !hasAttr) return null;
  return out;
+}
+
+function recordCellHistory(sheet, canonKey, prevRaw, nextRaw, actor = null, at = null) {
+ const prevStr = safeStr(prevRaw);
+ const nextStr = safeStr(nextRaw);
+ if (prevStr === nextStr) return;
+ sheet.cellHistory = sheet.cellHistory && typeof sheet.cellHistory === 'object' ? {...sheet.cellHistory} : {};
+ const existing = Array.isArray(sheet.cellHistory[canonKey]) ? [...sheet.cellHistory[canonKey]] : [];
+ existing.push({
+  at: Number(at) || Date.now(),
+  by: safeStr(actor?.name).trim() || 'Användare',
+  byId: safeStr(actor?.id),
+  from: prevStr,
+  to: nextStr
+ });
+ sheet.cellHistory[canonKey] = existing.slice(-30);
 }
 
 function applySingleCellChange(sheet, change, actor = null) {
@@ -400,7 +436,12 @@ function applySingleCellChange(sheet, change, actor = null) {
  if (parsed.row + 1 > sheet.rowCount) sheet.rowCount = Math.min(500, parsed.row + 5);
  if (parsed.col + 1 > sheet.colCount) sheet.colCount = Math.min(52, parsed.col + 2);
 
+ const prevRaw = safeStr(sheet.cells?.[canon]?.raw);
+
  if (change.clear) {
+  if (prevRaw !== '' && !change.skipHistory) {
+   recordCellHistory(sheet, canon, prevRaw, '', actor, change.at);
+  }
   delete sheet.cells[canon];
   return true;
  }
@@ -410,9 +451,11 @@ function applySingleCellChange(sheet, change, actor = null) {
  if (change.raw !== undefined) {
   nextCell.raw = safeStr(change.raw);
   if (actor?.name) nextCell.updatedBy = safeStr(actor.name);
+  if (actor?.id) nextCell.updatedById = safeStr(actor.id);
  }
  if (change.bg !== undefined) {
-  if (change.bg) nextCell.bg = safeStr(change.bg);
+  const safeBg = sanitizeCssColor(change.bg);
+  if (safeBg) nextCell.bg = safeBg;
   else delete nextCell.bg;
  }
  if (change.bold !== undefined) {
@@ -456,13 +499,33 @@ function applySingleCellChange(sheet, change, actor = null) {
   else delete nextCell.liveRef;
  }
 
+ if (change.raw !== undefined && !change.skipHistory) {
+  recordCellHistory(sheet, canon, prevRaw, nextCell.raw, actor, change.at);
+ }
+
  const cleaned = cleanCellRecord(nextCell);
  if (cleaned) sheet.cells[canon] = cleaned;
  else delete sheet.cells[canon];
  return true;
 }
 
-function shiftSheetCells(sheet, dCol, dRow, {minCol = 0, minRow = 0} = {}) {
+function shiftSheetCellHistory(sheet, dCol, dRow, {minCol = 0, minRow = 0} = {}) {
+ if (!sheet?.cellHistory || typeof sheet.cellHistory !== 'object') return;
+ const nextHist = {};
+ for (const [k, list] of Object.entries(sheet.cellHistory)) {
+  const parsed = parseCellKey(k);
+  if (!parsed || !Array.isArray(list) || !list.length) continue;
+  if (dRow < 0 && parsed.row >= minRow && parsed.row < minRow - dRow) continue;
+  if (dCol < 0 && parsed.col >= minCol && parsed.col < minCol - dCol) continue;
+  const newCol = dCol !== 0 && parsed.col >= minCol ? parsed.col + dCol : parsed.col;
+  const newRow = dRow !== 0 && parsed.row >= minRow ? parsed.row + dRow : parsed.row;
+  if (newCol < 0 || newRow < 0) continue;
+  nextHist[cellKey(newCol, newRow)] = [...list];
+ }
+ sheet.cellHistory = nextHist;
+}
+
+function shiftSheetCells(sheet, dCol, dRow, {minCol = 0, minRow = 0, sheetTargetNames = null} = {}) {
  const nextCells = {};
  for (const [k, cell] of Object.entries(sheet.cells || {})) {
   const parsed = parseCellKey(k);
@@ -477,20 +540,74 @@ function shiftSheetCells(sheet, dCol, dRow, {minCol = 0, minRow = 0} = {}) {
 
   const cloned = {...cell};
   if (cloned.raw && cloned.raw.startsWith('=')) {
-   cloned.raw = shiftFormulaReferences(cloned.raw, dCol, dRow, {minCol, minRow, ignoreAbsolute: false});
+   cloned.raw = shiftFormulaReferences(cloned.raw, dCol, dRow, {
+    minCol,
+    minRow,
+    ignoreAbsolute: false,
+    ...(sheetTargetNames ? {targetSheetNames: sheetTargetNames, includeUnqualified: true} : {})
+   });
   }
   nextCells[cellKey(newCol, newRow)] = cloned;
  }
  sheet.cells = nextCells;
 }
 
-function shiftSheetObjects(sheet, {dCol = 0, dRow = 0, minCol = 0, minRow = 0} = {}) {
- for (const mapKey of ['tables', 'charts']) {
+function shiftCrossSheetReferencesInWorkbook(doc, editedSheet, dCol, dRow, {minCol = 0, minRow = 0} = {}) {
+ const targetNames = [editedSheet?.name, editedSheet?.id].filter(Boolean);
+ if (targetNames.length === 0) return;
+ for (const other of Object.values(doc.sheets || {})) {
+  if (!other || other.id === editedSheet.id || !other.cells) continue;
+  for (const [key, cell] of Object.entries(other.cells)) {
+   if (cell?.raw && cell.raw.startsWith('=')) {
+    const updated = shiftFormulaReferences(cell.raw, dCol, dRow, {
+     minCol,
+     minRow,
+     ignoreAbsolute: false,
+     targetSheetNames: targetNames,
+     includeUnqualified: false
+    });
+    if (updated !== cell.raw) {
+     other.cells[key] = {...cell, raw: updated};
+    }
+   }
+  }
+ }
+}
+
+function shiftSheetObjects(sheet, {dCol = 0, dRow = 0, minCol = 0, minRow = 0} = {}, doc = null) {
+ for (const mapKey of ['tables', 'charts', 'namedRanges']) {
   const map = sheet?.[mapKey];
   if (!map || typeof map !== 'object') continue;
   for (const item of Object.values(map)) {
    if (item?.range) {
     item.range = shiftRangeRefByEdit(item.range, {dCol, dRow, minCol, minRow});
+   }
+  }
+ }
+ if (Array.isArray(sheet?.formatRules)) {
+  for (const rule of sheet.formatRules) {
+   if (rule?.range) {
+    rule.range = shiftRangeRefByEdit(rule.range, {dCol, dRow, minCol, minRow});
+   }
+   if (typeof rule?.scope === 'string' && rule.scope !== 'all') {
+    if (rule.scope.startsWith('col:')) {
+     const cIdx = Number(rule.scope.slice(4));
+     if (dCol !== 0 && Number.isInteger(cIdx) && cIdx >= minCol) {
+      const nextCol = cIdx + dCol;
+      if (nextCol >= 0) rule.scope = `col:${nextCol}`;
+     }
+    } else if (parseRangeRef(rule.scope, sheet?.name)) {
+     rule.scope = shiftRangeRefByEdit(rule.scope, {dCol, dRow, minCol, minRow});
+    }
+   }
+  }
+ }
+ if (doc?.widgets && typeof doc.widgets === 'object') {
+  for (const w of Object.values(doc.widgets)) {
+   if (w && w.sheetId === sheet.id && w.cellKey) {
+    const shifted = shiftRangeRefByEdit(w.cellKey, {dCol, dRow, minCol, minRow});
+    const parts = shifted.split(':');
+    w.cellKey = parts.length === 2 && parts[0] === parts[1] ? parts[0] : shifted;
    }
   }
  }
@@ -585,7 +702,7 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    next.watermark = {
     preset: safeStr(op.watermark?.preset || 'none'),
     text: safeStr(op.watermark?.text),
-    imageUrl: safeStr(op.watermark?.imageUrl)
+    imageUrl: sanitizeImageUrl(op.watermark?.imageUrl)
    };
    return next;
   }
@@ -637,9 +754,21 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId];
    if (!sheet) return doc;
-   const name = safeStr(op.name).trim();
+   const name = safeStr(op.name).trim().slice(0, 60);
    if (!name) return doc;
-   sheet.name = name.slice(0, 60);
+   const oldName = sheet.name;
+   sheet.name = name;
+   if (oldName && oldName !== name) {
+    for (const s of Object.values(next.sheets || {})) {
+     if (!s?.cells) continue;
+     for (const [k, cell] of Object.entries(s.cells)) {
+      if (cell?.raw && cell.raw.startsWith('=')) {
+       const rewritten = rewriteFormulaSheetRename(cell.raw, oldName, name);
+       if (rewritten !== cell.raw) s.cells[k] = {...cell, raw: rewritten};
+      }
+     }
+    }
+   }
    return next;
   }
   case 'sheet:delete': {
@@ -649,6 +778,22 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    next.sheetOrder = next.sheetOrder.filter(id => id !== op.sheetId);
    if (next.activeSheetId === op.sheetId) {
     next.activeSheetId = next.sheetOrder[0] || null;
+   }
+   if (next.widgets && typeof next.widgets === 'object') {
+    for (const [wid, w] of Object.entries(next.widgets)) {
+     if (w?.sheetId === op.sheetId) delete next.widgets[wid];
+    }
+   }
+   if (next.scenarios && typeof next.scenarios === 'object') {
+    for (const [scId, sc] of Object.entries(next.scenarios)) {
+     if (sc?.sheetId === op.sheetId) {
+      delete next.scenarios[scId];
+      if (next.activeScenarioId === scId) next.activeScenarioId = null;
+      if (next.baseScenarioId === scId) next.baseScenarioId = null;
+     } else if (sc?.sheetValues && typeof sc.sheetValues === 'object' && op.sheetId in sc.sheetValues) {
+      delete sc.sheetValues[op.sheetId];
+     }
+    }
    }
    return next;
   }
@@ -728,6 +873,84 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (changed && sheetHasRenewFormula(sheet)) sheet.evalNonce = (Number(sheet.evalNonce) || 0) + 1;
    return changed ? next : doc;
   }
+  case 'cell:merge': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet) return doc;
+   const rawBounds = resolveCellMergeRangeFromOp(op, sheet.name);
+   if (!rawBounds) return doc;
+   const expanded = expandBoundsForMerges(sheet.merges, rawBounds);
+   const maxCol = Math.max(0, (sheet.colCount || 10) - 1);
+   const maxRow = Math.max(0, (sheet.rowCount || 25) - 1);
+   const c1 = Math.max(0, Math.min(maxCol, expanded.c1));
+   const c2 = Math.max(c1, Math.min(maxCol, expanded.c2));
+   const r1 = Math.max(0, Math.min(maxRow, expanded.r1));
+   const r2 = Math.max(r1, Math.min(maxRow, expanded.r2));
+   if (c1 === c2 && r1 === r2) return doc;
+
+   const nextMerge = {c1, r1, c2, r2};
+   const originKey = cellKey(c1, r1);
+   const originRaw = safeStr(sheet.cells?.[originKey]?.raw);
+   const collected = [];
+   for (let r = r1; r <= r2; r++) {
+    for (let c = c1; c <= c2; c++) {
+     const k = cellKey(c, r);
+     const raw = safeStr(sheet.cells?.[k]?.raw);
+     if (raw !== '') collected.push({key: k, raw});
+    }
+   }
+   let targetOriginRaw = originRaw;
+   if (collected.length > 0) {
+    if (originRaw === '') {
+     targetOriginRaw = collected[0].raw;
+    } else if (op.joinValues !== false && collected.length > 1) {
+     const nonFormulas = collected.filter(item => !item.raw.startsWith('='));
+     if (nonFormulas.length === collected.length) {
+      targetOriginRaw = nonFormulas.map(item => item.raw).join(' ');
+     }
+    }
+   }
+   if (targetOriginRaw !== originRaw) {
+    applySingleCellChange(sheet, {key: originKey, raw: targetOriginRaw}, actor);
+   }
+   for (let r = r1; r <= r2; r++) {
+    for (let c = c1; c <= c2; c++) {
+     if (c === c1 && r === r1) continue;
+     const k = cellKey(c, r);
+     if (safeStr(sheet.cells?.[k]?.raw) !== '') {
+      applySingleCellChange(sheet, {key: k, raw: ''}, actor);
+     }
+    }
+   }
+   mergeCellSecurityIntoOrigin(sheet, c1, r1, c2, r2);
+   const existingMerges = Array.isArray(sheet.merges) ? sheet.merges : [];
+   sheet.merges = [...existingMerges.filter(m => !mergesOverlap(m, nextMerge)), nextMerge];
+   return next;
+  }
+  case 'cell:unmerge': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet || !Array.isArray(sheet.merges) || !sheet.merges.length) return doc;
+   const target = resolveCellMergeRangeFromOp(op, sheet.name);
+   if (!target) return doc;
+   const remaining = sheet.merges.filter(m => !mergesOverlap(m, target));
+   if (remaining.length === sheet.merges.length) return doc;
+   sheet.merges = remaining;
+   return next;
+  }
+  case 'cell:setMerges': {
+   if (!canEditArk(next, actor)) return doc;
+   const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
+   if (!sheet) return doc;
+   const nextMerges = Array.isArray(op.merges) ? op.merges.map(m => normalizeMergeRange(m, sheet.name)).filter(Boolean) : [];
+   sheet.merges = nextMerges;
+   if (Array.isArray(op.cellChanges)) {
+    for (const ch of op.cellChanges) {
+     applySingleCellChange(sheet, {...ch, skipHistory: ch.skipHistory ?? false}, actor);
+    }
+   }
+   return next;
+  }
   case 'ark:rerollSeed': {
    if (!canEditArk(next, actor)) return doc;
    if (op.randomSeed !== undefined || op.randomSeeds !== undefined || op.evalNonces !== undefined) {
@@ -788,10 +1011,17 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet) return doc;
    const atRow = Math.max(0, Math.trunc(Number(op.atRow) || 0));
    const count = Math.max(1, Math.min(50, Math.trunc(Number(op.count) || 1)));
-   shiftSheetCells(sheet, 0, count, {minCol: 0, minRow: atRow});
+   const sheetTargetNames = [sheet.name, sheet.id].filter(Boolean);
+   shiftSheetCells(sheet, 0, count, {minCol: 0, minRow: atRow, sheetTargetNames});
+   shiftCrossSheetReferencesInWorkbook(next, sheet, 0, count, {minCol: 0, minRow: atRow});
+   shiftSheetCellHistory(sheet, 0, count, {minCol: 0, minRow: atRow});
+   shiftSheetCellSecurity(sheet, 0, count, {minCol: 0, minRow: atRow});
    shiftSheetRowHeights(sheet, count, atRow);
    shiftSheetRowDatabars(sheet, {dRow: count, minRow: atRow});
-   shiftSheetObjects(sheet, {dRow: count, minRow: atRow});
+   shiftSheetObjects(sheet, {dRow: count, minRow: atRow}, next);
+   if (Array.isArray(sheet.merges) && sheet.merges.length) {
+    sheet.merges = shiftMerges(sheet.merges, {dRow: count, minRow: atRow});
+   }
    resetSortHistories(sheet);
    sheet.rowCount = Math.min(500, sheet.rowCount + count);
    return next;
@@ -802,10 +1032,17 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet || sheet.rowCount <= 1) return doc;
    const atRow = Math.max(0, Math.trunc(Number(op.atRow) || 0));
    const count = Math.max(1, Math.min(50, Math.trunc(Number(op.count) || 1)));
-   shiftSheetCells(sheet, 0, -count, {minCol: 0, minRow: atRow});
+   const sheetTargetNames = [sheet.name, sheet.id].filter(Boolean);
+   shiftSheetCells(sheet, 0, -count, {minCol: 0, minRow: atRow, sheetTargetNames});
+   shiftCrossSheetReferencesInWorkbook(next, sheet, 0, -count, {minCol: 0, minRow: atRow});
+   shiftSheetCellHistory(sheet, 0, -count, {minCol: 0, minRow: atRow});
+   shiftSheetCellSecurity(sheet, 0, -count, {minCol: 0, minRow: atRow});
    shiftSheetRowHeights(sheet, -count, atRow);
    shiftSheetRowDatabars(sheet, {dRow: -count, minRow: atRow});
-   shiftSheetObjects(sheet, {dRow: -count, minRow: atRow});
+   shiftSheetObjects(sheet, {dRow: -count, minRow: atRow}, next);
+   if (Array.isArray(sheet.merges) && sheet.merges.length) {
+    sheet.merges = shiftMerges(sheet.merges, {dRow: -count, minRow: atRow});
+   }
    resetSortHistories(sheet);
    sheet.rowCount = Math.max(5, sheet.rowCount - count);
    return next;
@@ -816,10 +1053,17 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet) return doc;
    const atCol = Math.max(0, Math.trunc(Number(op.atCol) || 0));
    const count = Math.max(1, Math.min(20, Math.trunc(Number(op.count) || 1)));
-   shiftSheetCells(sheet, count, 0, {minCol: atCol, minRow: 0});
+   const sheetTargetNames = [sheet.name, sheet.id].filter(Boolean);
+   shiftSheetCells(sheet, count, 0, {minCol: atCol, minRow: 0, sheetTargetNames});
+   shiftCrossSheetReferencesInWorkbook(next, sheet, count, 0, {minCol: atCol, minRow: 0});
+   shiftSheetCellHistory(sheet, count, 0, {minCol: atCol, minRow: 0});
+   shiftSheetCellSecurity(sheet, count, 0, {minCol: atCol, minRow: 0});
    shiftSheetColumns(sheet, count, atCol);
    shiftSheetRowDatabars(sheet, {dCol: count, minCol: atCol});
-   shiftSheetObjects(sheet, {dCol: count, minCol: atCol});
+   shiftSheetObjects(sheet, {dCol: count, minCol: atCol}, next);
+   if (Array.isArray(sheet.merges) && sheet.merges.length) {
+    sheet.merges = shiftMerges(sheet.merges, {dCol: count, minCol: atCol});
+   }
    resetSortHistories(sheet);
    sheet.colCount = Math.min(52, sheet.colCount + count);
    return next;
@@ -830,10 +1074,17 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
    if (!sheet || sheet.colCount <= 1) return doc;
    const atCol = Math.max(0, Math.trunc(Number(op.atCol) || 0));
    const count = Math.max(1, Math.min(20, Math.trunc(Number(op.count) || 1)));
-   shiftSheetCells(sheet, -count, 0, {minCol: atCol, minRow: 0});
+   const sheetTargetNames = [sheet.name, sheet.id].filter(Boolean);
+   shiftSheetCells(sheet, -count, 0, {minCol: atCol, minRow: 0, sheetTargetNames});
+   shiftCrossSheetReferencesInWorkbook(next, sheet, -count, 0, {minCol: atCol, minRow: 0});
+   shiftSheetCellHistory(sheet, -count, 0, {minCol: atCol, minRow: 0});
+   shiftSheetCellSecurity(sheet, -count, 0, {minCol: atCol, minRow: 0});
    shiftSheetColumns(sheet, -count, atCol);
    shiftSheetRowDatabars(sheet, {dCol: -count, minCol: atCol});
-   shiftSheetObjects(sheet, {dCol: -count, minCol: atCol});
+   shiftSheetObjects(sheet, {dCol: -count, minCol: atCol}, next);
+   if (Array.isArray(sheet.merges) && sheet.merges.length) {
+    sheet.merges = shiftMerges(sheet.merges, {dCol: -count, minCol: atCol});
+   }
    resetSortHistories(sheet);
    sheet.colCount = Math.max(3, sheet.colCount - count);
    return next;
@@ -853,7 +1104,7 @@ export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role
      updated.title = cleanTitle || colIndexToLabel(col);
     }
     if (op.patch.type !== undefined && ARK_COLUMN_TYPES.includes(op.patch.type)) updated.type = op.patch.type;
-    if (op.patch.width !== undefined) updated.width = Math.max(56, Math.min(800, Math.round(Number(op.patch.width) || 130)));
+    if (op.patch.width !== undefined) updated.width = Math.max(36, Math.min(800, Math.round(Number(op.patch.width) || 130)));
     if (op.patch.currency !== undefined) updated.currency = safeStr(op.patch.currency).toUpperCase().slice(0, 6) || 'SEK';
     if (op.patch.decimals !== undefined) {
      updated.decimals = op.patch.decimals === null ? null : Math.max(0, Math.min(6, Math.trunc(Number(op.patch.decimals) || 0)));

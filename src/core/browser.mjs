@@ -1,6 +1,8 @@
 // Concept Core v2 — 100 % webbläsarren exportpunkt utan node:*-beroenden (exkluderar serverns store.mjs).
 export * from './provenance.mjs';
+export * from './sanitize.mjs';
 export * from './node.mjs';
+export {DENY_MODES} from './node.mjs';
 export * from './security.mjs';
 export * from './projection.mjs';
 export * from './actions.mjs';

@@ -1,9 +1,11 @@
 // Rapport och export (Markdown + HTML) för Studio | Deck.
 
+import {escHtml} from '../core/sanitize.mjs';
+import {buildWidgetCtx} from '../protocol/reportBase.mjs';
 import {computeAutoToc, resolveDeckTokens} from './model.mjs';
 import {renderLiveWidgetsToPlainText} from '../suite/liveWidgets.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 function resolveSlideUpcoming(slide) {
  const b = slide?.dataBinding;
@@ -20,61 +22,61 @@ export function buildDeckReport(state) {
  const slides = state?.slides ?? [];
  const qa = state?.qa ?? [];
  const total = slides.length;
- const roomTimer = state?.timer || state?.settings?.timer || null;
- const widgetCtx = {
-  doc: state,
-  widgets: state?.liveWidgets && typeof state.liveWidgets === 'object' ? state.liveWidgets : {},
-  ...(roomTimer
-   ? {getRoomTimer: id => (id === 'room' ? {running: true, durationMs: roomTimer.durationMs ?? roomTimer.duration ?? 0, ...roomTimer} : null)}
-   : {})
- };
+ const widgetCtx = buildWidgetCtx(state);
  const plain = val => renderLiveWidgetsToPlainText(val, widgetCtx);
  const tok = (val, s, idx) => plain(resolveDeckTokens(val, state, {slideNumber: idx + 1, slideTotal: total, sectionName: s.sectionGroup || ''}));
 
+ const mappedSlides = slides.map((s, idx) => {
+  const toc = s.layout === 'toc' ? computeAutoToc(state, {tocSlideId: s.id}) : null;
+  return {
+   index: idx + 1,
+   ...s,
+   title: tok(s.title, s, idx),
+   subtitle: tok(s.subtitle, s, idx),
+   body: tok(s.body, s, idx),
+   leftTitle: tok(s.leftTitle, s, idx),
+   leftBody: tok(s.leftBody, s, idx),
+   rightTitle: tok(s.rightTitle, s, idx),
+   rightBody: tok(s.rightBody, s, idx),
+   quoteAuthor: tok(s.quoteAuthor, s, idx),
+   notes: tok(s.notes, s, idx),
+   toc: toc ? {...toc, items: toc.items.map(it => ({...it, title: plain(it.title)}))} : null,
+   upcomingItems: s.layout === 'upcoming' ? resolveSlideUpcoming(s) : [],
+   ...(s.spotlight
+    ? {
+       spotlight: {
+        ...s.spotlight,
+        facts: (s.spotlight.facts ?? []).map(f => ({...f, label: plain(f.label), value: plain(f.value)}))
+       }
+      }
+    : {}),
+   ...(Array.isArray(s.kpis)
+    ? {
+       kpis: s.kpis.map(k => ({...k, value: tok(k.value, s, idx), label: tok(k.label, s, idx)}))
+      }
+    : {}),
+   freeBlocks: (s.freeBlocks ?? []).map(fb => ({...fb, text: tok(fb.text, s, idx)})),
+   qa: qa.filter(item => item.slideId === s.id).map(item => ({...item, text: plain(item.text)}))
+  };
+ });
+
+ const title = tok(state?.title || 'Concept | Deck', {}, 0);
  return {
-  title: tok(state?.title || 'Concept | Deck', {}, 0),
+  kind: 'deck',
+  id: state?.id || '',
+  title,
   slideCount: total,
+  itemCount: total,
   qaCount: qa.length,
-  slides: slides.map((s, idx) => {
-   const toc = s.layout === 'toc' ? computeAutoToc(state, {tocSlideId: s.id}) : null;
-   return {
-    index: idx + 1,
-    ...s,
-    title: tok(s.title, s, idx),
-    subtitle: tok(s.subtitle, s, idx),
-    body: tok(s.body, s, idx),
-    leftTitle: tok(s.leftTitle, s, idx),
-    leftBody: tok(s.leftBody, s, idx),
-    rightTitle: tok(s.rightTitle, s, idx),
-    rightBody: tok(s.rightBody, s, idx),
-    quoteAuthor: tok(s.quoteAuthor, s, idx),
-    notes: tok(s.notes, s, idx),
-    toc: toc ? {...toc, items: toc.items.map(it => ({...it, title: plain(it.title)}))} : null,
-    upcomingItems: s.layout === 'upcoming' ? resolveSlideUpcoming(s) : [],
-    ...(s.spotlight
-     ? {
-        spotlight: {
-         ...s.spotlight,
-         facts: (s.spotlight.facts ?? []).map(f => ({...f, label: plain(f.label), value: plain(f.value)}))
-        }
-       }
-     : {}),
-    ...(Array.isArray(s.kpis)
-     ? {
-        kpis: s.kpis.map(k => ({...k, value: tok(k.value, s, idx), label: tok(k.label, s, idx)}))
-       }
-     : {}),
-    freeBlocks: (s.freeBlocks ?? []).map(fb => ({...fb, text: tok(fb.text, s, idx)})),
-    qa: qa.filter(item => item.slideId === s.id).map(item => ({...item, text: plain(item.text)}))
-   };
-  })
+  summary: `${total} slides · ${qa.length} Q&A`,
+  markdown: formatDeckSlidesMarkdown(title, total, qa.length, mappedSlides),
+  slides: mappedSlides
  };
 }
 
-export function deckToMarkdown(state) {
- const rep = buildDeckReport(state);
- const lines = [`# ${rep.title}`, '', `Antal slides: ${rep.slideCount} · Q&A: ${rep.qaCount}`, ''];
- for (const s of rep.slides) {
+function formatDeckSlidesMarkdown(title, slideCount, qaCount, slides) {
+ const lines = [`# ${title}`, '', `Antal slides: ${slideCount} · Q&A: ${qaCount}`, ''];
+ for (const s of slides) {
   lines.push(`## ${s.index}. ${s.title}${s.hidden ? ' _(dold)_' : ''}`);
   if (s.subtitle) lines.push(`_${s.subtitle}_`);
   if (s.layout === 'split') {
@@ -147,6 +149,10 @@ export function deckToMarkdown(state) {
   lines.push('');
  }
  return lines.join('\n');
+}
+
+export function deckToMarkdown(state) {
+ return buildDeckReport(state).markdown;
 }
 
 export function deckToHtml(state) {

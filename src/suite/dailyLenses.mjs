@@ -42,16 +42,16 @@ function computeDateWindow(viewMode, anchorDate, now) {
  * Bygger Kalender/Möte-lins (dag eller vecka) mot lokal Outlook-delta-cache (<20 ms)
  * med strikt privatskydd och 1-klicks-koppling till bundet Koncept & Live-session.
  * @param {{
- *  calendarCache?: object | null,
- *  graph?: object | null,
+ *  calendarCache?: any,
+ *  graph?: any,
  *  viewerPrincipalId?: string,
  *  viewMode?: string,
  *  anchorDate?: string | null,
  *  isSharedOfficeCalendar?: boolean,
- *  sharedAllowedPrincipalIds?: readonly string[],
- *  directory?: object | null,
- *  labelRegistry?: object | null,
- *  now?: number | string
+ *  sharedAllowedPrincipalIds?: string[],
+ *  directory?: any,
+ *  labelRegistry?: any,
+ *  now?: number
  * }} [opts]
  */
 export function buildCalendarLensModel({
@@ -172,10 +172,11 @@ export function renderCalendarLensMarkup(model) {
 
 /**
  * Bygger Ekonomi-lins ovanpå `Ark` och `computeFinanceMetrics` under strikt `declassifiedAggregate`-spärr.
+ * @param {{ graph?: any, viewerPrincipalId?: string, scopeNodeId?: string | null, directory?: any, labelRegistry?: any, partitionStore?: any, requireDeclassifiedAggregate?: boolean }} [opts]
  */
 export function buildEconomyLensModel({
- graph,
- viewerPrincipalId,
+ graph = null,
+ viewerPrincipalId = '',
  scopeNodeId = null,
  directory = null,
  labelRegistry = null,
@@ -230,6 +231,7 @@ export function renderEconomyLensMarkup(model) {
 
 /**
  * Bygger Statistik-lins (`StatsLens`) med enhetliga `StatsCard`-objekt som kan pinnas & bäddas in.
+ * @param {{ query?: any, graph?: any, actionStore?: any, sessions?: any, calendarCache?: any, viewerPrincipalId?: string, directory?: any, labelRegistry?: any, partitionStore?: any, isSharedOfficeCalendar?: boolean, sharedAllowedPrincipalIds?: string[], now?: number }} [opts]
  */
 export function buildStatsLensModel({
  query = null,
@@ -237,7 +239,7 @@ export function buildStatsLensModel({
  actionStore = null,
  sessions = null,
  calendarCache = null,
- viewerPrincipalId,
+ viewerPrincipalId = '',
  directory = null,
  labelRegistry = null,
  partitionStore = null,

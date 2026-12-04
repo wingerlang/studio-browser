@@ -11,9 +11,10 @@ function computeIsoWeekFromYmd(year, month, day) {
  const dayNum = d.getUTCDay() || 7;
  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
- return Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+ return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 }
 
+/** @param {Date | number | string} [nowInput] */
 function getStockholmParts(nowInput = Date.now()) {
  const d = nowInput instanceof Date ? nowInput : new Date(nowInput ?? Date.now());
  const safeDate = Number.isNaN(d.getTime()) ? new Date() : d;

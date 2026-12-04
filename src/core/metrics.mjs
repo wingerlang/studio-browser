@@ -7,7 +7,7 @@ import {projectArkSheetForPrincipal} from '../ark/deps.mjs';
 import {projectCalendarForPrincipal} from '../source/connectors/calendarConnector.mjs';
 import {computeActionStats, listActionsForPrincipal} from './actions.mjs';
 import {getDescendants, getNode} from './node.mjs';
-import {evaluateAccess} from './security.mjs';
+import {evaluateAccess, expandPrincipalIds} from './security.mjs';
 
 function toMs(val) {
  if (typeof val === 'number' && Number.isFinite(val)) return val;
@@ -40,7 +40,7 @@ function countWeekdays(fromMs, toMsLimit) {
 export function computeCalendarFocusMetrics(
  cache,
  viewerPrincipalId,
- {from, to, workdayHours = 8, isSharedOfficeCalendar = false, sharedAllowedPrincipalIds = [], now = Date.now()} = {}
+ {from = undefined, to = undefined, workdayHours = 8, isSharedOfficeCalendar = false, sharedAllowedPrincipalIds = [], now = Date.now()} = {}
 ) {
  const proj = projectCalendarForPrincipal(cache, viewerPrincipalId, {
   from,
@@ -145,6 +145,7 @@ export function computeSessionActivityMetrics(sessions, graph, viewerPrincipalId
  let sessionCount = 0;
  let openCount = 0;
  let participantTotal = 0;
+ const expanded = expandPrincipalIds(directory, viewerPrincipalId);
 
  for (const sess of list) {
   if (!sess) continue;
@@ -152,6 +153,18 @@ export function computeSessionActivityMetrics(sessions, graph, viewerPrincipalId
   if (sess.contextNodeId && graph) {
    const acc = evaluateAccess(graph, sess.contextNodeId, viewerPrincipalId, 'READ', {directory, labelRegistry});
    if (!acc.allowed) continue;
+  } else {
+   const isSessionPrincipal =
+    (sess.hostPrincipalId && expanded.has(sess.hostPrincipalId)) ||
+    (sess.audiencePrincipalId && expanded.has(sess.audiencePrincipalId)) ||
+    (sess.participants instanceof Map && [...sess.participants.values()].some(p => p?.principalId && expanded.has(p.principalId))) ||
+    (Array.isArray(sess.participants) && sess.participants.some(p => p?.principalId && expanded.has(p.principalId)));
+   const hasStageAccess =
+    Boolean(graph) &&
+    ((sess.active?.nodeId && evaluateAccess(graph, sess.active.nodeId, viewerPrincipalId, 'READ', {directory, labelRegistry}).allowed) ||
+     (Array.isArray(sess.stageNodeIds) &&
+      sess.stageNodeIds.some(sid => evaluateAccess(graph, sid, viewerPrincipalId, 'READ', {directory, labelRegistry}).allowed)));
+   if (!isSessionPrincipal && !hasStageAccess) continue;
   }
   sessionCount += 1;
   if (sess.status === 'open') openCount += 1;
@@ -270,7 +283,7 @@ export function evaluateMetricQuery(
   actionStore = null,
   sessions = null,
   calendarCache = null,
-  viewerPrincipalId,
+  viewerPrincipalId = '',
   directory = null,
   labelRegistry = null,
   partitionStore = null,

@@ -1,11 +1,18 @@
 /* Concept | Source — Apple-stilrent källflöde med progressiv kurering och vyer */
 :host {
+  --bg: var(--c-bg, var(--suite-bg, #0b1120));
+  --surface: var(--c-surface, #10193b);
+  --surface-2: var(--c-surface-2, #172352);
+  --ink: var(--c-ink, var(--suite-ink, #f8fafc));
+  --muted: var(--c-muted, #a2bae0);
+  --line: var(--c-line, rgba(148, 197, 255, 0.16));
+  --accent: var(--c-accent, #38bdf8);
   display: block;
   height: 100%;
-  color: var(--suite-ink, #f8fafc);
+  min-height: 0;
+  color: var(--ink);
   font-family: var(
     --suite-font,
-    "Consid Sans",
     system-ui,
     -apple-system,
     sans-serif
@@ -16,9 +23,10 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   position: relative;
   overflow: hidden;
-  background: var(--suite-bg, #0b1120);
+  background: var(--bg);
 }
 
 .src-main {

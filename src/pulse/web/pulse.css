@@ -77,32 +77,6 @@
  background-size: 26px 26px;
 }
 
-.pulse-orb {
- display: none;
-}
-
-.pulse-orb.a {
- width: 380px;
- height: 380px;
- top: -120px;
- left: -80px;
- background: var(--stage-accent);
-}
-
-.pulse-orb.b {
- width: 420px;
- height: 420px;
- bottom: -140px;
- right: -90px;
- background: var(--stage-accent-2);
- animation-delay: -7s;
-}
-
-@keyframes orbDrift {
- 0% { transform: translate(0, 0) scale(1); }
- 100% { transform: translate(42px, 28px) scale(1.16); }
-}
-
 .pulse-bar {
  position: relative;
  z-index: 3;

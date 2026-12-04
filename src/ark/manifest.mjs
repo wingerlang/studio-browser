@@ -9,6 +9,9 @@ export const ARK_MANIFEST = defineToolManifest({
  ops: {
   'ark:setTitle': {description: 'Byt titel på arbetsboken.', risk: 'write', params: {title: 'string'}},
   'ark:setTheme': {description: 'Byt tema.', risk: 'write', params: {theme: 'string'}},
+  'ark:setWatermark': {description: 'Uppdatera vattenmärke för arbetsboken.', risk: 'write', params: {watermark: 'object?'}},
+  'ark:setTimer': {description: 'Starta eller stoppa timer på arbetsboken.', risk: 'write', params: {timer: 'object?'}},
+  'ark:setPermissions': {description: 'Ändra redigeringsbehörighet för arbetsboken.', risk: 'write', params: {permissions: 'object'}},
   'ark:rerollSeed': {
    description: 'Slumpa om deterministiskt frö (alla eller namngiven grupp) för SLUMP/VAL/EXEMPEL-formler.',
    risk: 'write',
@@ -16,6 +19,8 @@ export const ARK_MANIFEST = defineToolManifest({
   },
   'sheet:add': {description: 'Lägg till ett nytt kalkylblad.', risk: 'write', params: {id: 'string?', name: 'string'}},
   'sheet:rename': {description: 'Byt namn på ett blad.', risk: 'write', params: {sheetId: 'string', name: 'string'}},
+  'sheet:duplicate': {description: 'Duplicera ett befintligt kalkylblad.', risk: 'write', params: {sheetId: 'string', id: 'string?', name: 'string?'}},
+  'sheet:setActive': {description: 'Byt aktivt kalkylblad.', risk: 'write', params: {sheetId: 'string'}},
   'sheet:delete': {description: 'Ta bort ett kalkylblad.', risk: 'destructive', params: {sheetId: 'string'}},
   'sheet:setFrozen': {
    description: 'Frys rader eller kolumner överst/till vänster så att de alltid syns vid scrollning.',
@@ -38,6 +43,14 @@ export const ARK_MANIFEST = defineToolManifest({
    params: {sheetId: 'string?', key: 'string', raw: 'string'}
   },
   'cell:batch': {description: 'Uppdatera flera celler på samma blad samtidigt.', risk: 'write', params: {sheetId: 'string?', changes: 'array'}},
+  'cell:merge': {description: 'Slå ihop ett cellområde (t.ex. A1:C2) till en cell.', risk: 'write', params: {sheetId: 'string?', range: 'string'}},
+  'cell:unmerge': {
+   description: 'Dela upp sammanslagna celler i ett område eller en cell.',
+   risk: 'write',
+   params: {sheetId: 'string?', range: 'string?', key: 'string?'}
+  },
+  'cell:setMerges': {description: 'Ersätt sammanslagna cellområden på bladet.', risk: 'write', params: {sheetId: 'string?', merges: 'array'}},
+  'cell:toggleCheckbox': {description: 'Växla kryssruta i en cell.', risk: 'write', params: {sheetId: 'string?', key: 'string'}},
   'cell:style': {
    description: 'Sätt stil (fetstil, färg, alignment) på celler.',
    risk: 'write',
@@ -64,7 +77,9 @@ export const ARK_MANIFEST = defineToolManifest({
    }
   },
   'row:insert': {description: 'Infoga rad.', risk: 'write', params: {sheetId: 'string?', atRow: 'number?'}},
+  'row:delete': {description: 'Ta bort rad.', risk: 'destructive', params: {sheetId: 'string?', row: 'number'}},
   'col:insert': {description: 'Infoga kolumn.', risk: 'write', params: {sheetId: 'string?', atCol: 'number?'}},
+  'col:delete': {description: 'Ta bort kolumn.', risk: 'destructive', params: {sheetId: 'string?', col: 'number'}},
   'range:upsert': {
    description: 'Skapa eller uppdatera ett namngivet cellintervall (med stabilt id och visibility: org | public-approved).',
    risk: 'write',
@@ -118,11 +133,6 @@ export const ARK_MANIFEST = defineToolManifest({
    risk: 'destructive',
    params: {sheetId: 'string?', chartId: 'string'}
   },
-  'ark:goalSeek': {
-   description: 'Målsökning (solveGoalSeek -> cell:set): beräknar vilket indatavärde i byKey som ger målvärdet i targetKey.',
-   risk: 'write',
-   params: {sheetId: 'string?', targetKey: 'string', targetValue: 'number|string', byKey: 'string'}
-  },
   'scenario:save': {
    description: 'Spara nuvarande indatavärden som ett scenario-snapshot (t.ex. Bas, Optimistisk, Kris).',
    risk: 'write',
@@ -147,6 +157,11 @@ export const ARK_MANIFEST = defineToolManifest({
    description: 'Ta bort ett interaktivt kalkylverktyg.',
    risk: 'destructive',
    params: {id: 'string'}
+  },
+  'widget.update': {
+   description: 'Uppdatera inbäddad live-widget (timer, poll, etc.).',
+   risk: 'write',
+   params: {id: 'string', kind: 'string', action: 'string?'}
   }
  },
  summarize(doc, {focusId = null} = {}) {

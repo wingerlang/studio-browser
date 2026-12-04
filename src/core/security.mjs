@@ -5,6 +5,7 @@
 // samt säkerhetspartitionering av känsliga payloads. Ren ESM utan externa beroenden.
 
 import {getAncestors, getNode, materializeInheritedSecurity, resolveRefTarget, updateNode} from './node.mjs';
+import {touchProvenance} from './provenance.mjs';
 
 export const SECURITY_ACTIONS = Object.freeze(['READ', 'WRITE', 'SHARE', 'PRESENT', 'DECLASSIFY']);
 export const PRINCIPAL_KINDS = Object.freeze(['user', 'group', 'org_unit', 'role', 'external_guest']);
@@ -95,7 +96,7 @@ export function createLabelRegistry(labels = []) {
   labels: new Map()
  };
  for (const lbl of labels) {
-  registerLabel(registry, lbl);
+  registerLabel(registry, /** @type {Parameters<typeof registerLabel>[1]} */ (lbl));
  }
  return registry;
 }
@@ -191,7 +192,7 @@ function resolveEffectiveDenyMode(node, effectiveLabels, labelRegistry, extraMod
  * Utvärderar om `principalId` får utföra `action` på `nodeId`.
  * Explicit DENY vinner alltid, inheritParent:false bryter föräldraarv,
  * restricted-labels kräver egen ALLOW, och live RefNode kräver behörighet på målet.
- * @param {import('./node.mjs').createNodeGraph extends (...args: any[]) => infer G ? G : any} graph
+ * @param {Parameters<typeof getNode>[0]} graph
  * @param {string} nodeId
  * @param {string} principalId
  * @param {'READ' | 'WRITE' | 'SHARE' | 'PRESENT' | 'DECLASSIFY'} [action]
@@ -394,7 +395,8 @@ export function declassifyNode(
 
  const updated = {
   ...node,
-  security: nextSecurity
+  security: nextSecurity,
+  provenance: touchProvenance(node.provenance, {actorId: String(principalId), now})
  };
  graph.nodes.set(node.id, updated);
 

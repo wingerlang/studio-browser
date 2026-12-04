@@ -1,6 +1,9 @@
 // Datamodell och reducer för Studio | Notes (<emergens-notes>):
 // Kombinerar Google Keep-snabbkort och OneNote-anteckningsbok (sektioner -> sidor -> block) + live datakällor.
 
+import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
+import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
+import {getHostAdapter} from '../suite/hostAdapter.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 
 export const NOTES_TEMPLATES = ['blank', 'meeting_notes', 'project_keep'];
@@ -20,6 +23,7 @@ export function createNotesState({
  const sec2Id = 'sec_work';
 
  const base = {
+  ...createBaseDocMeta('notes', {theme}),
   id,
   title,
   theme,
@@ -312,10 +316,11 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
  switch (op.type) {
   case 'note:setTitle': {
    if (!isAdmin && getNotesPermissions(next).editMode !== 'collab') return doc;
-   next.title = String(op.title ?? '').trim() || 'Studio Notes';
+   next.title = String(op.title ?? '').trim() || 'Concept | Notes';
    return next;
   }
   case 'note:setViewMode': {
+   if (!isAdmin && getNotesPermissions(next).editMode !== 'collab') return doc;
    if (NOTES_VIEW_MODES.includes(op.viewMode)) {
     next.viewMode = op.viewMode;
    }
@@ -331,7 +336,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    next.watermark = {
     preset: op.watermark?.preset || 'none',
     text: String(op.watermark?.text ?? ''),
-    imageUrl: String(op.watermark?.imageUrl ?? '')
+    imageUrl: sanitizeImageUrl(op.watermark?.imageUrl)
    };
    return next;
   }
@@ -363,7 +368,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    next.sections[id] = {
     id,
     title: String(op.title ?? 'Ny sektion').trim() || 'Ny sektion',
-    color: op.color || '#a5d8ff',
+    color: sanitizeCssColor(op.color, '#a5d8ff'),
     order,
     createdAt: now
    };
@@ -375,7 +380,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    const sec = next.sections?.[op.sectionId];
    if (!sec) return doc;
    if (op.title !== undefined) sec.title = String(op.title).trim() || sec.title;
-   if (op.color !== undefined) sec.color = String(op.color);
+   if (op.color !== undefined) sec.color = sanitizeCssColor(op.color, sec.color || '#a5d8ff');
    return next;
   }
   case 'section:delete': {
@@ -404,7 +409,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     id,
     sectionId,
     title: safeStr(op.title).trim() || 'Ny anteckning',
-    color: op.color || '#fff3a8',
+    color: sanitizeCssColor(op.color, '#fff3a8'),
     tags,
     pinned: Boolean(op.pinned),
     archived: false,
@@ -422,7 +427,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    const page = next.pages?.[op.pageId];
    if (!page || !canEditNotes(next, actor, page)) return doc;
    if (op.title !== undefined) page.title = safeStr(op.title);
-   if (op.color !== undefined) page.color = safeStr(op.color);
+   if (op.color !== undefined) page.color = sanitizeCssColor(op.color, page.color || '#fff3a8');
    if (op.sectionId !== undefined && next.sections?.[op.sectionId]) page.sectionId = op.sectionId;
    if (op.pinned !== undefined) page.pinned = Boolean(op.pinned);
    if (op.archived !== undefined) page.archived = Boolean(op.archived);
@@ -440,7 +445,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
   case 'page:setColor': {
    const page = next.pages?.[op.pageId];
    if (!page || !canEditNotes(next, actor, page)) return doc;
-   if (op.color) page.color = String(op.color);
+   if (op.color) page.color = sanitizeCssColor(op.color, page.color || '#fff3a8');
    page.updatedAt = now;
    return next;
   }
@@ -503,8 +508,8 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     block.rows = tbl.rows;
    } else if (kind === 'data_source') {
     block.sourceConfig = {
-     sourceType: op.sourceConfig?.sourceType || 'c3_users',
-     label: safeStr(op.sourceConfig?.label || 'C3 Datakälla'),
+     sourceType: op.sourceConfig?.sourceType || getHostAdapter().usersSourceKey || 'users',
+     label: safeStr(op.sourceConfig?.label || 'Datakälla'),
      roomId: safeStr(op.sourceConfig?.roomId || ''),
      lastSyncAt: op.sourceConfig?.lastSyncAt || null
     };

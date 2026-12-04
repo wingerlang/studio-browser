@@ -11,6 +11,7 @@ export const INTERACTION_MODES = Object.freeze(['present', 'collaborate']);
 export const STAGE_TRANSITIONS = Object.freeze(['twist', 'zoom', 'fade', 'instant']);
 export const SESSION_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
+/** @param {number | string} [now] */
 function toIso(now = Date.now()) {
  const ms = Number.isFinite(Number(now)) ? Number(now) : Date.now();
  return new Date(ms).toISOString();
@@ -101,7 +102,7 @@ export function createSession(spec) {
 /**
  * Ansluter en deltagare (t.ex. via QR-kod) och landar direkt i aktuellt läge.
  */
-export function joinSession(session, {id, principalId = null, name = 'Deltagare', isGuest = false, now = Date.now()} = {}) {
+export function joinSession(session, {id = undefined, principalId = null, name = 'Deltagare', isGuest = false, now = Date.now()} = {}) {
  if (!session || session.status !== 'open') {
   throw new Error('Sessionen är stängd.');
  }
@@ -290,13 +291,13 @@ export function mobileViewForAppType(appType, interactionMode = 'present') {
  * @param {ReturnType<typeof createSession>} session
  * @param {object} graph
  * @param {string} viewerParticipantIdOrPrincipal
- * @param {{ directory?: object | null, labelRegistry?: object | null, partitionStore?: object | null, isBigScreen?: boolean }} [opts]
+ * @param {{ directory?: object | null, labelRegistry?: object | null, partitionStore?: object | null, isBigScreen?: boolean, demoAnonymize?: boolean, demoSeed?: string | null }} [opts]
  */
 export function projectSessionForViewer(
  session,
  graph,
  viewerParticipantIdOrPrincipal,
- {directory = null, labelRegistry = null, partitionStore = null, isBigScreen = false} = {}
+ {directory = null, labelRegistry = null, partitionStore = null, isBigScreen = false, demoAnonymize = false, demoSeed = null} = {}
 ) {
  if (!session || session.status !== 'open') {
   return {
@@ -311,19 +312,22 @@ export function projectSessionForViewer(
 
  const participant = session.participants.get(String(viewerParticipantIdOrPrincipal ?? ''));
  const viewerPrincipalId = participant ? participant.principalId : String(viewerParticipantIdOrPrincipal ?? '');
- const effectivePrincipalId = isBigScreen && session.presentWithAudienceView ? session.audiencePrincipalId : viewerPrincipalId;
+ const audienceViewActive = Boolean(isBigScreen && session.presentWithAudienceView);
+ const effectivePrincipalId = audienceViewActive ? session.audiencePrincipalId : viewerPrincipalId;
 
  const activeNode = session.active.nodeId
   ? projectNodeForPrincipal(graph, session.active.nodeId, effectivePrincipalId, {
      directory,
      labelRegistry,
      partitionStore,
-     includeChildren: true
+     includeChildren: true,
+     demoAnonymize,
+     demoSeed,
+     stripSpeakerNotes: audienceViewActive
     })
   : null;
 
- const rawActiveNode = session.active.nodeId ? getNode(graph, session.active.nodeId) : null;
- const effectiveAppType = activeNode && !activeNode.redacted ? activeNode.appType : rawActiveNode?.appType || null;
+ const effectiveAppType = activeNode ? activeNode.appType || null : null;
 
  const stageCards = [];
  for (const sid of session.stageNodeIds) {
@@ -331,12 +335,24 @@ export function projectSessionForViewer(
    directory,
    labelRegistry,
    partitionStore,
-   includeChildren: false
+   includeChildren: false,
+   demoAnonymize,
+   demoSeed,
+   stripSpeakerNotes: audienceViewActive
   });
   if (card !== null) {
    stageCards.push(card);
   }
  }
+
+ const active = activeNode
+  ? {...session.active}
+  : {
+     ...session.active,
+     nodeId: null,
+     subTargetId: null,
+     embeddedFromRefId: null
+    };
 
  return {
   sessionId: session.id,
@@ -344,8 +360,8 @@ export function projectSessionForViewer(
   joinCode: session.joinCode,
   status: session.status,
   effectivePrincipalId,
-  audienceViewActive: Boolean(isBigScreen && session.presentWithAudienceView),
-  active: {...session.active},
+  audienceViewActive,
+  active,
   activeNode,
   stageCards,
   canReturnFromEmbed: session.returnStack.length > 0,

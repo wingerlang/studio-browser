@@ -1,0 +1,653 @@
+import '../../pulse/web/element.mjs';
+export declare class EmergensWhiteboard extends HTMLElement {
+    root: ShadowRoot;
+    view: {
+        x: number;
+        y: number;
+        z: number;
+    };
+    doc: any;
+    me: any;
+    meta: any;
+    selected: any;
+    editing: any;
+    editingTitle: boolean;
+    editingSection: any;
+    connectingFrom: any;
+    selectedConnector: any;
+    hoveredId: any;
+    lastSpotlightId: any;
+    timerPopOpen: boolean;
+    timerMinutes: number;
+    timerGhost: boolean;
+    _editingTimerNoteIds: Set<any>;
+    noteEls: Map<any, any>;
+    sectionEls: Map<any, any>;
+    cursorEls: Map<any, any>;
+    remoteDrags: Map<any, any>;
+    localDrag: any;
+    following: any;
+    highfiveCooldown: Map<any, any>;
+    wasMasked: Set<any>;
+    checkinEls: Map<any, any>;
+    embedEls: Map<any, any>;
+    lens: string;
+    activeTabId: string;
+    editingTabId: any;
+    localThemeOverride: any;
+    drawerOpen: boolean;
+    drawerPinned: boolean;
+    highlightPersonId: any;
+    _drawerCloseTimer: number | null;
+    selectedIds: Set<any>;
+    activeSectionId: any;
+    lassoRect: any;
+    stackPeek: any;
+    _stackHoverTimer: number | null;
+    _searchCtrl: {
+        el: HTMLDivElement;
+        getState: () => {
+            open: boolean;
+            query: string;
+            type: string;
+            person: string;
+            mode: string;
+            matched: number;
+            total: number;
+            activeIndex: number;
+            active: boolean;
+        };
+        isOpen: () => boolean;
+        isActive: () => boolean;
+        refreshPeople(list: any): void;
+        open(): void;
+        close(): void;
+        setStats(matched: any, total: any, activeIndex?: number): void;
+    } | null;
+    _searchCursor: number;
+    inputTimestamps: any[];
+    lastActivityAt: number;
+    nudgeDismissed: boolean;
+    renderQueued: boolean;
+    lastCursor: {
+        x: number;
+        y: number;
+        sx: number;
+        sy: number;
+    } | null;
+    history: {
+        push(entry: any): void;
+        canUndo: () => boolean;
+        canRedo: () => boolean;
+        list(): {
+            past: {
+                index: number;
+                label: any;
+                at: any;
+            }[];
+            future: {
+                index: number;
+                label: any;
+                at: any;
+            }[];
+        };
+        undo(): Promise<boolean>;
+        redo(): Promise<boolean>;
+        clear(): void;
+    };
+    saveState: string;
+    docAccess: any;
+    docBar: {
+        sync: () => void;
+        closeMenu: () => void;
+        destroy: () => void;
+        openPalette: (opts?: {}) => any;
+        adapter: {
+            toolUrl(id: any, targetTool?: string): string;
+            listDocs(): Promise<any>;
+            createDoc({ targetTool, title, template, access }?: {
+                access?: string | undefined;
+                targetTool?: string | undefined;
+                template?: string | undefined;
+                title?: string | undefined;
+            }): Promise<any>;
+            duplicateDoc(id?: string, { title }?: {
+                title?: string | undefined;
+            }): Promise<any>;
+            getAccess(id?: string): Promise<any>;
+            setAccess(id?: string, patch?: {}): Promise<any>;
+            exportUrl(id?: string, fmt?: string): string;
+        };
+        inbox: {
+            open: () => Promise<void>;
+            close: () => void;
+            toggle: () => Promise<void>;
+            refresh: () => Promise<void>;
+            isOpen: () => boolean;
+            getCoreLanes: () => {
+                actionable: never[];
+                unlocked: never[];
+                waiting: never[];
+                done: never[];
+            };
+            destroy: () => void;
+        };
+        aiBar: {
+            open: () => void;
+            close: () => void;
+            toggle: () => void;
+            destroy: () => void;
+            isOpen: () => boolean;
+        };
+    } | null;
+    docBarEl: any;
+    _appliedThemeId: any;
+    _twinsSeq: any;
+    _twinsCache: Map<any, any>;
+    _participantsKey: any;
+    _participantsCache: any[];
+    _vpRect: any;
+    _viewRaf: number;
+    _lastZoomPct: number;
+    _worldAnimated: boolean;
+    _zoomLabelEl: any;
+    _vpResizeObs: ResizeObserver | null;
+    _zoomTarget: {
+        z: number;
+        sx: number;
+        sy: number;
+        wx: number;
+        wy: number;
+    } | null;
+    _zoomAnimRaf: number;
+    _zoomLastTs: number;
+    _zoomIdleTimer: number | null;
+    _saveStateTimer: number | null;
+    _fastFlushTimer: number | null;
+    _seenFxIds: Set<any>;
+    pdGroupsOpen: boolean;
+    pdTeamCount: number;
+    pdTeamsHidden: boolean;
+    dockPaletteOpen: boolean;
+    localScreenPins: Map<any, any>;
+    localQr: any;
+    localScreenAnonymous: boolean;
+    _lastTidyMode: "column" | "grid" | "row" | null;
+    _lastTidySelSig: string;
+    _layoutAnimTimer: number | null;
+    _lastPasteKey: string;
+    _pasteRepeatCount: number;
+    _lastCopyRecord: {
+        entry: {
+            id: any;
+            kind: string;
+            sourceTool: string;
+            sourceTitle: string;
+            preview: string;
+            plainText: string;
+            imageUrl: string;
+            payload: any;
+            pinned: boolean;
+            copiedAt: number;
+        };
+        at: number;
+    } | {
+        entry: {
+            id: any;
+            kind: string;
+            sourceTool: string;
+            sourceTitle: string;
+            preview: string;
+            plainText: string;
+            imageUrl: string;
+            payload: any;
+            pinned: boolean;
+            copiedAt: number;
+        };
+        at: number;
+    } | null;
+    _onFocusIn: () => void;
+    localStackedSections: Set<any>;
+    sectionDeckIndex: Map<any, any>;
+    graphResolved: Map<any, any>;
+    _graphPending: Set<any>;
+    _graphCatalog: {
+        constants: any;
+        ranges: any[];
+        entra: any;
+        streams: any;
+        links: any[];
+        media: any;
+        samples: any;
+    } | null;
+    _graphRev: number;
+    _unbindChips: (() => void) | null;
+    _liveTicker: {
+        refresh: () => void;
+        disconnect: () => void;
+        tick: () => void;
+        getIntervalMs: () => number;
+    } | null;
+    _activeRefDetach: any[];
+    mediaQuery: MediaQueryList;
+    onSystemTheme: () => void;
+    _catalogLoading: boolean | undefined;
+    _forceNoteRenderId: any;
+    $: ((sel: any) => any) | undefined;
+    boardEl: any;
+    viewport: any;
+    world: any;
+    pinnedHud: any;
+    _onCommandCollect: ((e: any) => void) | undefined;
+    _onCopy: ((e: any) => void) | undefined;
+    _onPaste: ((e: any) => void) | undefined;
+    _onGlobalClipboardKeyDown: ((e: any) => void) | undefined;
+    _detachMotionGuard: (() => void) | null | undefined;
+    _detachReviewToolbar: (() => void) | null | undefined;
+    _detachTextFormat: (() => void) | null | undefined;
+    _unbindHistory: (() => void) | null | undefined;
+    rt: any;
+    ready: boolean | undefined;
+    clock: number | undefined;
+    viewTimer: number | undefined;
+    _suppressHudClick: boolean | undefined;
+    _zTop: any;
+    editTimer: number | null | undefined;
+    commitEdit: (() => void) | null | undefined;
+    openPop: HTMLDivElement | null | undefined;
+    openThemePop: HTMLDivElement | null | undefined;
+    openLensPop: HTMLDivElement | null | undefined;
+    openAnonPop: HTMLDivElement | null | undefined;
+    openPrefsPop: HTMLDivElement | null | undefined;
+    openTimerPop: HTMLDivElement | null | undefined;
+    viewInit: boolean | undefined;
+    _mergeFadeTimer: number | undefined;
+    _dockPaletteOutsideBound: boolean | undefined;
+    static observedAttributes: string[];
+    constructor();
+    get server(): string;
+    get apiBase(): string;
+    get boardId(): string | null;
+    get adminKey(): string;
+    get isAdmin(): boolean;
+    graphHeaders(): {
+        'content-type': string;
+    };
+    csrfHeaders(): {
+        'X-CSRF-TOKEN': string;
+        'X-XSRF-TOKEN': string;
+    };
+    ensureGraphCatalog(force?: boolean): {
+        constants: any;
+        ranges: any[];
+        entra: any;
+        streams: any;
+        links: any[];
+        media: any;
+        samples: any;
+    } | null;
+    resolveGraphTokensAsync(tokens?: any[]): Promise<void>;
+    getWidgetStateValue(id: any): any;
+    getRoomTimerValue(id: any): any;
+    getRoomUrl(): string;
+    getRoomContextValue(): {
+        doc: any;
+        actorId: any;
+        actor: any;
+        onlineCount: number;
+        onlineParticipants: any[];
+        participants: {
+            id: any;
+            name: any;
+        }[];
+        roomUrl: string;
+    };
+    updateOnlineChips(): void;
+    handleWidgetAction(act: any): Promise<any> | undefined;
+    openBoardTimerEditor(noteId: any, focusInput?: boolean): void;
+    closeBoardTimerEditor(noteId: any): void;
+    applyBoardTimerEdit(noteId: any, specInput: any, labelInput?: string, explicitDurationMs?: null): Promise<boolean>;
+    handleBoardTimerClick(e: any): boolean;
+    handleBoardTimerSubmit(e: any): boolean;
+    handleBoardTimerKeydown(e: any): boolean;
+    renderBoardRichText(raw: any): string;
+    uploadWorkspaceImage(file: any): Promise<{
+        url: any;
+        title: any;
+    } | null>;
+    createImageCard(item: any, nearNote?: null): Promise<void>;
+    getThemePreference(): any;
+    getQrPinned(): boolean;
+    setQrPinned(pinned: any): void;
+    getQrBackdrop(): "blur" | "glass" | "solid";
+    setQrBackdrop(mode: any): void;
+    activePalette(): string[];
+    activeTextColors(): string[];
+    getEnterMode(): string;
+    setEnterMode(mode: any): void;
+    getPersonalBlur(): boolean;
+    setPersonalBlur(enabled: any): void;
+    isAnonymizedView(): boolean;
+    setLocalScreenAnonymous(enabled: any): void;
+    getParticipantsList(): any[];
+    isSectionStacked(section: any): boolean;
+    sectionCardOrder(sectionId: any): any[];
+    unlockedToolsSet(): Set<any> | null;
+    hasAnyInsertable(): boolean;
+    setTheme(pref: any): void;
+    applyTheme({ force }?: {
+        force?: boolean | undefined;
+    }): void;
+    connectedCallback(): void;
+    disconnectedCallback(): void;
+    attributeChangedCallback(name: any, old: any, value: any): void;
+    start(): Promise<void>;
+    connect(hello: any): void;
+    fatal(message: any): void;
+    askName(): Promise<any>;
+    recordActivity(kind?: string): void;
+    buildUndoEntry(operation: any): {
+        undo: () => Promise<any>;
+        redo: () => Promise<any>;
+    } | null;
+    undo(): Promise<boolean>;
+    redo(): Promise<boolean>;
+    op(operation: any, { skipHistory }?: {
+        skipHistory?: boolean | undefined;
+    }): Promise<any>;
+    updateSaveBtn(): void;
+    saveNow(): Promise<boolean>;
+    myColor(): string;
+    resetContainerScroll(): void;
+    localScreenPinKey(): string;
+    localQrKey(): string;
+    loadLocalDevicePins(): void;
+    saveLocalScreenPins(): void;
+    saveLocalQr(): void;
+    getScreenPin(note: any): any;
+    isLocalQrVisible(): boolean;
+    toggleScreenPin(id: any): Promise<void>;
+    toggleQrCard(show: any): Promise<void>;
+    createNote({ x, y, w: customW, h: customH, kind, shape, text, title, headers, rows, checklist, color, pinned, screenPin, sectionId, edit }?: {
+        color?: null | undefined;
+        edit?: boolean | undefined;
+        h?: null | undefined;
+        kind?: string | undefined;
+        pinned?: boolean | undefined;
+        screenPin?: null | undefined;
+        sectionId?: null | undefined;
+        shape?: string | undefined;
+        text?: string | undefined;
+        title?: string | undefined;
+        w?: null | undefined;
+    }): Promise<any>;
+    createSection(): Promise<void>;
+    screenToWorld(sx: any, sy: any): {
+        x: number;
+        y: number;
+    };
+    worldToScreen(wx: any, wy: any): {
+        x: number;
+        y: number;
+    };
+    markZooming(): void;
+    cancelSmoothZoom(): void;
+    stepSmoothZoom(ts: any): void;
+    scheduleView(): void;
+    applyView(animate?: boolean): void;
+    viewCenter(): {
+        x: number;
+        y: number;
+        z: number;
+    };
+    centerOn({ x, y, z }: {
+        x: any;
+        y: any;
+        z: any;
+    }, animate?: boolean): void;
+    zoomAt(factor: any, sx?: number, sy?: number, { raf }?: {
+        raf?: boolean | undefined;
+    }): void;
+    fit(animate?: boolean): void;
+    bindCanvas(): void;
+    cancelDrag(): void;
+    select(id: any): void;
+    openSearch(): void;
+    openFinder(): void;
+    copySelectedNotes(e?: null, { overrideNoteIds, overrideSectionId, silentToast }?: {
+        overrideNoteIds?: null | undefined;
+        overrideSectionId?: null | undefined;
+        silentToast?: boolean | undefined;
+    }): boolean;
+    handleCopyEvent(e: any): void;
+    handleBoardPasteEvent(e: any): void;
+    pasteStructuredClipboardEntry(entry: any): Promise<boolean>;
+    openClipboardHistory(): void;
+    handleCommandCollect(e: any): void;
+    setActiveSection(id: any): void;
+    bringNoteToFront(id: any): void;
+    updateLassoOverlay(rect: any): void;
+    showStackPeek(stack: any, clientX: any, clientY: any): void;
+    hideStackPeek(): void;
+    canAddNotes(): boolean;
+    closeTopPopover(): boolean;
+    buildNoteCloneOp(note: any, dx?: number, dy?: number): {
+        type: string;
+        id: string;
+        kind: any;
+        shape: any;
+        title: string;
+        text: string;
+        color: any;
+        pinned: boolean;
+        tabId: any;
+        x: number;
+        y: number;
+        w: any;
+        h: any;
+        cardStyle: any;
+        font?: any;
+        tags?: any[] | undefined;
+        collapsed?: boolean | undefined;
+        anonymous?: boolean | undefined;
+        liveRef?: any;
+    };
+    commitBatchOps(ops: any, label: any): Promise<boolean>;
+    duplicateSelectedNotes(): Promise<boolean>;
+    bulkDeleteSelected(): Promise<void>;
+    runBoardSpatialLayout(action: any, targetNotes?: null): Promise<boolean>;
+    renderBulkBar(): void;
+    bindStackPeekAndBulk(): void;
+    getSearchPeople(): {
+        id: any;
+        name: any;
+    }[];
+    getMatchedNotes(): any[];
+    applySearchState(): void;
+    focusSearchMatch(idx: any): void;
+    startEdit(id: any, { fresh }?: {
+        fresh?: boolean | undefined;
+    }): void;
+    stopEdit({ discard }?: {
+        discard?: boolean | undefined;
+    }): void;
+    startTitleEdit(): void;
+    startSectionEdit(id: any, field?: string): void;
+    noteAction(act: any, id: any, btn: any): void | Promise<any>;
+    popover(kind: any, id: any, btn: any): void;
+    closePopover: (e: any) => void;
+    toggleThemePop(): void;
+    closeThemePop: (e: any) => void;
+    toggleLensMenu(): void;
+    closeLensMenu: (e: any) => void;
+    toggleAnonPop(): void;
+    closeAnonPop: (e: any) => void;
+    togglePrefsPop(): void;
+    openNoteStylePop(id: any): void;
+    toggleTimerPop(): void;
+    closeTimerPop: (e: any) => void;
+    burstAtNote(id: any, emoji: any, count: any): void;
+    rememberFxId(id: any): boolean;
+    playFxLocal(kind: any, data: any, from?: null, byName?: null): void;
+    triggerFx(kind: any, data?: null, { persist }?: {
+        persist?: boolean | undefined;
+    }): void;
+    checkIncomingFx(doc: any): void;
+    celebrateAll(): void;
+    summonAll(): void;
+    toggleSpotlight(): Promise<void>;
+    shuffleTeams(count?: number): {
+        title: string;
+        members: never[];
+    }[];
+    createTeamGroups({ count, mode, hidden, teams }?: {
+        count?: number | undefined;
+        hidden?: boolean | undefined;
+        mode?: string | undefined;
+        teams?: null | undefined;
+    }): Promise<void>;
+    mergeTabsToMain(): Promise<boolean>;
+    onSignal(kind: any, data: any, from: any): void;
+    reveal(): Promise<void>;
+    checkHighFive(sx: any, sy: any): void;
+    updateCursors(cursors: any): void;
+    follow(cid: any): void;
+    stopFollowing(): void;
+    followTick(): void;
+    queueRender(): void;
+    render(): void;
+    bindParticipantsDrawer(): void;
+    openParticipantsDrawer(pinned?: boolean): void;
+    closeParticipantsDrawer(force?: boolean): void;
+    togglePersonHighlight(personId: any): void;
+    focusPersonContributions(): void;
+    renderParticipantsDrawer(): void;
+    renderWatermark(): void;
+    toggleSectionStack(id: any): void;
+    stepSectionDeck(id: any, delta: any): void;
+    renderSections(): void;
+    sectionMenu(id: any, btn: any): void;
+    renderNotes(): void;
+    renderLocalQrCard(): void;
+    renderClusters(): void;
+    renderStatus(): void;
+    renderTimerTick(): void;
+    renderTopbar(): void;
+    startTabEdit(id: any): void;
+    hasMergeableTabContent(): boolean;
+    renderTabs(): void;
+    runTopbarAction(act: any): Promise<any>;
+    handleTopbarClick(e: any): void | Promise<any>;
+    renderDock(): void;
+    noteToTransferItems(note: any): {
+        sourceTool: string;
+        sourceRoomId: string | null;
+        sourceEntityId: any;
+        color: any;
+        kind: string;
+        title: string;
+        items: any;
+        rows: any;
+    }[] | {
+        sourceTool: string;
+        sourceRoomId: string | null;
+        sourceEntityId: any;
+        color: any;
+        kind: string;
+        title: string;
+        items: any;
+    }[] | {
+        sourceTool: string;
+        sourceRoomId: string | null;
+        sourceEntityId: any;
+        color: any;
+        kind: string;
+        title: string;
+    }[] | {
+        sourceTool: string;
+        sourceRoomId: string | null;
+        sourceEntityId: any;
+        color: any;
+        kind: any;
+        title: string;
+        text: string;
+    }[];
+    sendBoardItems(targetTool: any, mode: any, items: any): Promise<{
+        ok: boolean;
+        fallbackCopied?: undefined;
+    } | {
+        ok: boolean;
+        standalone: boolean;
+        roomId: any;
+        title: any;
+        url: any;
+    } | {
+        ok: boolean;
+        fallbackCopied: boolean;
+    } | null>;
+    renderQr(): void;
+    startConnect(id: any): void;
+    connectorBox(id: any): {
+        x: any;
+        y: any;
+        w: any;
+        h: any;
+    } | null;
+    connectorPath(fromBox: any, toBox: any, routing?: string): {
+        d: string;
+        mx: number;
+        my: number;
+    };
+    renderConnectors(): void;
+    previewConnectorD(wx: any, wy: any): string;
+    renderConnectorPreview(wx: any, wy: any): void;
+    updateConnectorHighlights(): void;
+    renderConnBar(): void;
+    renderConnectHint(): void;
+    applyPhase(index: any, phases?: ({
+        label: string;
+        patch: {
+            allowMemberCreate: boolean;
+            pickMode: string;
+            claimMode?: undefined;
+            spotlight?: undefined;
+        };
+    } | {
+        label: string;
+        patch: {
+            pickMode?: undefined;
+            allowMemberCreate: boolean;
+            claimMode?: undefined;
+            spotlight?: undefined;
+        };
+    } | {
+        label: string;
+        patch: {
+            pickMode?: undefined;
+            allowMemberCreate?: undefined;
+            claimMode?: undefined;
+            spotlight?: undefined;
+        };
+    } | {
+        label: string;
+        patch: {
+            pickMode?: undefined;
+            allowMemberCreate?: undefined;
+            claimMode: string;
+            spotlight: null;
+        };
+    })[]): Promise<void>;
+    renderPhaseBanner(): void;
+    topNotesForSpotlight(): any[];
+    spotlightTop(): Promise<void>;
+    nextSpotlight(): Promise<any>;
+    renderSpotlight(): void;
+    renderTimePoll(): void;
+    renderGhostBanner(): void;
+    renderCheckins(): void;
+    renderCapsule(): void;
+    renderNudge(): void;
+    importToolItems(items: any): Promise<void>;
+    renderEmbeds(): void;
+    applySuggestedEdit(review: any): boolean;
+}

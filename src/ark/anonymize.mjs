@@ -292,6 +292,7 @@ export function anonymizeSheet(doc, sheetId = null, {seed = 'anon_v1', mode = 'i
    ...(cell?.bold ? {bold: true} : {}),
    ...(cell?.kpi ? {kpi: true, kpiLabel: cell.kpiLabel || ''} : {})
   }));
+  /** @type {Array<Record<string, unknown>>} */
   const ops = [{type: 'sheet:add', id: newSheetId, name: copyName || `${sheet.name} (Anonym)`}];
   for (const [colKey, colMeta] of Object.entries(sheet.columns || {})) {
    ops.push({type: 'col:update', sheetId: newSheetId, col: Number(colKey), patch: colMeta});
@@ -336,6 +337,7 @@ export function anonymizeWorkbookInMemory(doc, {seed = 'demo_live', preserveForm
   const sheet = clone.sheets?.[sid];
   if (!sheet) continue;
   delete sheet.evalNonce;
+  delete sheet.cellHistory;
   const preview = previewSheetAnonymization(clone, sid, {seed, preserveFormulas, mapper});
   for (const ch of preview.changes) {
    const existing = sheet.cells?.[ch.key];

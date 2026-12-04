@@ -21,11 +21,17 @@ export function assessPlanRisk(tool, ops = [], {accessPatch = null} = {}) {
  const manifest = getToolManifest(canonical);
  const warnings = [];
  let destructiveCount = 0;
+ let undeclaredCount = 0;
+ const declaredOps = manifest?.ops || {};
+ const enforceDeclared = Object.keys(declaredOps).length > 0;
 
  for (const op of Array.isArray(ops) ? ops : []) {
   if (!op || typeof op.type !== 'string') continue;
-  const meta = manifest?.ops?.[op.type];
-  if (meta?.risk === 'destructive') {
+  const meta = declaredOps[op.type];
+  if (enforceDeclared && !meta) {
+   undeclaredCount += 1;
+   warnings.push(`Odeklarerad operation blockerad: ${op.type}`);
+  } else if (meta?.risk === 'destructive') {
    destructiveCount += 1;
    warnings.push(`Destruktiv operation: ${op.type}`);
   }
@@ -38,9 +44,10 @@ export function assessPlanRisk(tool, ops = [], {accessPatch = null} = {}) {
 
  return {
   destructiveCount,
+  undeclaredCount,
   publicChange,
   warnings,
-  requiresConfirmation: destructiveCount > 0 || publicChange
+  requiresConfirmation: destructiveCount > 0 || undeclaredCount > 0 || publicChange
  };
 }
 
@@ -254,7 +261,23 @@ function compileHeuristicOps({tool, doc, prompt, focusId = null, catalog = {}}) 
   return {
    ok: true,
    summary: `Lägg till gren "${clean.slice(0, 48)}"`,
-   ops: [{type: 'node.create', id: `n_${Date.now().toString(36)}`, parentId: doc.rootId || 'root', text: clean}]
+   ops: [{type: 'node.add', id: `n_${Date.now().toString(36)}`, parentId: doc.rootId || 'root', text: clean}]
+  };
+ }
+
+ if (tool === 'pulse') {
+  const clean = text.replace(/^(?:lägg till|skapa|ställ|fråga)\s+(?:en\s+)?(?:fråga|puls)?\s*:?\s*/i, '').trim() || text;
+  if (/^(?:ny\s+fråga|skapa\s+fråga|fråga:|omröstning)/i.test(text)) {
+   return {
+    ok: true,
+    summary: `Lägg till fråga "${clean.slice(0, 48)}"`,
+    ops: [{type: 'question.add', id: `q_${Date.now().toString(36)}`, kind: /omröstning/i.test(text) ? 'choice' : 'wordcloud', prompt: clean}]
+   };
+  }
+  return {
+   ok: true,
+   summary: `Skicka svar "${clean.slice(0, 48)}"`,
+   ops: [{type: 'response.submit', questionId: doc.activeQuestionId || 'q_1', value: clean}]
   };
  }
 
@@ -263,8 +286,9 @@ function compileHeuristicOps({tool, doc, prompt, focusId = null, catalog = {}}) 
 
 /**
  * Planerar och torrkör en AI-prompt ovanpå ToolManifest + Concept Graph.
+ * @param {{ tool?: string, doc?: Record<string, any>, prompt?: string, focusId?: string | null, catalog?: Record<string, unknown>, actor?: Record<string, unknown> | null, customPlanner?: ((ctx: Record<string, unknown>) => Promise<Record<string, any>> | Record<string, any>) | null }} [opts]
  */
-export async function planConceptPrompt({tool, doc, prompt, focusId = null, catalog = {}, actor = null, customPlanner = null} = {}) {
+export async function planConceptPrompt({tool = '', doc = {}, prompt = '', focusId = null, catalog = {}, actor = null, customPlanner = null} = {}) {
  const canonical = resolveToolName(tool);
  const manifest = getToolManifest(canonical);
  if (!manifest) return {ok: false, error: `Okänt Concept-verktyg: ${tool}`};

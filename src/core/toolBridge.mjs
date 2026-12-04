@@ -2,8 +2,6 @@
 // till Concept Core v2 (Node-hierarki, delade properties, per-nod/per-cell säkerhet, Actions & RefNode).
 // Bevarar ~95 % av befintliga verktygsmodeller helt intakta via tunn lins + projektion.
 
-import {anonymizeWorkbookInMemory} from '../ark/anonymize.mjs';
-import {projectArkSheetForPrincipal} from '../ark/deps.mjs';
 import {extractStructuredActions} from '../protocol/referenceIndex.mjs';
 import {createAction} from './actions.mjs';
 import {addNode, getAncestors, getNode, resolveInheritedProperties, resolveRefTarget} from './node.mjs';
@@ -36,11 +34,14 @@ export function normalizeConceptTool(appType) {
 /**
  * Lindar in ett befintligt verktygsdokument (Board, Deck, Ark, Notes, Source, Pulse, Mind, Space)
  * som en `facet`-nod under ett Koncept utan att mutera eller förstöra dokumentets ursprungliga struktur.
+ * @param {Parameters<typeof getNode>[0]} graph
+ * @param {string | null} conceptNodeId
+ * @param {{ id?: string, appType?: string, title?: string, doc?: Record<string, any>, security?: unknown, tags?: string[], actorId?: string, now?: number, partitionStore?: Map<string, unknown> | null }} [opts]
  */
 export function wrapToolDocumentAsFacet(
  graph,
  conceptNodeId,
- {id = undefined, appType, title = '', doc = {}, security = undefined, tags = [], actorId = 'system', now = Date.now(), partitionStore = null} = {}
+ {id = undefined, appType = '', title = '', doc = {}, security = undefined, tags = [], actorId = 'system', now = Date.now(), partitionStore = null} = {}
 ) {
  const normalizedTool = normalizeConceptTool(appType || doc?.kind || 'notes');
  if (conceptNodeId && !getNode(graph, conceptNodeId)) {
@@ -93,11 +94,13 @@ function itemMatchesPrincipal(item, targetPrincipalId) {
   item.authorId,
   item.createdBy,
   item.updatedBy,
+  item.updatedById,
   item.ownerId,
   item.userId,
   item.by,
   item.provenance?.createdBy,
   item.provenance?.updatedBy,
+  item.provenance?.updatedById,
   item.claimedBy?.id
  ];
  if (candidates.some(v => typeof v === 'string' && v.trim() === p)) return true;
@@ -155,7 +158,9 @@ export function filterContributions(appType, toolDoc, principalId) {
   for (const [pageId, page] of Object.entries(cloned.pages || {})) {
    const pageOwned = itemMatchesPrincipal(page, pid);
    const blocks = (Array.isArray(page?.blocks) ? page.blocks : []).filter(blk => {
-    const hasExplicitAuthor = Boolean(blk?.authorId || blk?.createdBy || blk?.updatedBy || blk?.provenance?.createdBy);
+    const hasExplicitAuthor = Boolean(
+     blk?.authorId || blk?.createdBy || blk?.updatedBy || blk?.updatedById || blk?.provenance?.createdBy || blk?.provenance?.updatedById
+    );
     const keep = hasExplicitAuthor ? itemMatchesPrincipal(blk, pid) : pageOwned;
     if (keep) matchedIds.push(`${pageId}:${blk.id || matchedIds.length}`);
     return keep;
@@ -255,6 +260,8 @@ export function projectToolFacetForPrincipal(
   labelRegistry,
   partitionStore,
   includeChildren: true,
+  cellSecurityBySheet,
+  declassifiedKeysBySheet,
   demoAnonymize,
   demoSeed
  });
@@ -264,37 +271,11 @@ export function projectToolFacetForPrincipal(
  const tool = normalizeConceptTool(proj.appType || proj.payload?.kind || 'notes');
  let payload = proj.payload ? structuredClone(proj.payload) : null;
 
- if (tool === 'ark' && payload?.sheets) {
-  const nextSheets = {};
-  for (const [sheetId, sheet] of Object.entries(payload.sheets)) {
-   const secMap = cellSecurityBySheet?.[sheetId] || sheet?.cellSecurity || {};
-   const declassList = declassifiedKeysBySheet?.[sheetId] || sheet?.declassifiedKeys || [];
-   const sheetProj = projectArkSheetForPrincipal(payload, sheetId, principalId, secMap, {
-    directory,
-    labelRegistry,
-    declassifiedKeys: new Set(declassList),
-    sheetAccessAllowed: true
-   });
-   nextSheets[sheetId] = {
-    ...sheet,
-    cells: sheetProj.cells,
-    taintedKeys: sheetProj.taintedKeys
-   };
-  }
-  payload = {...payload, sheets: nextSheets};
-  if (demoAnonymize) {
-   payload = anonymizeWorkbookInMemory(payload, {seed: demoSeed || `demo_${facetNodeId}`});
-  }
- }
-
  if (tool === 'deck' && Array.isArray(payload?.slides)) {
-  const canSeeSpeakerNotes =
-   evaluateAccess(graph, facetNodeId, principalId, 'WRITE', {directory, labelRegistry}).allowed ||
-   evaluateAccess(graph, facetNodeId, principalId, 'PRESENT', {directory, labelRegistry}).allowed;
   payload = {
    ...payload,
    slides: payload.slides.map(slide => {
-    const nextSlide = canSeeSpeakerNotes ? {...slide} : {...slide, notes: ''};
+    const nextSlide = {...slide};
     if (nextSlide.coreRefNodeId) {
      const resolved = resolveRefTarget(graph, nextSlide.coreRefNodeId);
      if (resolved.ok && resolved.target) {
@@ -302,7 +283,11 @@ export function projectToolFacetForPrincipal(
        directory,
        labelRegistry,
        partitionStore,
-       includeChildren: true
+       includeChildren: true,
+       cellSecurityBySheet,
+       declassifiedKeysBySheet,
+       demoAnonymize,
+       demoSeed
       });
       nextSlide.embeddedTarget = targetProj;
      } else {
@@ -355,7 +340,7 @@ export function createEmbeddedToolSlide(
   {actorId, now}
  );
 
- const embedTool = ['pulse', 'mindmap', 'whiteboard', 'ark'].includes(target.appType) ? target.appType : 'whiteboard';
+ const embedTool = ['pulse', 'mindmap', 'whiteboard', 'ark', 'notes'].includes(target.appType) ? target.appType : 'whiteboard';
  const slide = {
   id: slideId || `s_embed_${refNode.id}`,
   layout: 'embed',

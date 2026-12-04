@@ -8,6 +8,7 @@ import {resolveBlocker} from '../../core/actions.mjs';
 import {addNode, attachExternalBinding, findNodeByExternalBinding, updateNode} from '../../core/node.mjs';
 import {evaluateAccess} from '../../core/security.mjs';
 
+/** @param {number | string} [input] */
 function toIso(input = Date.now()) {
  if (typeof input === 'string' && input.trim()) {
   const ms = Date.parse(input);
@@ -38,9 +39,9 @@ function mapEmailToPrincipal(rawEmail, entraPeople = []) {
 
 /**
  * Skapar en lokal, minnesbaserad kalender-delta-cache ägd av en specifik `ownerPrincipalId`.
- * @param {{ ownerPrincipalId: string, staleMs?: number }} opts
+ * @param {{ ownerPrincipalId?: string, staleMs?: number }} [opts]
  */
-export function createCalendarCache({ownerPrincipalId, staleMs = 60_000} = {}) {
+export function createCalendarCache({ownerPrincipalId = '', staleMs = 60_000} = {}) {
  const owner = String(ownerPrincipalId || '').trim();
  if (!owner) throw new Error('createCalendarCache kräver `ownerPrincipalId`.');
  return {
@@ -58,6 +59,8 @@ export function createCalendarCache({ownerPrincipalId, staleMs = 60_000} = {}) {
 
 /**
  * Normaliserar ett Microsoft Graph `/me/calendarView/delta`-objekt till kanonisk `CalendarEventProperties`-form.
+ * @param {Record<string, any>} raw
+ * @param {{ ownerPrincipalId?: string, entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
  */
 export function normalizeGraphCalendarEvent(raw, {ownerPrincipalId = '', entraPeople = [], now = Date.now()} = {}) {
  if (!raw || typeof raw !== 'object') return null;
@@ -120,6 +123,9 @@ export function normalizeGraphCalendarEvent(raw, {ownerPrincipalId = '', entraPe
 
 /**
  * Applicerar ett Graph-delta-svar (upserts & tombstones) atomiskt på lokal kalendercache.
+ * @param {ReturnType<typeof createCalendarCache>} cache
+ * @param {Record<string, any>} deltaPayload
+ * @param {{ entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
  */
 export function applyCalendarDelta(cache, deltaPayload, {entraPeople = [], now = Date.now()} = {}) {
  if (!cache || !deltaPayload || typeof deltaPayload !== 'object') {
@@ -161,8 +167,13 @@ export function applyCalendarDelta(cache, deltaPayload, {entraPeople = [], now =
 
 /**
  * Kör inkrementell `/me/calendarView/delta`-synk via injicerad `fetcher` och följer `@odata.nextLink`-sidor.
+ * @param {ReturnType<typeof createCalendarCache>} cache
+ * @param {{ fetcher?: (url: string, init?: RequestInit) => Promise<any>, accessToken?: string, rangeFrom?: string | number | null, rangeTo?: string | number | null, maxPages?: number, entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
  */
-export async function syncOutlookCalendarDelta(cache, {fetcher, accessToken = '', rangeFrom, rangeTo, maxPages = 20, entraPeople = [], now = Date.now()} = {}) {
+export async function syncOutlookCalendarDelta(
+ cache,
+ {fetcher = undefined, accessToken = '', rangeFrom = null, rangeTo = null, maxPages = 20, entraPeople = [], now = Date.now()} = {}
+) {
  if (typeof fetcher !== 'function') {
   throw new Error('syncOutlookCalendarDelta kräver en `fetcher`-funktion.');
  }
@@ -201,6 +212,7 @@ export async function syncOutlookCalendarDelta(cache, {fetcher, accessToken = ''
 
 /**
  * Hanterar Microsoft Graph Webhook handshake (`?validationToken=...`) samt `changeNotifications` (`clientState`).
+ * @param {{ query?: Record<string, any>, body?: Record<string, any> | null, expectedClientState?: string }} [opts]
  */
 export function handleCalendarWebhookNotification({query = {}, body = null, expectedClientState = ''} = {}) {
  if (query && query.validationToken !== undefined && query.validationToken !== null) {
@@ -298,12 +310,16 @@ export function projectCalendarForPrincipal(
 /**
  * Binder ett Outlook-möte 1:1 till en `concept_instance` via `iCalUId` (idempotent över deltagare).
  * Om mötet är privat (`isPrivateInCalendar: true`) låses noden strikt till `ownerPrincipalId` (`invisible`).
+ * @param {Parameters<typeof addNode>[0]} graph
+ * @param {ReturnType<typeof createCalendarCache>} cache
+ * @param {string} iCalUIdOrEventId
+ * @param {{ ownerPrincipalId?: string, parentId?: string | null, security?: unknown, directory?: any, labelRegistry?: any, actorId?: string | null, now?: number | string }} [opts]
  */
 export function bindCalendarEventToConcept(
  graph,
  cache,
  iCalUIdOrEventId,
- {ownerPrincipalId, parentId = null, security = null, directory = null, labelRegistry = null, actorId = null, now = Date.now()} = {}
+ {ownerPrincipalId = '', parentId = null, security = null, directory = null, labelRegistry = null, actorId = null, now = Date.now()} = {}
 ) {
  const owner = String(ownerPrincipalId || '').trim();
  if (!cache || owner !== cache.ownerPrincipalId) {

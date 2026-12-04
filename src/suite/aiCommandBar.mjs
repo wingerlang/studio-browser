@@ -1,7 +1,9 @@
 // Apple-stilrent globalt Ctrl+J AI Prompt-fönster ovanpå ToolManifest & Concept Graph.
 // Progressive Disclosure: osynligt i viloläge, 2-stegs Dry-Run-förhandsgranskning och 1-klicks Ångra.
 
-import {escHtml} from './tokens.mjs';
+import {escHtml} from '../core/sanitize.mjs';
+import {isToolElementActiveForClipboard} from './clipboardHistory.mjs';
+import {trackOpenSuiteModal} from './toolElementBase.mjs';
 
 /**
  * Skapar kontroller för den globala AI-kommandopaletten (`Ctrl+J` / `Cmd+J`).
@@ -11,6 +13,7 @@ export function createAiCommandBarController({
  getRoomId = () => '',
  getHeaders = () => ({}),
  getHostEl = () => globalThis.document?.body,
+ hostEl = null,
  canUse = () => true,
  onApplied = null,
  onToast = null
@@ -34,6 +37,7 @@ export function createAiCommandBarController({
   plan = null;
   errorMsg = '';
   busy = false;
+  if (overlayEl) trackOpenSuiteModal(overlayEl, false);
   overlayEl?.remove();
   overlayEl = null;
  }
@@ -43,6 +47,7 @@ export function createAiCommandBarController({
   isOpen = true;
   errorMsg = '';
   render();
+  if (overlayEl) trackOpenSuiteModal(overlayEl, true);
   setTimeout(() => overlayEl?.querySelector('[data-ai-input]')?.focus?.(), 20);
  }
 
@@ -194,9 +199,20 @@ export function createAiCommandBarController({
   });
  }
 
+ const resolveOwnerEl = () => {
+  if (hostEl) return hostEl;
+  const target = getHostEl?.();
+  const root = /** @type {{ host?: Element } | null} */ (target?.getRootNode?.());
+  return root?.host || target || null;
+ };
+
  const onGlobalKeyDown = e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
    if (!canUse?.()) return;
+   const ownerEl = resolveOwnerEl();
+   if (ownerEl && /^EMERGENS-/i.test(ownerEl.tagName || '') && !isToolElementActiveForClipboard(ownerEl, e, {allowEditable: true})) {
+    return;
+   }
    e.preventDefault();
    e.stopPropagation();
    toggle();

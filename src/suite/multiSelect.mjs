@@ -1,6 +1,8 @@
 // Delad fler-markering (Shift+klick, lasso-rektangel & bulk-toolbar) för hela Studio-sviten.
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {escHtml} from '../core/sanitize.mjs';
+
+const esc = escHtml;
 
 /**
  * Normalisera två hörnpunkter till en rektangel med vänster/topp/bredd/höjd.

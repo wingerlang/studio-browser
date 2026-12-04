@@ -1,0 +1,194 @@
+export declare class EmergensStudio extends HTMLElement {
+    root: ShadowRoot;
+    doc: any;
+    me: any;
+    rt: any;
+    modalKind: string | null;
+    localTheme: any;
+    themePopOpen: boolean;
+    pendingTransfer: {
+        sourceTool: any;
+        sourceRoomId: any;
+        targetTool: any;
+        items: any;
+        targetTabId: any;
+    } | {
+        sourceTool: any;
+        sourceRoomId: any;
+        targetTool: any;
+        items: any;
+        targetTabId: any;
+    } | null;
+    sourceDocs: Map<any, any>;
+    _liveQueue: Set<any>;
+    _liveRunning: boolean;
+    _launching: boolean;
+    launcherTool: string;
+    launcherTemplate: string;
+    launcherDraftTitle: string;
+    launcherDraftRoom: string;
+    reportTab: string;
+    draggingTabId: any;
+    laserOn: boolean;
+    remoteLasers: Map<any, any>;
+    _localLaser: {
+        tabId: any;
+        rx: number;
+        ry: number;
+        name: any;
+        color: any;
+    } | null;
+    _laserLastSend: number;
+    paneElements: Map<any, any>;
+    saveStatus: string;
+    docAccess: any;
+    docBar: {
+        sync: () => void;
+        closeMenu: () => void;
+        destroy: () => void;
+        openPalette: (opts?: {}) => any;
+        adapter: {
+            toolUrl(id: any, targetTool?: string): string;
+            listDocs(): Promise<any>;
+            createDoc({ targetTool, title, template, access }?: {
+                access?: string | undefined;
+                targetTool?: string | undefined;
+                template?: string | undefined;
+                title?: string | undefined;
+            }): Promise<any>;
+            duplicateDoc(id?: string, { title }?: {
+                title?: string | undefined;
+            }): Promise<any>;
+            getAccess(id?: string): Promise<any>;
+            setAccess(id?: string, patch?: {}): Promise<any>;
+            exportUrl(id?: string, fmt?: string): string;
+        };
+        inbox: {
+            open: () => Promise<void>;
+            close: () => void;
+            toggle: () => Promise<void>;
+            refresh: () => Promise<void>;
+            isOpen: () => boolean;
+            getCoreLanes: () => {
+                actionable: never[];
+                unlocked: never[];
+                waiting: never[];
+                done: never[];
+            };
+            destroy: () => void;
+        };
+        aiBar: {
+            open: () => void;
+            close: () => void;
+            toggle: () => void;
+            destroy: () => void;
+            isOpen: () => boolean;
+        };
+    } | null;
+    docBarEl: HTMLDivElement | null;
+    toastMsg: string;
+    toastTimer: number | null;
+    timerInterval: number | null;
+    _onTransfer: (e: any) => Promise<void>;
+    _onSourceUpdated: (e: any) => void;
+    _onConvertBoard: (e: any) => Promise<void>;
+    _onKeyDown: (e: any) => void;
+    _onGlobalPointerDown: (e: any) => void;
+    _onViewportChange: () => void;
+    _initialized: boolean | undefined;
+    shell: HTMLDivElement | undefined;
+    _onQuerySources: ((e: any) => void) | undefined;
+    _onOpenRoom: ((e: any) => void) | undefined;
+    _onCommandCollect: ((e: any) => void) | undefined;
+    surfaceHostEl: HTMLDivElement | undefined;
+    dockEl: HTMLDivElement | undefined;
+    tabbarEl: HTMLDivElement | undefined;
+    workspaceEl: HTMLElement | undefined;
+    splitZonesEl: HTMLDivElement | undefined;
+    laserLayerEl: HTMLDivElement | undefined;
+    modalHostEl: HTMLDivElement | undefined;
+    overlayLayerEl: HTMLDivElement | undefined;
+    paneRecordMap: Map<any, any> | undefined;
+    _lastPaneSig: any;
+    _lastModalSig: any;
+    _lastSurfaceKey: any;
+    constructor();
+    static get observedAttributes(): string[];
+    attributeChangedCallback(name: any, oldVal: any, newVal: any): void;
+    activeThemeId(): any;
+    setThemeInstant(id: any): void;
+    get server(): string;
+    get apiBase(): string;
+    get roomId(): string;
+    connectedCallback(): void;
+    disconnectedCallback(): void;
+    connect(): void;
+    sendOp(op: any): void;
+    getActivePaneElement(): any;
+    getSaveChipLabel(): string;
+    updateSaveChip(): void;
+    saveAll(): Promise<void>;
+    showToast(msg: any): void;
+    updateTimerChip(): void;
+    handleStudioTransfer(e: any): Promise<void>;
+    handleConvertBoard(e: any): Promise<void>;
+    handleSourceUpdated(e: any): void;
+    drainLiveLinkQueue(): Promise<void>;
+    applyOpsToChild(childEl: any, ops: any, { fromLiveSync }?: {
+        fromLiveSync?: boolean | undefined;
+    }): Promise<boolean>;
+    propagateLiveLinks(sourceRoomId: any, sourceDoc: any): Promise<void>;
+    reconcilePaneLiveLinks(childEl: any): Promise<void>;
+    waitForPaneReady(roomId: any, timeoutMs?: number): Promise<any>;
+    deliverTransferToTool(targetTool: any, items: any, targetTabId?: null, { liveLink, createNew }?: {
+        createNew?: boolean | undefined;
+        liveLink?: boolean | undefined;
+    }): Promise<{
+        error?: undefined;
+        ok: boolean;
+        roomId: any;
+        tabId: any;
+        title: any;
+        tool: any;
+        open: () => void;
+    } | {
+        tool?: undefined;
+        roomId?: undefined;
+        title?: undefined;
+        tabId?: undefined;
+        open?: undefined;
+        ok: boolean;
+        error: string;
+    }>;
+    findMountedChildByRoom(roomId: any): any;
+    createRoomOnHost(tool: any, template: any, title: any): Promise<{
+        roomId: any;
+        title: any;
+        adminKey?: undefined;
+    } | {
+        roomId: any;
+        title: any;
+        adminKey: any;
+    }>;
+    collectPaneDocs(): {};
+    render(): void;
+    renderOverlayLayer(theme: any): void;
+    positionThemePopover(): void;
+    renderModal(): string;
+    bindSplitZoneEvents(): void;
+    bindSinglePaneEvents(pane: any): void;
+    openActiveSearch(): void;
+    openActiveFinder(): void;
+    handleCommandCollect(e: any): void;
+    handleQuerySources(e: any): void;
+    handleOpenRoom(e: any): void;
+    toggleLaser(forceState?: null): void;
+    bindLaserTracking(): void;
+    paneAtPoint(clientX: any, clientY: any): Element | null;
+    pruneRemoteLasers(): void;
+    renderLasers(): void;
+    openStudioQrModal(): void;
+    bindDivider(divider: any): void;
+    bindDockAndTabEvents(): void;
+    bindModalEvents(): void;
+}

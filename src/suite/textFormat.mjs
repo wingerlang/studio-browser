@@ -173,8 +173,8 @@ export function applyFormatToEditableElement(el, kind) {
     const range = sel.getRangeAt(0);
     if (ceHost.contains(range.commonAncestorContainer)) {
      const tag = EXEC_TAGS[kind];
-     const ancestor =
-      range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer.closest?.(tag) : range.commonAncestorContainer.parentElement?.closest?.(tag);
+     const container = range.commonAncestorContainer;
+     const ancestor = container instanceof Element ? container.closest(tag) : container.parentElement?.closest(tag);
      if (ancestor && ceHost.contains(ancestor)) {
       const parent = ancestor.parentNode;
       while (ancestor.firstChild) parent.insertBefore(ancestor.firstChild, ancestor);

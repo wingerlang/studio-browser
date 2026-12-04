@@ -1,6 +1,8 @@
 // Hastighetsstyrda smarta hjälplinjer ("korsade streck") och jämnt avstånd för Board och Deck.
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {escHtml} from '../core/sanitize.mjs';
+
+const esc = escHtml;
 const num = v => {
  const n = Number(v);
  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;

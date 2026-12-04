@@ -24,6 +24,7 @@ import {
  writeClipboardEntryToNative
 } from '../../suite/clipboardHistory.mjs';
 import {fetchGraphCatalog} from '../../suite/graphClient.mjs';
+import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
@@ -91,6 +92,7 @@ import {
  normalizeChartLayout,
  renderChartSvg
 } from '../charts.mjs';
+import {computeAutoFitColumnWidth, expandBoundsForMerges, findMergeAt, isMergeOrigin} from '../merges.mjs';
 import {resolveCellConditionalStyle} from '../formatRules.mjs';
 import {solveGoalSeek} from '../goalSeek.mjs';
 import {anonymizeSheet, anonymizeWorkbookInMemory, previewSheetAnonymization} from '../anonymize.mjs';
@@ -131,7 +133,9 @@ export class EmergensArk extends HTMLElement {
   this.sendPopOpen = false;
   this.freezePopOpen = false;
   this.ruleDraft = {op: 'gt', value: '0', value2: '', bg: 'semantic:ok', bold: false};
-  this.modalKind = null; // null | 'report' | 'send-target' | 'named-range'
+  this.modalKind = null; // null | 'report' | 'send-target' | 'named-range' | 'cell-history'
+  this.cellHistoryKey = null;
+  this._measureCtx = null;
   this.reportTab = 'html';
   this.saveState = 'saved';
   this.lastSavedAt = null;
@@ -252,7 +256,7 @@ export class EmergensArk extends HTMLElement {
  }
 
  get apiBase() {
-  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
+  return resolveToolApiBase(this.server, this.getAttribute('api-base'));
  }
 
  get roomId() {
@@ -312,11 +316,18 @@ export class EmergensArk extends HTMLElement {
    });
 
    this.history = createHistoryStack(60);
-   bindHistoryShortcuts(this.shell, {
+   this._unbindHistory = bindHistoryShortcuts(this.shell, {
     onUndo: () => this.undo(),
     onRedo: () => this.redo(),
     onSave: () => this.saveNow()
    });
+   if (!this.root.querySelector('[aria-live]')) {
+    const sr = document.createElement('div');
+    sr.setAttribute('aria-live', 'polite');
+    sr.setAttribute('role', 'status');
+    sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+    this.root.appendChild(sr);
+   }
 
    this._searchCtrl = createSuiteSearchController({
     mountEl: this.root,
@@ -390,7 +401,7 @@ export class EmergensArk extends HTMLElement {
      );
     }
    });
-   this._liveTicker?.destroy?.();
+   this._liveTicker?.disconnect?.();
    this._liveTicker = attachLiveTokenTicker(this.root, {
     getWidgetState: id => this.getWidgetStateValue(id),
     getRoomTimer: id => this.getRoomTimerValue(id),
@@ -470,6 +481,8 @@ export class EmergensArk extends HTMLElement {
 
  disconnectedCallback() {
   clearActiveClipboardTool(this);
+  this._unbindHistory?.();
+  this._unbindHistory = null;
   this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
   this.removeEventListener('concept-command-action', this._onCommandAction);
   this.removeEventListener('focusin', this._onFocusIn);
@@ -497,7 +510,7 @@ export class EmergensArk extends HTMLElement {
   this._detachCellRefPicker = null;
   this._detachChips?.();
   this._detachChips = null;
-  this._liveTicker?.destroy?.();
+  this._liveTicker?.disconnect?.();
   this._liveTicker = null;
   this._detachReviewToolbar?.();
   this._detachReviewToolbar = null;
@@ -788,6 +801,9 @@ export class EmergensArk extends HTMLElement {
   return [
    'cell:set',
    'cell:batch',
+   'cell:merge',
+   'cell:unmerge',
+   'cell:setMerges',
    'cell:style',
    'cell:toggleCheckbox',
    'col:update',
@@ -869,6 +885,73 @@ export class EmergensArk extends HTMLElement {
     }
    }
    return changes.length ? {type: 'cell:batch', sheetId: sid, changes} : null;
+  }
+  if (op.type === 'cell:merge' || op.type === 'cell:unmerge' || op.type === 'cell:setMerges') {
+   const prevMerges = structuredClone(sheet.merges || []);
+   if (op.type === 'cell:unmerge') {
+    return {type: 'cell:setMerges', sheetId: sid, merges: prevMerges};
+   }
+   const bounds =
+    op.type === 'cell:merge'
+     ? expandBoundsForMerges(sheet.merges, {
+        c1: Math.min(Number(op.c1) || 0, Number(op.c2) || 0),
+        c2: Math.max(Number(op.c1) || 0, Number(op.c2) || 0),
+        r1: Math.min(Number(op.r1) || 0, Number(op.r2) || 0),
+        r2: Math.max(Number(op.r1) || 0, Number(op.r2) || 0)
+       })
+     : {
+        c1: 0,
+        r1: 0,
+        c2: Math.max(0, (sheet.colCount || 10) - 1),
+        r2: Math.max(0, (sheet.rowCount || 25) - 1)
+       };
+   const cellChanges = [];
+   const scanKeys = op.type === 'cell:setMerges' && Array.isArray(op.cellChanges) ? op.cellChanges.map(ch => parseCellKey(ch?.key)).filter(Boolean) : null;
+   if (scanKeys) {
+    for (const p of scanKeys) {
+     const prev = sheet.cells?.[p.key];
+     cellChanges.push(
+      prev
+       ? {
+          key: p.key,
+          raw: prev.raw,
+          bg: prev.bg || '',
+          bold: Boolean(prev.bold),
+          italic: Boolean(prev.italic),
+          align: prev.align || '',
+          note: prev.note || '',
+          kpi: Boolean(prev.kpi),
+          kpiLabel: prev.kpiLabel || '',
+          liveRef: prev.liveRef ? {...prev.liveRef} : null
+         }
+       : {key: p.key, clear: true}
+     );
+    }
+   } else if (bounds) {
+    for (let r = bounds.r1; r <= bounds.r2; r++) {
+     for (let c = bounds.c1; c <= bounds.c2; c++) {
+      const k = cellKey(c, r);
+      const prev = sheet.cells?.[k];
+      cellChanges.push(
+       prev
+        ? {
+           key: k,
+           raw: prev.raw,
+           bg: prev.bg || '',
+           bold: Boolean(prev.bold),
+           italic: Boolean(prev.italic),
+           align: prev.align || '',
+           note: prev.note || '',
+           kpi: Boolean(prev.kpi),
+           kpiLabel: prev.kpiLabel || '',
+           liveRef: prev.liveRef ? {...prev.liveRef} : null
+          }
+        : {key: k, clear: true}
+      );
+     }
+    }
+   }
+   return {type: 'cell:setMerges', sheetId: sid, merges: prevMerges, cellChanges};
   }
   if (op.type === 'cell:style') {
    const changes = (op.keys || []).map(k => {
@@ -1143,8 +1226,15 @@ export class EmergensArk extends HTMLElement {
   const sheet = this.activeSheet();
   const maxCol = Math.max(0, (sheet?.colCount || 10) - 1);
   const maxRow = Math.max(0, (sheet?.rowCount || 25) - 1);
-  const nextCol = Math.max(0, Math.min(maxCol, col));
-  const nextRow = Math.max(0, Math.min(maxRow, row));
+  let nextCol = Math.max(0, Math.min(maxCol, col));
+  let nextRow = Math.max(0, Math.min(maxRow, row));
+  if (!extend) {
+   const merge = findMergeAt(sheet?.merges, nextCol, nextRow);
+   if (merge) {
+    nextCol = merge.c1;
+    nextRow = merge.r1;
+   }
+  }
   if (addRange) {
    this.extraSelections = [...(this.extraSelections || []), {anchor: {...this.selAnchor}, focus: {...this.selFocus}}];
    this.activeCell = {col: nextCol, row: nextRow};
@@ -1158,6 +1248,20 @@ export class EmergensArk extends HTMLElement {
   }
   this.broadcastCursor();
   this.updateSelectionVisuals();
+ }
+
+ stepFromActiveCell(dx, dy) {
+  const sheet = this.activeSheet();
+  const curMerge = findMergeAt(sheet?.merges, this.activeCell.col, this.activeCell.row);
+  let targetCol = this.activeCell.col + dx;
+  let targetRow = this.activeCell.row + dy;
+  if (curMerge) {
+   if (dx > 0) targetCol = curMerge.c2 + 1;
+   else if (dx < 0) targetCol = curMerge.c1 - 1;
+   if (dy > 0) targetRow = curMerge.r2 + 1;
+   else if (dy < 0) targetRow = curMerge.r1 - 1;
+  }
+  return {col: targetCol, row: targetRow};
  }
 
  findJumpEdge(sheet, col, row, dx, dy) {
@@ -1283,7 +1387,8 @@ export class EmergensArk extends HTMLElement {
   }
 
   if (moveDir) {
-   this.setSelection(this.selFocus.col + (moveDir.dx || 0), this.selFocus.row + (moveDir.dy || 0), false);
+   const nextStep = this.stepFromActiveCell(moveDir.dx || 0, moveDir.dy || 0);
+   this.setSelection(nextStep.col, nextStep.row, false);
   }
   if (keepFocusOnShell) {
    this.shell?.focus({preventScroll: true});
@@ -1655,14 +1760,20 @@ export class EmergensArk extends HTMLElement {
     this.setSelection(targetCol, targetRow, e.shiftKey, {keepExtras: e.shiftKey});
     return;
    }
-   this.setSelection(base.col + dx, base.row + dy, e.shiftKey);
+   if (!e.shiftKey) {
+    const nextStep = this.stepFromActiveCell(dx, dy);
+    this.setSelection(nextStep.col, nextStep.row, false);
+   } else {
+    this.setSelection(base.col + dx, base.row + dy, true);
+   }
    return;
   }
 
   if (e.key === 'Tab') {
    e.preventDefault();
    const dx = e.shiftKey ? -1 : 1;
-   this.setSelection(this.activeCell.col + dx, this.activeCell.row, false);
+   const nextStep = this.stepFromActiveCell(dx, 0);
+   this.setSelection(nextStep.col, nextStep.row, false);
    return;
   }
 
@@ -1670,9 +1781,15 @@ export class EmergensArk extends HTMLElement {
    e.preventDefault();
    const heldDir = this.getHeldArrowMoveDir();
    if (heldDir) {
-    this.setSelection(this.activeCell.col + heldDir.dx, this.activeCell.row + heldDir.dy, e.shiftKey);
+    if (!e.shiftKey) {
+     const nextStep = this.stepFromActiveCell(heldDir.dx, heldDir.dy);
+     this.setSelection(nextStep.col, nextStep.row, false);
+    } else {
+     this.setSelection(this.activeCell.col + heldDir.dx, this.activeCell.row + heldDir.dy, true);
+    }
    } else if (e.shiftKey) {
-    this.setSelection(this.activeCell.col, this.activeCell.row - 1, false);
+    const nextStep = this.stepFromActiveCell(0, -1);
+    this.setSelection(nextStep.col, nextStep.row, false);
    } else {
     this.startInlineEdit(cellKey(this.activeCell.col, this.activeCell.row));
    }
@@ -1856,24 +1973,69 @@ export class EmergensArk extends HTMLElement {
   this.render();
  }
 
+ measureGridTextPx(text, bold = false) {
+  if (!this._measureCtx && typeof document !== 'undefined') {
+   const canvas = document.createElement('canvas');
+   this._measureCtx = canvas.getContext?.('2d') || null;
+  }
+  if (this._measureCtx) {
+   this._measureCtx.font = `${bold ? '700 ' : ''}13px system-ui, -apple-system, Segoe UI, sans-serif`;
+   return this._measureCtx.measureText(safeStr(text)).width;
+  }
+  return null;
+ }
+
+ selectionHasMerge(sheet = this.activeSheet()) {
+  if (!sheet?.merges?.length) return false;
+  const bounds = this.selectionBounds();
+  return sheet.merges.some(m => m && m.c1 <= bounds.c2 && m.c2 >= bounds.c1 && m.r1 <= bounds.r2 && m.r2 >= bounds.r1);
+ }
+
+ mergeSelectedCells() {
+  const sheet = this.activeSheet();
+  if (!sheet || !canEditArk(this.doc, this.me)) return false;
+  const bounds = expandBoundsForMerges(sheet.merges, this.selectionBounds());
+  if (!bounds || (bounds.c1 === bounds.c2 && bounds.r1 === bounds.r2)) {
+   this.showToast('Markera minst två celler för att slå ihop');
+   return false;
+  }
+  const ok = this.sendOp({type: 'cell:merge', sheetId: sheet.id, ...bounds});
+  if (ok) {
+   this.setSelection(bounds.c1, bounds.r1, false);
+   this.showToast(`Slog ihop ${cellKey(bounds.c1, bounds.r1)}:${cellKey(bounds.c2, bounds.r2)} (Ctrl+Z ångrar)`);
+  }
+  return ok;
+ }
+
+ unmergeSelectedCells() {
+  const sheet = this.activeSheet();
+  if (!sheet || !canEditArk(this.doc, this.me)) return false;
+  const bounds = this.selectionBounds();
+  const ok = this.sendOp({type: 'cell:unmerge', sheetId: sheet.id, ...bounds});
+  if (ok) this.showToast('Delade upp sammanslagna celler (Ctrl+Z ångrar)');
+  return ok;
+ }
+
+ openCellHistoryModal(key = cellKey(this.activeCell.col, this.activeCell.row)) {
+  const parsed = parseCellKey(key);
+  this.cellHistoryKey = parsed ? parsed.key : cellKey(this.activeCell.col, this.activeCell.row);
+  this.closeAllPopovers();
+  this.modalKind = 'cell-history';
+  this.render();
+ }
+
  autoFitColumnWidth(colIdx) {
   const sheet = this.activeSheet();
   if (!sheet || !canEditArk(this.doc, this.me)) return;
   const evalCells = this.evaluatedSheet(sheet.id).cells || {};
-  const meta = sheet.columns?.[String(colIdx)] || {};
-  const lbl = colIndexToLabel(colIdx);
-  const titleText = safeStr(meta.title).trim();
-  let maxChars = Math.max(lbl.length + 2, titleText ? titleText.length + 4 : 6);
-  const rowCount = sheet.rowCount || 25;
-  for (let r = 0; r < rowCount; r++) {
-   const k = cellKey(colIdx, r);
-   const txt = safeStr(evalCells[k]?.display ?? sheet.cells?.[k]?.raw);
-   if (!txt) continue;
-   for (const line of txt.split('\n')) {
-    if (line.length > maxChars) maxChars = line.length;
+  const width = computeAutoFitColumnWidth(sheet, evalCells, colIdx, {
+   measureText: (txt, bold) => this.measureGridTextPx(txt, bold),
+   isTableHeaderRow: r => {
+    const tbl = findTableAtCell(sheet, colIdx, r);
+    const tb = tbl ? parseTableBounds(tbl, sheet.name) : null;
+    return Boolean(tb && r === tb.r1);
    }
-  }
-  const width = Math.max(88, Math.min(640, Math.round(maxChars * 7.8 + 34)));
+  });
   this.sendOp({type: 'col:update', sheetId: sheet.id, col: colIdx, patch: {width}});
  }
 
@@ -4910,11 +5072,18 @@ export class EmergensArk extends HTMLElement {
   this.shell.querySelectorAll('.a-cell').forEach(td => {
    const c = Number(td.dataset.col);
    const r = Number(td.dataset.row);
+   const mc2 = Number(td.dataset.mergeC2 ?? c);
+   const mr2 = Number(td.dataset.mergeR2 ?? r);
    const k = td.dataset.key;
-   td.classList.toggle('in-sel', this.isCellSelected(c, r));
-   td.classList.toggle('is-active', k === activeKey);
+   const cellInSel = this.getAllSelectionBounds().some(b => mc2 >= b.c1 && c <= b.c2 && mr2 >= b.r1 && r <= b.r2);
+   const isBottomRightMerge = c2 >= c && c2 <= mc2 && r2 >= r && r2 <= mr2 && c2 === mc2 && r2 === mr2;
+   td.classList.toggle('in-sel', cellInSel);
+   td.classList.toggle(
+    'is-active',
+    k === activeKey || (this.activeCell.col >= c && this.activeCell.col <= mc2 && this.activeCell.row >= r && this.activeCell.row <= mr2)
+   );
    const existingHandle = td.querySelector('.a-fill-handle');
-   if (k === bottomRightKey && !this.editingKey) {
+   if ((k === bottomRightKey || isBottomRightMerge) && !this.editingKey) {
     if (!existingHandle) {
      const h = document.createElement('div');
      h.className = 'a-fill-handle';
@@ -4931,6 +5100,14 @@ export class EmergensArk extends HTMLElement {
     existingHandle.remove();
    }
   });
+
+  const mergeBtn = this.shell.querySelector('[data-action="merge-cells"]');
+  if (mergeBtn && sheet) {
+   const hasM = this.selectionHasMerge(sheet);
+   mergeBtn.classList.toggle('on', hasM);
+   mergeBtn.textContent = hasM ? '⊟ Dela upp' : '⊟ Slå ihop';
+   mergeBtn.title = hasM ? 'Dela upp sammanslagna celler' : 'Slå ihop markerade celler';
+  }
 
   // Update footer stats
   this.syncFooterStatsDom?.();
@@ -5868,9 +6045,12 @@ export class EmergensArk extends HTMLElement {
 
   if (isEditing) {
    const rowH = sheet.rowHeights?.[String(rowIdx)] || 29;
-   const useMultiLine = rowH > 36 || safeStr(this.editingDraft).includes('\n');
+   const draftStr = safeStr(this.editingDraft);
+   const draftLines = draftStr.split('\n').length;
+   const useMultiLine = rowH > 36 || draftStr.includes('\n');
    if (useMultiLine) {
-    return `<textarea class="a-cell-editor is-multiline" aria-label="Redigera ${escHtml(key)}">${escHtml(this.editingDraft)}</textarea>`;
+    const editorH = Math.max(rowH + 2, draftLines * 19 + 14);
+    return `<textarea class="a-cell-editor is-multiline" style="height:${editorH}px" aria-label="Redigera ${escHtml(key)}">${escHtml(this.editingDraft)}</textarea>`;
    }
    return `<input type="text" class="a-cell-editor" value="${escHtml(this.editingDraft)}" aria-label="Redigera ${escHtml(key)}">`;
   }
@@ -5973,15 +6153,29 @@ export class EmergensArk extends HTMLElement {
   const scale = this.gridZoom || 1;
   const colHdrH = Math.round(28 * scale);
   const rowHdrW = Math.round(44 * scale);
+  const colAddW = Math.round(34 * scale);
   const tableFontPx = Math.round(13 * scale * 10) / 10;
   const colCount = sheet?.colCount || 10;
   const rowCount = sheet?.rowCount || 25;
   const colWidths = Array.from({length: colCount}, (_, c) => Math.round((sheet?.columns?.[String(c)]?.width || 130) * scale));
+  const tableWidthPx = rowHdrW + colWidths.reduce((sum, w) => sum + w, 0) + colAddW;
   const colLeft = [rowHdrW];
   for (let c = 0; c < colCount; c++) colLeft.push(colLeft[c] + colWidths[c]);
+  const merges = Array.isArray(sheet?.merges) ? sheet.merges : [];
   const logicalRowHeights = Array.from({length: rowCount}, (_, r) => {
    const rawH = Number(sheet?.rowHeights?.[String(r)]);
-   return Number.isFinite(rawH) && rawH > 0 ? Math.max(24, Math.min(360, Math.round(rawH))) : 29;
+   if (Number.isFinite(rawH) && rawH > 0) return Math.max(24, Math.min(360, Math.round(rawH)));
+   let maxLines = 1;
+   for (let c = 0; c < colCount; c++) {
+    const merge = findMergeAt(merges, c, r);
+    if (merge && !isMergeOrigin(merge, c, r)) continue;
+    const k = cellKey(c, r);
+    const disp = safeStr(evalCells[k]?.display ?? sheet?.cells?.[k]?.raw);
+    if (disp.includes('\n')) {
+     maxLines = Math.max(maxLines, disp.split('\n').length);
+    }
+   }
+   return maxLines > 1 ? Math.min(360, Math.max(29, maxLines * 19 + 10)) : 29;
   });
   const rowHeights = logicalRowHeights.map(h => Math.round(h * scale));
   const rowTop = [colHdrH];
@@ -6060,9 +6254,11 @@ export class EmergensArk extends HTMLElement {
    const leftStyle = isFrozenCol ? `left:${colLeft[c]}px;` : '';
    const innerHtml = isRenaming
     ? `<span class="a-col-id is-named">${escHtml(lbl)}</span><input type="text" class="a-col-rename-input" data-col-rename="${c}" value="${escHtml(customName)}" placeholder="Namn…" aria-label="Döp om kolumn ${escHtml(lbl)}">`
-    : `<span class="a-col-title"><span class="a-col-id${customName ? ' is-named' : ''}">${escHtml(lbl)}</span>${customName ? `<span class="a-col-name">${escHtml(customName)}</span>` : ''}${typeBadge}${sortInd}</span><button type="button" class="a-hdr-plus a-col-plus" data-insert-col-at="${c + 1}" title="Infoga kolumn efter ${lbl}">+</button><span class="a-col-resize" data-col-resize="${c}" title="Dra för att ändra bredd"></span>`;
-   return `<th class="${thCls}" data-col-hdr="${c}" style="width:${width}px;min-width:${width}px;${leftStyle}" title="Klicka för att markera · Dubbelklicka för att döpa · Högerklicka för meny">${innerHtml}</th>`;
+    : `<span class="a-col-title"><span class="a-col-id${customName ? ' is-named' : ''}">${escHtml(lbl)}</span>${customName ? `<span class="a-col-name">${escHtml(customName)}</span>` : ''}${typeBadge}${sortInd}</span><button type="button" class="a-hdr-plus a-col-plus" data-insert-col-at="${c + 1}" title="Infoga kolumn efter ${lbl}">+</button><span class="a-col-resize" data-col-resize="${c}" title="Dra för att ändra bredd · Dubbelklicka för kortast möjliga"></span>`;
+   return `<th class="${thCls}" data-col-hdr="${c}" style="width:${width}px;min-width:${width}px;max-width:${width}px;${leftStyle}" title="Klicka för att markera · Dubbelklicka för att döpa · Högerklicka för meny">${innerHtml}</th>`;
   }).join('');
+
+  const colGroupHtml = `<colgroup><col style="width:${rowHdrW}px">${colWidths.map((w, c) => `<col data-col-spec="${c}" style="width:${w}px">`).join('')}<col style="width:${colAddW}px"></colgroup>`;
 
   const {hiddenRows: tblHiddenRows} = this.computeSheetTableVisibility(sheet, evalCells);
 
@@ -6076,22 +6272,30 @@ export class EmergensArk extends HTMLElement {
    const rowHeightStyle = `height:${rowH}px;`;
 
    const cellsHtml = Array.from({length: colCount}, (_, c) => {
+    const merge = findMergeAt(merges, c, r);
+    if (merge && !isMergeOrigin(merge, c, r)) return '';
+    const mc2 = merge ? merge.c2 : c;
+    const mr2 = merge ? merge.r2 : r;
+    const colspan = merge ? mc2 - merge.c1 + 1 : 1;
+    const rowspan = merge ? mr2 - merge.r1 + 1 : 1;
+    const cellHeightStyle = merge ? `height:${rowHeights.slice(merge.r1, Math.min(rowCount, merge.r2 + 1)).reduce((a, b) => a + b, 0)}px;` : rowHeightStyle;
     const k = cellKey(c, r);
     const cell = sheet.cells?.[k];
     const rec = evalCells[k];
     const colMeta = sheet.columns?.[String(c)] || {};
     const colType = colMeta.type || 'text';
     const isFrozenCol = frozenCols > 0 && c < frozenCols;
-    const isFrozenColEdge = isFrozenCol && c === frozenCols - 1;
+    const isFrozenColEdge = isFrozenCol && mc2 === frozenCols - 1;
     const frozenLeftStyle = isFrozenCol ? `left:${colLeft[c]}px;` : '';
     const isNum = !isFrozenRow && (['number', 'currency', 'percent'].includes(colType) || typeof rec?.numeric === 'number');
     const isCenter = !isFrozenRow && colType === 'checkbox';
-    const inSel = this.isCellSelected(c, r);
-    const isActive = k === activeKey;
+    const isMultiLine = safeStr(rec?.display ?? cell?.raw ?? '').includes('\n');
+    const inSel = this.getAllSelectionBounds().some(b => mc2 >= b.c1 && c <= b.c2 && mr2 >= b.r1 && r <= b.r2);
+    const isActive = k === activeKey || (this.activeCell.col >= c && this.activeCell.col <= mc2 && this.activeCell.row >= r && this.activeCell.row <= mr2);
     const condStyle = !isFrozenRow ? resolveCellConditionalStyle(sheet, c, r, k, cell, rec, themeId) : null;
     const bgHex = cell?.bg ? resolveColorTone(cell.bg, themeId) : condStyle?.bgHex || '';
     const bgStyle = bgHex ? `background:${escHtml(bgHex)};color:${escHtml(pickReadableInk(bgHex))};` : '';
-    const styleStr = `${rowHeightStyle}${frozenTopStyle}${frozenLeftStyle}${bgStyle}`;
+    const styleStr = `${cellHeightStyle}${frozenTopStyle}${frozenLeftStyle}${bgStyle}`;
     const rowBar = !isFrozenCol ? rowMaxAbs[r] : null;
     const useRowBar = Boolean(rowBar && c >= rowBar.c1 && c <= rowBar.c2 && typeof rec?.numeric === 'number');
     const databarAxis = useRowBar ? 'row' : 'col';
@@ -6129,6 +6333,8 @@ export class EmergensArk extends HTMLElement {
      tb && c === tb.c2 ? 'is-tbl-right' : '',
      isNum ? 'is-num' : '',
      isCenter ? 'is-center' : '',
+     isMultiLine ? 'is-multiline' : '',
+     merge ? 'is-merged' : '',
      cell?.bold || (!cell?.bg && condStyle?.bold) ? 'is-bold' : '',
      cell?.italic ? 'is-italic' : '',
      cell?.underline ? 'is-underline' : '',
@@ -6144,8 +6350,9 @@ export class EmergensArk extends HTMLElement {
      .filter(Boolean)
      .join(' ');
 
+    const isBottomRightMerge = merge && c2 >= merge.c1 && c2 <= merge.c2 && r2 >= merge.r1 && r2 <= merge.r2 && c2 === merge.c2 && r2 === merge.r2;
     const fillHtml =
-     k === bottomRightKey && !this.editingKey && !this.pendingPlacement
+     (k === bottomRightKey || isBottomRightMerge) && !this.editingKey && !this.pendingPlacement
       ? '<div class="a-fill-handle" title="Dra för att fylla nedåt eller åt höger"></div>'
       : '';
     const diffEntry = scenarioDiff?.bySheet?.[sheet.id]?.[k] || null;
@@ -6169,7 +6376,11 @@ export class EmergensArk extends HTMLElement {
       : '';
     const inner = this.renderCellInner(sheet, c, r, k, evalCells, themeId, databarPct, condStyle, databarAxis);
 
-    return `<td class="${cls}" data-key="${escHtml(k)}" data-col="${c}" data-row="${r}"${tblAttr}${diffAttr}${gsRoleAttr}${chartHlAttr}${liveAttrs}${styleStr ? ` style="${styleStr}"` : ''}>${inner}${tblBtnHtml}${diffBadgeHtml}${fillHtml}</td>`;
+    const mergeAttrs = merge
+     ? `${colspan > 1 ? ` colspan="${colspan}"` : ''}${rowspan > 1 ? ` rowspan="${rowspan}"` : ''} data-merge-c2="${mc2}" data-merge-r2="${mr2}"`
+     : '';
+
+    return `<td class="${cls}" data-key="${escHtml(k)}" data-col="${c}" data-row="${r}"${mergeAttrs}${tblAttr}${diffAttr}${gsRoleAttr}${chartHlAttr}${liveAttrs}${styleStr ? ` style="${styleStr}"` : ''}>${inner}${tblBtnHtml}${diffBadgeHtml}${fillHtml}</td>`;
    }).join('');
 
    const rowHdrCls = ['a-row-hdr', this.isRowSelected(r) ? 'sel' : '', isFrozenRow ? 'is-frozen-row' : '', isFrozenEdge ? 'is-frozen-edge' : '']
@@ -6263,6 +6474,7 @@ export class EmergensArk extends HTMLElement {
      <button type="button" class="a-btn" data-action="insert-col" title="Infoga kolumn">+ Kol</button>
      <button type="button" class="a-btn${frozenRows > 0 || frozenCols > 0 || this.freezePopOpen ? ' on' : ''}" data-action="freeze-pop" title="Frys rader &amp; kolumner (eller dra i hörnets fryslist)">${LOCK_SVG}<span>${frozenRows > 0 || frozenCols > 0 ? `${frozenRows || 0}${frozenCols > 0 ? `×${frozenCols}` : ''}` : 'Lås'}</span></button>
      <button type="button" class="a-btn${selectedTbl ? ' on' : ''}" data-action="create-table" title="${selectedTbl ? `Markerad tabell: ${escHtml(selectedTbl.name)}` : 'Skapa sök- och sorteringsbar tabell av markeringen'}">⊞ Tabell</button>
+     <button type="button" class="a-btn${this.selectionHasMerge(sheet) ? ' on' : ''}" data-action="merge-cells" title="${this.selectionHasMerge(sheet) ? 'Dela upp sammanslagna celler' : 'Slå ihop markerade celler'}">${this.selectionHasMerge(sheet) ? '⊟ Dela upp' : '⊟ Slå ihop'}</button>
      <button type="button" class="a-btn" data-action="create-chart" title="Skapa diagram i ett klick av markeringen">📈 Diagram</button>
     </div>
     <div class="a-group">
@@ -6330,7 +6542,8 @@ export class EmergensArk extends HTMLElement {
     <div class="a-freeze-handle-col" data-freeze-drag="col" style="left:${colLeft[Math.min(frozenCols, colCount)] - 3}px" title="Dra åt höger/vänster för att frysa kolumner (${frozenCols} frysta)"></div>
     <svg class="a-xray-svg" aria-hidden="true"></svg>
     <svg class="a-impulse-svg" aria-hidden="true"></svg>
-    <table class="a-table" role="grid" aria-label="${escHtml(sheet?.name || 'Kalkylblad')}" style="--a-col-hdr-h:${colHdrH}px;--a-row-hdr-w:${rowHdrW}px;--a-table-font:${tableFontPx}px">
+    <table class="a-table" role="grid" aria-label="${escHtml(sheet?.name || 'Kalkylblad')}" style="width:${tableWidthPx}px;--a-col-hdr-h:${colHdrH}px;--a-row-hdr-w:${rowHdrW}px;--a-table-font:${tableFontPx}px">
+     ${colGroupHtml}
      <thead>
       <tr>
        <th class="a-corner" data-select-all title="Markera allt">◢</th>
@@ -6460,6 +6673,44 @@ export class EmergensArk extends HTMLElement {
       <button type="button" class="a-btn" data-anon-run="copy">📄 Spara anonym kopia (nytt blad)</button>
       <button type="button" class="a-btn primary" data-anon-run="in-place" ${prev.totalChanges ? '' : 'disabled'}>🎭 Anonymisera blad (Ctrl+Z)</button>
      </div>
+    </div>
+   </div>`;
+  }
+  if (this.modalKind === 'cell-history') {
+   const sh = this.activeSheet();
+   const key = this.cellHistoryKey || cellKey(this.activeCell.col, this.activeCell.row);
+   const rawHist = sh && Array.isArray(sh.cellHistory?.[key]) ? sh.cellHistory[key] : [];
+   const curRaw = safeStr(sh?.cells?.[key]?.raw);
+   const itemsHtml = rawHist
+    .map((entry, idx) => ({entry, idx}))
+    .reverse()
+    .map(({entry, idx}) => {
+     const timeStr = entry?.at ? new Date(entry.at).toLocaleString('sv-SE', {dateStyle: 'short', timeStyle: 'short'}) : '';
+     const byStr = safeStr(entry?.by).trim() || 'Användare';
+     const fromStr = safeStr(entry?.from);
+     const toStr = safeStr(entry?.to);
+     return `<div class="a-hist-item">
+      <div class="a-hist-meta"><strong>${escHtml(byStr)}</strong><span>${escHtml(timeStr)}</span></div>
+      <div class="a-hist-diff">
+       <span class="a-hist-from">${fromStr !== '' ? escHtml(fromStr) : '(tom)'}</span>
+       <span>→</span>
+       <span class="a-hist-to">${toStr !== '' ? escHtml(toStr) : '(tom)'}</span>
+      </div>
+      <div class="a-hist-actions">
+       <button type="button" class="a-btn" data-restore-cell-hist="${idx}" data-restore-side="from">Återställ till före</button>
+       <button type="button" class="a-btn" data-restore-cell-hist="${idx}" data-restore-side="to">Använd detta värde</button>
+      </div>
+     </div>`;
+    })
+    .join('');
+   return `<div class="a-modal-backdrop" data-close-modal>
+    <div class="a-modal a-cell-hist-modal" data-stop-modal>
+     <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3 style="margin:0">🕒 Cellhistorik · ${escHtml(sh?.name || 'Blad')}!${escHtml(key)}</h3>
+      <button type="button" class="a-btn" data-close-modal>Stäng</button>
+     </div>
+     <div style="font-size:12px;color:var(--muted)">Nuvarande värde: <strong>${curRaw !== '' ? escHtml(curRaw) : '(tom)'}</strong> · ${rawHist.length} ändringar loggade</div>
+     <div class="a-hist-list">${itemsHtml || '<div class="a-hist-empty">Inga tidigare ändringar har registrerats för den här cellen ännu.</div>'}</div>
     </div>
    </div>`;
   }
@@ -6641,7 +6892,23 @@ export class EmergensArk extends HTMLElement {
      return;
     }
    }
-   if (e.key === 'Enter' && (e.altKey || (fxInp.tagName === 'TEXTAREA' && e.shiftKey))) {
+   if (e.key === 'Enter' && (e.shiftKey || e.altKey)) {
+    if (fxInp.tagName !== 'TEXTAREA') {
+     e.preventDefault();
+     const start = fxInp.selectionStart ?? fxInp.value.length;
+     const end = fxInp.selectionEnd ?? fxInp.value.length;
+     const nextVal = `${fxInp.value.slice(0, start)}\n${fxInp.value.slice(end)}`;
+     this.fxExpanded = true;
+     this.render();
+     requestAnimationFrame(() => {
+      const nextFx = this.shell?.querySelector('.a-fx-input');
+      if (nextFx) {
+       nextFx.value = nextVal;
+       nextFx.focus?.({preventScroll: true});
+       nextFx.setSelectionRange?.(start + 1, start + 1);
+      }
+     });
+    }
     return;
    }
    if (e.key === 'Enter') {
@@ -6876,6 +7143,11 @@ export class EmergensArk extends HTMLElement {
     return;
    }
    this.createTableFromSelection();
+  });
+  s.querySelector('[data-action="merge-cells"]')?.addEventListener('click', () => {
+   if (!sheet) return;
+   if (this.selectionHasMerge(sheet)) this.unmergeSelectedCells();
+   else this.mergeSelectedCells();
   });
   s.querySelector('[data-action="create-chart"]')?.addEventListener('click', () => this.createChartFromSelection());
   this.wireTableAndChartEvents(sheet, evalCells);
@@ -7166,6 +7438,12 @@ export class EmergensArk extends HTMLElement {
     this.editingDraft = cellEditor.value;
     this._pointingRef = null;
     this._arrowPick = null;
+    if (cellEditor.tagName === 'TEXTAREA') {
+     const lines = safeStr(cellEditor.value).split('\n').length;
+     const parsed = this.editingKey ? parseCellKey(this.editingKey) : null;
+     const rowH = parsed ? sheet?.rowHeights?.[String(parsed.row)] || 29 : 29;
+     cellEditor.style.height = `${Math.max(rowH + 2, lines * 19 + 14)}px`;
+    }
     this.updateFormulaAssist(cellEditor, 'cell');
    });
    cellEditor.addEventListener('keydown', e => {
@@ -7252,7 +7530,7 @@ export class EmergensArk extends HTMLElement {
       return;
      }
     }
-    if (e.key === 'Enter' && (e.altKey || (cellEditor.tagName === 'TEXTAREA' && e.shiftKey))) {
+    if (e.key === 'Enter' && (e.shiftKey || e.altKey)) {
      e.preventDefault();
      const start = cellEditor.selectionStart ?? cellEditor.value.length;
      const end = cellEditor.selectionEnd ?? cellEditor.value.length;
@@ -7269,6 +7547,10 @@ export class EmergensArk extends HTMLElement {
       });
      } else {
       cellEditor.value = nextVal;
+      const lines = nextVal.split('\n').length;
+      const parsed = this.editingKey ? parseCellKey(this.editingKey) : null;
+      const rowH = parsed ? sheet?.rowHeights?.[String(parsed.row)] || 29 : 29;
+      cellEditor.style.height = `${Math.max(rowH + 2, lines * 19 + 14)}px`;
       cellEditor.setSelectionRange?.(start + 1, start + 1);
      }
      return;
@@ -7414,12 +7696,19 @@ export class EmergensArk extends HTMLElement {
     const evalRec = evalCells[key];
     const isFormula = Boolean(sheet?.cells?.[key]?.raw?.startsWith('='));
     const canSim = !isFormula && typeof evalRec?.numeric === 'number';
+    const selHasMerge = this.selectionHasMerge(sheet);
+    const cellHistCount = Array.isArray(sheet?.cellHistory?.[key]) ? sheet.cellHistory[key].length : 0;
     openContextMenu(this.root, {
      x: e.clientX,
      y: e.clientY,
      title: `${sheet?.name || 'Blad'} · ${rangeRef}`,
      items: [
       ...(!isMultiCell ? [{label: 'Redigera cell', hint: 'F2', onSelect: () => this.startInlineEdit(key)}] : []),
+      ...(!isMultiCell
+       ? [{label: cellHistCount > 0 ? `🕒 Cellhistorik (${cellHistCount})…` : '🕒 Cellhistorik…', onSelect: () => this.openCellHistoryModal(key)}]
+       : []),
+      ...(isMultiCell ? [{label: '⊟ Slå ihop markerade celler', onSelect: () => this.mergeSelectedCells()}] : []),
+      ...(selHasMerge ? [{label: '⊟ Dela upp sammanslagna celler', onSelect: () => this.unmergeSelectedCells()}] : []),
       ...(activeTbl
        ? [
           {
@@ -7711,7 +8000,7 @@ export class EmergensArk extends HTMLElement {
          ]
        : []),
       {divider: true},
-      {label: '↔ Autoanpassa kolumnbredd', onSelect: () => this.autoFitColumnWidth(c)},
+      {label: '↔ Autoanpassa till kortast möjliga', onSelect: () => this.autoFitColumnWidth(c)},
       ...((sheet.columns?.[String(c)]?.width || 130) !== 130
        ? [{label: 'Återställ kolumnbredd (130 px)', onSelect: () => this.sendOp({type: 'col:update', sheetId: sheet.id, col: c, patch: {width: 130}})}]
        : []),
@@ -7827,13 +8116,22 @@ export class EmergensArk extends HTMLElement {
     const startX = e.clientX;
     const startW = sheet.columns?.[String(col)]?.width || 130;
     const th = handle.closest('.a-col-hdr');
+    const colSpec = s.querySelector(`col[data-col-spec="${col}"]`);
+    const tableEl = s.querySelector('.a-table');
+    const startTableW = tableEl ? parseFloat(tableEl.style.width) || tableEl.offsetWidth || 0 : 0;
+    const startScaledW = Math.round(startW * scale);
     let lastW = startW;
     const onMove = mv => {
-     lastW = Math.max(56, Math.min(800, Math.round(startW + (mv.clientX - startX) / scale)));
+     lastW = Math.max(36, Math.min(800, Math.round(startW + (mv.clientX - startX) / scale)));
+     const scaledW = Math.round(lastW * scale);
+     if (colSpec) colSpec.style.width = `${scaledW}px`;
      if (th) {
-      const scaledW = Math.round(lastW * scale);
       th.style.width = `${scaledW}px`;
       th.style.minWidth = `${scaledW}px`;
+      th.style.maxWidth = `${scaledW}px`;
+     }
+     if (tableEl && startTableW > 0) {
+      tableEl.style.width = `${Math.max(200, startTableW - startScaledW + scaledW)}px`;
      }
     };
     const onUp = () => {
@@ -7977,6 +8275,19 @@ export class EmergensArk extends HTMLElement {
    });
   });
   s.querySelector('[data-stop-modal]')?.addEventListener('click', e => e.stopPropagation());
+  s.querySelectorAll('[data-restore-cell-hist]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const idx = Number(btn.dataset.restoreCellHist);
+    const side = btn.dataset.restoreSide === 'to' ? 'to' : 'from';
+    const key = this.cellHistoryKey || cellKey(this.activeCell.col, this.activeCell.row);
+    const entry = sheet?.cellHistory?.[key]?.[idx];
+    if (!sheet || !entry) return;
+    const rawVal = safeStr(entry[side]);
+    this.modalKind = null;
+    this.sendOp({type: 'cell:set', sheetId: sheet.id, key, raw: rawVal});
+    this.showToast(`Återställde ${key} (Ctrl+Z ångrar)`);
+   });
+  });
   s.querySelectorAll('[data-send-to]').forEach(btn => {
    btn.addEventListener('click', () => this.sendSelectionTo(btn.dataset.sendTo, btn.dataset.sendMode || null));
   });

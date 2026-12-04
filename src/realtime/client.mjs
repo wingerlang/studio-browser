@@ -36,6 +36,7 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
  let opCounter = 0;
  let lastCursor = 0;
  let cursorTimer = null;
+ let reconnectTimer = null;
  let pendingCursor = null;
  let rtt = 0;
  let ready = false;
@@ -110,7 +111,11 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
    attempts++;
    setStatus('reconnecting');
    const delay = Math.min(10_000, 300 * 2 ** Math.min(attempts, 6)) * (0.7 + Math.random() * 0.6);
-   setTimeout(open, delay);
+   clearTimeout(reconnectTimer);
+   reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!closedByUser) open();
+   }, delay);
   };
   ws.onerror = () => {};
  }
@@ -225,7 +230,7 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
     }
    }
    const id = `${prefix}${++opCounter}`;
-   pending.push({id, op: operation, resolve});
+   pending.push({id, op: operation, resolve, sent: false});
    rebuild();
    rawSend({t: 'op', id, op: operation});
   });
@@ -284,6 +289,19 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
   close() {
    closedByUser = true;
    clearInterval(pingTimer);
+   clearTimeout(reconnectTimer);
+   reconnectTimer = null;
+   clearTimeout(cursorTimer);
+   cursorTimer = null;
+   pendingCursor = null;
+   const remaining = pending.splice(0, pending.length);
+   for (const p of remaining) {
+    try {
+     p.resolve?.({ok: false, error: 'Anslutningen stängdes.'});
+    } catch {
+     // Ignorera settle-fel vid nedstängning
+    }
+   }
    ws?.close();
   }
  };

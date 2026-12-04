@@ -23,7 +23,7 @@ const SERIES_COLORS = ['#38bdf8', '#a855f7', '#34d399', '#fbbf24', '#f472b6', '#
 export function getThemeSeriesColors(themeId = null) {
  if (!themeId) return SERIES_COLORS;
  const theme = getStudioTheme(themeId);
- const v = theme?.vars || {};
+ const v = /** @type {Record<string, string>} */ (theme?.vars || {});
  const rawList = [v.accent, v.accent2, v.vote, v.danger, ...(Array.isArray(theme?.palette) ? theme.palette.map(p => p?.hex) : []), ...SERIES_COLORS];
  const seen = new Set();
  const out = [];
@@ -167,6 +167,7 @@ export function inferChartFromRange(doc, sheetId = null, rangeStr = null, active
  };
  const dataset = extractChartDataset(doc, sid, previewChart);
  const looksLikeTime = dataset.labels.some(lbl => /^(20\d{2}|q[1-4]|jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|nov|dec|v\.\s?\d+|\d{4}-\d{2})/i.test(lbl));
+ /** @type {string} */
  const defaultType = looksLikeTime ? 'line' : 'bar';
  const defaultTitle = dataset.series.length === 1 ? dataset.series[0].name : sheet.tables?.[tableId]?.name || `${sheet.name} (${rangeOut})`;
 

@@ -1,3 +1,4 @@
+// @ts-nocheck — legacy model typedefs (typed incrementally in follow-up waves)
 // Ren, delad modell för live-whiteboarden. Körs både i servern (auktoritativ)
 // och i webbläsaren (optimistisk förhandsvisning). Inga sidoeffekter, ingen I/O.
 //
@@ -5,6 +6,8 @@
 // projectState / projectNote ger varje mottagare sin vy (dold text i tyst runda,
 // dolda picks i blindläge).
 
+import {sanitizeImageUrl} from '../core/sanitize.mjs';
+import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
 import {clusterNotes, layoutClusters} from './cluster.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 
@@ -103,6 +106,7 @@ export function defaultSettings() {
 /** @param {{id: string, title?: string, createdAt?: number}} init @returns {BoardState} */
 export function createBoardState({id, title = 'Nytt board', createdAt = Date.now()}) {
  return {
+  ...createBaseDocMeta('whiteboard', {createdAt}),
   id,
   title: clampText(title, LIMITS.title),
   createdAt,
@@ -281,13 +285,6 @@ function sanitizeShortcut(raw) {
  const sliceId = typeof raw.sliceId === 'string' ? raw.sliceId.slice(0, 80) : '';
  const label = clampText(safeStr(raw.label), 120);
  return {targetTool, targetRoomId, sliceId, label};
-}
-
-function sanitizeImageUrl(raw) {
- if (typeof raw !== 'string') return '';
- const trimmed = raw.trim();
- if (/^(https?:\/\/|\/|data:image\/)/i.test(trimmed)) return trimmed.slice(0, 1200000);
- return '';
 }
 
 function sanitizeScreenPin(value) {
@@ -596,7 +593,7 @@ const SETTINGS_SCHEMA = {
   if (!v || typeof v !== 'object') return null;
   const preset = ['none', 'consid', 'image'].includes(v.preset) ? v.preset : 'none';
   const text = clampText(v.text ?? '', 80).trim();
-  const imageUrl = typeof v.imageUrl === 'string' && /^(https?:\/\/|\/|data:image\/)/i.test(v.imageUrl.trim()) ? v.imageUrl.trim().slice(0, 500) : '';
+  const imageUrl = sanitizeImageUrl(v.imageUrl, {maxLength: 500});
   if (preset === 'none' && !text && !imageUrl) return null;
   const rawOp = Number(v.opacity);
   const opacity = Number.isFinite(rawOp) ? Math.min(0.35, Math.max(0.02, Math.round(rawOp * 100) / 100)) : 0.08;

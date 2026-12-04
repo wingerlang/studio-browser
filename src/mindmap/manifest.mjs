@@ -13,20 +13,29 @@ export const MINDMAP_MANIFEST = defineToolManifest({
    params: {id: 'string?', parentId: 'string', text: 'string', color: 'string?', side: 'string?'}
   },
   'node.update': {
-   description: 'Ändra text, färg, beskrivning eller taggar på en nod.',
+   description: 'Ändra text, färg, dx/dy, beskrivning eller taggar på en nod.',
    risk: 'write',
-   params: {id: 'string', text: 'string?', color: 'string?', description: 'string?'}
+   params: {id: 'string', text: 'string?', color: 'string?', description: 'string?', dx: 'number?', dy: 'number?'}
   },
   'node.delete': {description: 'Ta bort en nod och dess underträd.', risk: 'destructive', params: {id: 'string'}},
   'node.move': {
-   description: 'Flytta nod under ny förälder eller manuell dx/dy.',
+   description: 'Flytta nod under ny föräldranod.',
    risk: 'write',
-   params: {id: 'string', parentId: 'string?', dx: 'number?', dy: 'number?'}
+   params: {id: 'string', newParentId: 'string'}
   },
   'node.toggleCollapse': {description: 'Fäll ihop eller expandera en nod.', risk: 'write', params: {id: 'string'}},
   'node.vote': {description: 'Rösta på en gren.', risk: 'write', params: {id: 'string'}},
-  'mindmap.settings': {description: 'Ändra layoutläge, tema eller redigeringsbehörighet.', risk: 'write', params: {layoutMode: 'string?', theme: 'string?'}},
-  'mindmap.resetLayout': {description: 'Återställ manuella nodpositioner till automatisk layout.', risk: 'write', params: {}}
+  'mindmap.settings': {
+   description: 'Ändra layoutläge, detaljnivå, tema, timer, vattenmärke eller redigeringsbehörighet.',
+   risk: 'write',
+   params: {layoutMode: 'string?', detailMode: 'string?', theme: 'string?', permissions: 'object?', timer: 'object?', watermark: 'object?'}
+  },
+  'mindmap.resetLayout': {description: 'Återställ manuella nodpositioner till automatisk layout.', risk: 'write', params: {}},
+  'widget.update': {
+   description: 'Uppdatera inbäddad live-widget (timer, poll, etc.).',
+   risk: 'write',
+   params: {id: 'string', kind: 'string', action: 'string?'}
+  }
  },
  summarize(doc, {focusId = null} = {}) {
   const nodes = Object.values(doc.nodes || {});

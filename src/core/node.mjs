@@ -687,16 +687,32 @@ export function materializeInheritedSecurity(graph, nodeId) {
  * och klibbigt materialiserat säkerhetsarv (`labels`, `rules`, `denyMode`).
  * @param {ReturnType<typeof createNodeGraph>} graph
  * @param {string} sourceNodeId
- * @param {{ targetParentId?: string | null, actorId?: string, now?: number | string, idGenerator?: () => string }} [opts]
+ * @param {{ targetParentId?: string | null, actorId?: string, now?: number | string, idGenerator?: () => string, filterNode?: ((node: any) => boolean) | null }} [opts]
  */
-export function cloneNodeSubtree(graph, sourceNodeId, {targetParentId = null, actorId = 'system', now = Date.now(), idGenerator = defaultIdGenerator} = {}) {
+export function cloneNodeSubtree(
+ graph,
+ sourceNodeId,
+ {targetParentId = null, actorId = 'system', now = Date.now(), idGenerator = defaultIdGenerator, filterNode = null} = {}
+) {
  const root = getNode(graph, sourceNodeId);
  if (!root) {
   throw new Error(`Kan inte klona okänd nod "${sourceNodeId}".`);
  }
 
  const materializedRootSecurity = materializeInheritedSecurity(graph, sourceNodeId);
- const originals = [root, ...getDescendants(graph, sourceNodeId)];
+ const originals = [root];
+ const queue = [root.id];
+ const visited = new Set([root.id]);
+ while (queue.length > 0) {
+  const pid = queue.shift();
+  for (const child of getChildren(graph, pid)) {
+   if (visited.has(child.id)) continue;
+   visited.add(child.id);
+   if (typeof filterNode === 'function' && !filterNode(child)) continue;
+   originals.push(child);
+   queue.push(child.id);
+  }
+ }
  const idMap = new Map();
  for (const orig of originals) {
   idMap.set(orig.id, String(idGenerator()));

@@ -1,6 +1,8 @@
 // Paneler: bjud in, kommentarer, rapport/förhandsgranskning, bekräftelsedialog och facilitatorns kontrollpanel.
 
+import {escHtml, sanitizeUrl} from '../../core/sanitize.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
+import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {openMagicFinder} from '../../suite/tokens.mjs';
 import {findOpenSpot, newId} from '../model.mjs';
 import {buildReport, reportToCsv, reportToHtml, reportToMarkdown} from '../report.mjs';
@@ -10,7 +12,7 @@ import {formatQrHostHint, renderUnifiedQrCardHtml, resolveShareInfo} from '../..
 import {confetti, toast} from './fx.mjs';
 import {icon} from './icons.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 const CUSTOM_TPL_KEY = 'emergens.board.customTemplates';
 
@@ -577,7 +579,10 @@ ${
    if (mode === 'auto') out.textContent = ids.length ? 'Skickas automatiskt när du avslutar sessionen.' : 'Automatisk export avstängd.';
    else
     out.innerHTML = body.results
-     .map(r => `<div>${esc(r.message ?? r.error)}${r.url ? ` – <a href="${esc(r.url)}" target="_blank" rel="noopener">öppna</a>` : ''}</div>`)
+     .map(r => {
+      const safeUrl = sanitizeUrl(r.url);
+      return `<div>${esc(r.message ?? r.error)}${safeUrl ? ` – <a href="${esc(safeUrl)}" target="_blank" rel="noopener">öppna</a>` : ''}</div>`;
+     })
      .join('');
   } catch (error) {
    out.textContent = error.message;
@@ -834,7 +839,7 @@ export function openAdminDrawer(board) {
    sel.append(opt);
    sel.value = id;
   }
-  if (!String(board.server || '').includes('/tools/live-studio')) {
+  if (board.server) {
    try {
     await fetch(`${board.server}/api/boards/${encodeURIComponent(board.boardId)}/template`, {
      method: 'POST',
@@ -1216,7 +1221,7 @@ export function openInserter(board) {
  return openMagicFinder({
   mountEl: board.boardEl,
   targetTool: 'whiteboard',
-  apiBase: `${board.server}/tools/live-studio`,
+  apiBase: resolveToolApiBase(board.server, board.getAttribute?.('api-base')),
   unlockedTools: unlocked,
   getSourceDocs: () => {
    const docs = [];

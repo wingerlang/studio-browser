@@ -5,6 +5,7 @@
 //           admin-key, no-qr, embed (döljer egen toppmeny), theme, watermark.
 // Händelser: board-ready, board-change, board-error (CustomEvent på elementet).
 
+import {sanitizeCssColor, sanitizeImageUrl} from '../../core/sanitize.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import '../../pulse/web/element.mjs';
 import {
@@ -71,6 +72,8 @@ import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
 import {computeResizedDimensions} from '../../suite/resize.mjs';
+import {escHtml} from '../../core/sanitize.mjs';
+import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {formatQrHostHint, renderUnifiedQrCardHtml, resolveShareInfo} from '../../suite/share.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
 import {computeSmartGuides, createVelocityTracker, renderSmartGuidesSvg} from '../../suite/smartGuides.mjs';
@@ -196,7 +199,7 @@ function applyToneClass(el, color, {fallbackInk = false} = {}) {
  return null;
 }
 const reducer = {apply: (doc, op, me) => applyOp(doc, op, me), patch: applyPatch};
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 const initials = name =>
  String(name ?? '?')
   .split(/\s+/)
@@ -245,7 +248,7 @@ function playChime() {
 }
 
 export class EmergensWhiteboard extends HTMLElement {
- static observedAttributes = ['board', 'theme', 'watermark'];
+ static observedAttributes = ['board', 'room', 'theme', 'watermark'];
 
  constructor() {
   super();
@@ -352,10 +355,10 @@ export class EmergensWhiteboard extends HTMLElement {
   return (this.getAttribute('server') || location.origin).replace(/\/$/, '');
  }
  get apiBase() {
-  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
+  return resolveToolApiBase(this.server, this.getAttribute('api-base'));
  }
  get boardId() {
-  return this.getAttribute('board');
+  return this.getAttribute('board') || this.getAttribute('room');
  }
  get adminKey() {
   return this.getAttribute('admin-key') || STORE.getItem(`emergens.board.admin.${this.boardId}`) || '';
@@ -1289,6 +1292,8 @@ export class EmergensWhiteboard extends HTMLElement {
    for (const fn of this._activeRefDetach) fn?.();
    this._activeRefDetach = [];
   }
+  this._unbindHistory?.();
+  this._unbindHistory = null;
   this.docBar?.destroy?.();
   this.docBar = null;
   this.rt?.close();
@@ -1314,7 +1319,7 @@ export class EmergensWhiteboard extends HTMLElement {
  }
 
  attributeChangedCallback(name, old, value) {
-  if (name === 'board' && old && old !== value && this.isConnected) {
+  if ((name === 'board' || name === 'room') && old && old !== value && this.isConnected) {
    this.rt?.close();
    this.start();
   }
@@ -3724,7 +3729,7 @@ export class EmergensWhiteboard extends HTMLElement {
     this.op({type: 'note.update', id, patch: {x: n.x + dx, y: n.y + dy}});
    }
   });
-  bindHistoryShortcuts(this.boardEl, {
+  this._unbindHistory = bindHistoryShortcuts(this.boardEl, {
    onUndo: () => this.undo(),
    onRedo: () => this.redo(),
    onSave: () => this.saveNow()
@@ -6580,7 +6585,7 @@ ${lock.ok ? `<div class="b-card-actions"><button type="button" class="btn sm" da
     : (rtPeers ? [...rtPeers.values()].find(p => p.id === n.authorId || p.name === n.authorName)?.color : null) || colorFor(n.authorId || displayAuthor);
    const ticketHead =
     n.kind === 'ticket'
-     ? `<div class="ticket-head"><span class="ticket-no">#${ticketNo.get(n.id)}</span><span class="ticket-sender" title="Avsändare: ${esc(displayAuthor)}"><span class="ticket-sender-dot" style="--sc:${esc(authorColor)}"></span><span>${esc(displayAuthor)}${coCount > 0 ? ` +${coCount}` : ''}</span></span></div>`
+     ? `<div class="ticket-head"><span class="ticket-no">#${ticketNo.get(n.id)}</span><span class="ticket-sender" title="Avsändare: ${esc(displayAuthor)}"><span class="ticket-sender-dot" style="--sc:${esc(sanitizeCssColor(authorColor, '#64748b'))}"></span><span>${esc(displayAuthor)}${coCount > 0 ? ` +${coCount}` : ''}</span></span></div>`
      : '';
    const mergePill = n.mergedFromTab
     ? `<span class="merge-origin-pill" title="Sammanslagen från fliken ${esc(n.mergedFromTab)}">Från ${esc(n.mergedFromTab)}</span>`
@@ -6589,7 +6594,7 @@ ${lock.ok ? `<div class="b-card-actions"><button type="button" class="btn sm" da
    el.innerHTML = `${shapeBg}${ticketHead}${bodyHtml}
 <footer class="note-meta">${n.hidden && !n.masked ? `<span class="chip ghost">${icon('eyeOff', 11)} Bara du ser texten</span>` : ''}${n.liveRef ? `<span class="pulse-vote-chip" title="Live-länkad — uppdateras automatiskt från anteckning">⚡ Live</span>` : ''}${Number(n.pulseVotes) > 0 ? `<span class="pulse-vote-chip" title="Röster från ${esc(toolFullName('pulse'))}">⚡ ${Number(n.pulseVotes)}</span>` : ''}${mergePill}${claim}${picks}${ptsBar}${twinPill}${cmtPill}<span class="author" title="${esc(displayAuthor)}${coCount > 0 ? ` (+${coCount})` : ''}">${n.kind === 'heading' || n.kind === 'text' || n.kind === 'ticket' || n.kind === 'qr' ? '' : `${esc(displayAuthor)}${coCount > 0 ? ` +${coCount}` : ''}`}</span></footer>
 ${reactions ? `<div class="reactions">${reactions}</div>` : ''}
-${editor ? `<div class="typing" style="--pc:${isAnon ? '#64748b' : editor.color}">${icon('pencil', 11)} ${esc(typingLabel)}</div>` : ''}
+${editor ? `<div class="typing" style="--pc:${isAnon ? '#64748b' : esc(sanitizeCssColor(editor.color, '#64748b'))}">${icon('pencil', 11)} ${esc(typingLabel)}</div>` : ''}
 ${tools.length ? `<div class="note-tools" role="toolbar" aria-label="Lappverktyg">${tools.join('')}</div>` : ''}
 ${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div><div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>` : ''}`;
   }
@@ -6793,12 +6798,14 @@ ${sp || (lock.ok && !n.masked) ? `<div class="resize" aria-hidden="true"></div><
 ${timerHtml}
 ${roomRate > 0 ? `<span class="energy-chip${roomRate >= 6 ? ' hot' : ''}" title="Rumspuls (skrivaktivitet senaste minuten)">${icon('activity', 12)} ${roomRate}/m</span>` : ''}
 <div class="people" aria-label="${list.length} deltagare">${shown
-    .map(
-     p =>
-      `<button class="avatar${p.cid === this.me.cid ? ' me' : ''}${this.following === p.cid ? ' following' : ''}" style="--c:${anonView ? '#64748b' : p.color}" data-cid="${p.cid}" title="${esc(anonView ? 'Anonym' : p.name)}${p.role === 'admin' ? ' (facilitator)' : ''}${p.cid === this.me.cid ? ' – du' : ' – klicka för att följa'}" aria-label="${esc(anonView ? 'Anonym' : p.name)}">${
-       !anonView && p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : initials(anonView ? '?' : p.name)
-      }${p.role === 'admin' ? `<i aria-hidden="true">${icon('starFilled', 8)}</i>` : ''}</button>`
-    )
+    .map(p => {
+     const safeColor = anonView ? '#64748b' : sanitizeCssColor(p.color, '#64748b');
+     const safeAvatar = !anonView ? sanitizeImageUrl(p.avatar) : '';
+     const label = anonView ? 'Anonym' : p.name;
+     return `<button class="avatar${p.cid === this.me.cid ? ' me' : ''}${this.following === p.cid ? ' following' : ''}" style="--c:${esc(safeColor)}" data-cid="${esc(p.cid)}" title="${esc(label)}${p.role === 'admin' ? ' (facilitator)' : ''}${p.cid === this.me.cid ? ' – du' : ' – klicka för att följa'}" aria-label="${esc(label)}">${
+      safeAvatar ? `<img src="${esc(safeAvatar)}" alt="">` : esc(initials(anonView ? '?' : p.name))
+     }${p.role === 'admin' ? `<i aria-hidden="true">${icon('starFilled', 8)}</i>` : ''}</button>`;
+    })
     .join('')}${list.length > shown.length ? `<span class="avatar more">+${list.length - shown.length}</span>` : ''}</div>
 <div class="actions"><span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-top="undo" aria-label="Ångra (Ctrl+Z)" title="Ångra (Ctrl+Z)" ${this.history.canUndo() ? '' : 'disabled'}>${icon('undo', 14)}</button><button type="button" class="suite-history-btn" data-top="redo" aria-label="Gör om (Ctrl+Y)" title="Gör om (Ctrl+Y)" ${this.history.canRedo() ? '' : 'disabled'}>${icon('redo', 14)}</button></span><button type="button" class="suite-save-btn icon-only" data-top="save" data-save-state="saved" aria-label="Sparat" title="Sparat">${icon('check', 14)}</button><button type="button" class="btn rail${this.lens !== 'normal' ? ' on' : ' icon-only'}" data-top="lens-menu" aria-label="Perspektivlins" title="Perspektivlinser (Normal, Värme, Resonans, Ägare)">${icon('eye', 15)}${this.lens !== 'normal' ? ` ${esc(lensLabels[this.lens] || this.lens)}` : ''}</button><button type="button" class="btn rail icon-only${anonView ? ' on' : ''}" data-top="anon-menu" aria-label="Anonymt läge" title="${anonView ? 'Anonymt läge aktivt – klicka för att ändra' : 'Anonymt läge (för skärm eller alla)'}">${icon('eyeOff', 15)}</button>${hasScatteredItems(this.doc, this.activeTabId) ? `<button class="btn rail icon-only" data-top="gather" aria-label="Fösa ihop objekt" title="Fösa ihop objekt i ordning">${icon('magnet', 15)}</button>` : ''}<button class="btn rail icon-only" data-top="search" aria-label="Sök och filtrera (Ctrl+F)" title="Sök och filtrera (Ctrl+F)">${icon('search', 15)}</button><button class="btn rail icon-only" data-top="prefs" aria-label="Personliga inställningar" title="Personliga inställningar (Enter, blur, tema)">${icon('sliders', 15)}</button><button class="btn rail icon-only" data-top="sound" aria-label="${soundOn ? 'Stäng av ljud' : 'Slå på ljud'}" title="${soundOn ? 'Ljud: på' : 'Ljud: av (opt-in)'}">${icon(soundOn ? 'volume2' : 'volumeX', 15)}</button><button class="btn rail icon-only" data-top="theme" aria-label="Tema: ${esc(themeDef.label)}" title="Tema: ${esc(themeDef.label)}">${icon(themeDef.ico || 'palette', 15)}</button><button class="btn rail icon-only" data-top="share" aria-label="Bjud in och dela" title="Bjud in och dela">${icon('share', 15)}</button>${this.isAdmin ? `<button class="btn rail icon-only" data-top="export" aria-label="Exportera rapport" title="Exportera rapport">${icon('download', 15)}</button><button class="btn primary" data-top="admin" aria-label="Facilitatorpanel">${icon('sliders', 15)} Facilitera</button>` : ''}</div>`;
    for (const btn of bar.querySelectorAll('[data-top]')) {

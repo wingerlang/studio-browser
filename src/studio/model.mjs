@@ -11,6 +11,30 @@ export function getVisiblePaneCount(layout) {
  return 1;
 }
 
+/**
+ * Kombinerar sparat lokalt visningsläge med serverdokument utan att dölja nyinlagda serverflikar.
+ * @param {Record<string, any>} doc
+ * @param {Record<string, any>} [saved]
+ */
+export function mergeStudioLocalView(doc, saved = {}) {
+ if (!doc || !saved || typeof saved !== 'object') return doc;
+ const validTabIds = new Set((doc.tabs || []).map(t => t.tabId));
+ const known = Array.isArray(saved.knownTabIds) ? new Set(saved.knownTabIds) : null;
+ const hasNewServerTabs = known ? (doc.tabs || []).some(t => !known.has(t.tabId)) : false;
+ const serverPanesHaveNewTab = known && Array.isArray(doc.panes) ? doc.panes.some(id => !known.has(id)) : false;
+ const preserveServerLayout = hasNewServerTabs || serverPanesHaveNewTab;
+ const panes = !preserveServerLayout && Array.isArray(saved.panes) && saved.panes.every(id => validTabIds.has(id)) ? saved.panes : doc.panes;
+ return {
+  ...doc,
+  layout: preserveServerLayout ? doc.layout : saved.layout || doc.layout,
+  splitRatio: saved.splitRatio || doc.splitRatio,
+  panes,
+  activePaneIndex: preserveServerLayout ? doc.activePaneIndex : typeof saved.activePaneIndex === 'number' ? saved.activePaneIndex : doc.activePaneIndex,
+  theme: saved.theme || doc.theme,
+  surface: saved.surface || doc.surface
+ };
+}
+
 export function createStudioState({
  id = `s_${Date.now().toString(36)}`,
  title = 'Concept | Space',

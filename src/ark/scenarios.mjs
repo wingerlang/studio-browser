@@ -261,7 +261,9 @@ export function projectArkState(doc, actor = null, options = {}) {
   }
 
   if (!hasScenarioModel) {
-   projectedSheets[sid] = {...sh, namedRanges: pubRanges};
+   const nextSheet = {...sh, namedRanges: pubRanges};
+   delete nextSheet.cellHistory;
+   projectedSheets[sid] = nextSheet;
    continue;
   }
 
@@ -277,11 +279,13 @@ export function projectArkState(doc, actor = null, options = {}) {
     raw: rawStr.startsWith('=') ? String(ev?.display ?? ev?.value ?? '') : rawStr
    };
   }
-  projectedSheets[sid] = {
+  const nextSheet = {
    ...sh,
    cells: nextCells,
    namedRanges: pubRanges
   };
+  delete nextSheet.cellHistory;
+  projectedSheets[sid] = nextSheet;
  }
 
  const activeVis = doc.activeScenarioId && publicScenarios[doc.activeScenarioId] ? doc.activeScenarioId : null;

@@ -63,6 +63,21 @@ export const SOURCE_MANIFEST = defineToolManifest({
    risk: 'destructive',
    params: {ruleId: 'string'}
   },
+  'rule.runAll': {
+   description: 'Kör alla aktiva kategoriseringsregler över befintliga objekt.',
+   risk: 'write',
+   params: {}
+  },
+  'connector.upsert': {
+   description: 'Lägg till eller uppdatera en extern källanslutning.',
+   risk: 'write',
+   params: {id: 'string?', connector: 'object?'}
+  },
+  'connector.delete': {
+   description: 'Ta bort en källanslutning.',
+   risk: 'destructive',
+   params: {connectorId: 'string'}
+  },
   'view.upsert': {
    description: 'Skapa eller uppdatera en namngiven vy med filter och layout.',
    risk: 'write',

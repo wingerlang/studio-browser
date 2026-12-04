@@ -1,6 +1,7 @@
 // Strukturerade sökbara & sorteringsbara tabeller för Concept | Ark.
 // Ren ESM utan DOM-beroenden så både webbläsare, server och tester kan dela exakt samma tabell-logik.
 
+import {remapSheetCellMetadata} from './cellSecurityShift.mjs';
 import {cellKey, parseCellKey, parseNumericInput, parseRangeRef, shiftFormulaReferences} from './formula.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -253,8 +254,10 @@ export function sortTableRowsInSheet(sheet, evaluatedCells, table, col, dir = 'a
   }
  }
 
+ const rowMap = new Map();
  sorted.forEach((snap, idx) => {
   const targetRow = startDataRow + idx;
+  rowMap.set(snap.oldRow, targetRow);
   const dRow = targetRow - snap.oldRow;
   for (const [cStr, entry] of Object.entries(snap.cols)) {
    if (!entry.cell) continue;
@@ -265,6 +268,11 @@ export function sortTableRowsInSheet(sheet, evaluatedCells, table, col, dir = 'a
    }
    sheet.cells[cellKey(c, targetRow)] = cellCopy;
   }
+ });
+
+ remapSheetCellMetadata(sheet, (col, row) => {
+  if (col < c1 || col > c2 || !rowMap.has(row)) return null;
+  return {col, row: rowMap.get(row)};
  });
 
  table.sortOriginOrder = sorted.map(s => s.origRow);
@@ -305,8 +313,10 @@ export function restoreTableSortOrderInSheet(sheet, table) {
  }
 
  const restored = [...rowSnapshots].sort((a, b) => a.origRow - b.origRow);
+ const rowMap = new Map();
  restored.forEach((snap, idx) => {
   const targetRow = startDataRow + idx;
+  rowMap.set(snap.oldRow, targetRow);
   const dRow = targetRow - snap.oldRow;
   for (const [cStr, cell] of Object.entries(snap.cols)) {
    const c = Number(cStr);
@@ -316,6 +326,11 @@ export function restoreTableSortOrderInSheet(sheet, table) {
    }
    sheet.cells[cellKey(c, targetRow)] = cellCopy;
   }
+ });
+
+ remapSheetCellMetadata(sheet, (col, row) => {
+  if (col < c1 || col > c2 || !rowMap.has(row)) return null;
+  return {col, row: rowMap.get(row)};
  });
 
  table.sortOriginOrder = null;

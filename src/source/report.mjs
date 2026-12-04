@@ -1,11 +1,6 @@
 // Export och läs-vyer för Concept | Source (Markdown, HTML och CSV).
 
-const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
-
-const csvCell = s => {
- const txt = String(s ?? '').replace(/\r?\n/g, ' ');
- return /[",;\n]/.test(txt) ? `"${txt.replace(/"/g, '""')}"` : txt;
-};
+import {escHtml, sanitizeCsvCell as csvCell} from '../core/sanitize.mjs';
 
 function objectFieldsSummary(o) {
  const f = o?.fields || {};

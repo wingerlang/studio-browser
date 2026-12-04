@@ -12,6 +12,10 @@ export function fnv1a32(input) {
 }
 
 /** Deterministisk 32-bitars mulberry32 PRNG. */
+/**
+ * Skapar deterministisk PRNG utifrån sträng- eller talfrö.
+ * @param {string | number} [seed]
+ */
 export function createPrng(seed = 'ark_seed') {
  let a = typeof seed === 'number' && Number.isFinite(seed) ? seed >>> 0 : fnv1a32(String(seed ?? 'ark_seed'));
  if (a === 0) a = 0x9e3779b9;

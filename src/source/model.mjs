@@ -2,6 +2,8 @@
 // kurering (inbox -> approved -> public-approved), deterministiska regler och vyer.
 // Ren ESM utan Node-beroenden så både server och webbläsare kan importera samma regler.
 
+import {sanitizeImageUrl, sanitizeUrl} from '../core/sanitize.mjs';
+
 export const SOURCE_OBJECT_KINDS = ['photo', 'card', 'event', 'kpi', 'person', 'note', 'file', 'org-node'];
 export const SOURCE_STATUSES = ['inbox', 'approved', 'archived', 'hidden'];
 export const SOURCE_VISIBILITIES = ['private', 'org', 'public-approved'];
@@ -54,12 +56,15 @@ function normalizeMedia(raw) {
   .slice(0, 12)
   .map(m => {
    if (!m || typeof m !== 'object') return null;
-   const url = typeof m.url === 'string' ? m.url.slice(0, 500) : m.blobId ? `/api/blobs/${m.blobId}` : '';
-   if (!url && !m.blobId) return null;
+   const blobId = isId(m.blobId) ? m.blobId : '';
+   const rawUrl = typeof m.url === 'string' ? sanitizeImageUrl(m.url) || sanitizeUrl(m.url) : '';
+   const url = rawUrl ? rawUrl.slice(0, 500) : blobId ? `/api/blobs/${blobId}` : '';
+   if (!url && !blobId) return null;
+   const rawThumb = typeof m.thumbUrl === 'string' ? sanitizeImageUrl(m.thumbUrl) || sanitizeUrl(m.thumbUrl) : '';
    return {
-    blobId: typeof m.blobId === 'string' ? m.blobId.slice(0, 80) : '',
+    blobId,
     url,
-    thumbUrl: typeof m.thumbUrl === 'string' ? m.thumbUrl.slice(0, 500) : url,
+    thumbUrl: rawThumb ? rawThumb.slice(0, 500) : url,
     mime: clampStr(m.mime, 80) || 'application/octet-stream',
     filename: clampStr(m.filename, 120),
     width: Number.isFinite(Number(m.width)) && Number(m.width) > 0 ? Math.round(Number(m.width)) : null,

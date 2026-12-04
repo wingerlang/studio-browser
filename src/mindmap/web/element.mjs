@@ -1,5 +1,6 @@
 // Webbkomponent <emergens-mindmap>: Concept | Mind — radiell/organisk/träd-mindmap med live-förflyttningar, färgpalett, instant redigering, pan/zoom, Facilitera & Rapport.
 
+import {escHtml} from '../../core/sanitize.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {
@@ -26,6 +27,7 @@ import {
  serializeRichEditable
 } from '../../suite/conceptChips.mjs';
 import {fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
+import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {
@@ -80,7 +82,7 @@ import {
 } from '../model.mjs';
 import {buildMindmapReport, mindmapToHtml, mindmapToMarkdown} from '../report.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 const LAYOUT_LABELS = {radial: 'Radiell', bilateral: 'Organisk', tree: 'Träd ↔', 'tree-v': 'Träd ↕', free: 'Fri'};
 const DETAIL_LABELS = {compact: 'Kompakt', rich: 'Detaljer', facilitator: 'Talarstöd'};
 
@@ -406,11 +408,19 @@ export class EmergensMindmap extends HTMLElement {
   globalThis.addEventListener('pointerdown', this._onGlobalPointerDown, true);
   this._detachMotionGuard?.();
   this._detachMotionGuard = attachPointerMotionGuard(this.wrapEl);
-  bindHistoryShortcuts(this.wrapEl, {
+  this._unbindHistory = bindHistoryShortcuts(this.wrapEl, {
    onUndo: () => this.undo(),
    onRedo: () => this.redo(),
    onSave: () => this.saveNow()
   });
+
+  if (!this.root.querySelector('[aria-live]')) {
+   const sr = document.createElement('div');
+   sr.setAttribute('aria-live', 'polite');
+   sr.setAttribute('role', 'status');
+   sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+   this.root.appendChild(sr);
+  }
   this.timerInterval = setInterval(() => this.updateTimerChip(), 1000);
 
   this.canvasEl.addEventListener('keydown', e => {
@@ -475,6 +485,8 @@ export class EmergensMindmap extends HTMLElement {
 
  disconnectedCallback() {
   clearActiveClipboardTool(this);
+  this._unbindHistory?.();
+  this._unbindHistory = null;
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
   this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
   this.removeEventListener('concept-command-action', this._onCommandAction);
@@ -514,7 +526,7 @@ export class EmergensMindmap extends HTMLElement {
   openMagicFinder({
    mountEl: this.root,
    targetTool: 'mindmap',
-   apiBase: `${this.server}/tools/live-studio`,
+   apiBase: resolveToolApiBase(this.server, this.getAttribute('api-base')),
    getSourceDocs: () => {
     const docs = [{tool: 'mindmap', roomId: this.roomId, title: this.doc.title, doc: this.doc}];
     this.dispatchEvent(new CustomEvent('studio-query-sources', {bubbles: true, composed: true, detail: {docs}}));

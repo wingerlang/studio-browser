@@ -1,15 +1,19 @@
+// @ts-nocheck — legacy DOM palette module (typed incrementally in follow-up waves)
 // Gemensam Ctrl+K kommandopalett & Magic Finder för hela Concept-sviten.
 // Hybrid-läge: vanlig sök visar snabbkommandon + Magic Finder; inledande `/` växlar till rena masterkommandon.
 
+import {escHtml} from '../core/sanitize.mjs';
 import {listEntityProviders, searchEntityProviders} from '../protocol/contract.mjs';
 import {normalizeBrandToolKey, suiteName, toolFullName} from './brand.mjs';
 import {COMMAND_COLLECT_EVENT, filterSubItems, foldSv, matchMasterCommands, parsePaletteInput, resolveAvailableCommands} from './commands.mjs';
 import {docToTransferItems} from './convert.mjs';
 import {openClipboardHistoryModal} from './clipboardHistory.mjs';
 import {openDocAboutModal, openDocRevisionsModal} from './docStats.mjs';
+import {resolveToolApiBase} from './hostAdapter.mjs';
 import {openShareQrModal, resolveShareInfo} from './share.mjs';
+import {trackOpenSuiteModal as trackGlobalModal} from './toolElementBase.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 const registeredHosts = new Map(); // hostEl -> getProvider
 const hostListenerCleanups = new Map(); // hostEl -> cleanupFn
@@ -29,6 +33,7 @@ export function trackOpenSuiteModal(backdropEl, isOpen = true) {
  if (!backdropEl) return;
  if (isOpen) openModalRegistry.add(backdropEl);
  else openModalRegistry.delete(backdropEl);
+ trackGlobalModal(backdropEl, isOpen);
 }
 
 /** Returnerar `true` när Ctrl+K-paletten eller en gemensam Concept-modal (/about, /revisions, media-viewer) är öppen. */
@@ -41,7 +46,7 @@ export function isSuiteModalOpen() {
   }
   if (set.size > 0) return true;
  }
- return Boolean(globalThis.document?.querySelector?.('.mf-backdrop, .suite-info-backdrop, .suite-mv-backdrop'));
+ return Boolean(globalThis.document?.querySelector?.('.mf-backdrop, .suite-info-backdrop, .suite-mv-backdrop, .suite-ai-backdrop'));
 }
 
 /** Returnerar `true` om en tangentbordshändelse kommer inifrån en gemensam palett eller svit-modal. */
@@ -49,7 +54,11 @@ export function isEventInsideSuiteModal(e) {
  if (isSuiteModalOpen()) return true;
  const path = typeof e?.composedPath === 'function' ? e.composedPath() : [e?.target];
  return path.some(
-  el => el?.classList?.contains?.('mf-backdrop') || el?.classList?.contains?.('suite-info-backdrop') || el?.classList?.contains?.('suite-mv-backdrop')
+  el =>
+   el?.classList?.contains?.('mf-backdrop') ||
+   el?.classList?.contains?.('suite-info-backdrop') ||
+   el?.classList?.contains?.('suite-mv-backdrop') ||
+   el?.classList?.contains?.('suite-ai-backdrop')
  );
 }
 
@@ -254,7 +263,7 @@ export function collectCommandContext(hostEl, overrides = {}) {
  const extraCommands = [...(Array.isArray(overrides.extraCommands) ? overrides.extraCommands : [])];
 
  const serverStr = getServer();
- const isC3Host = serverStr.includes('/tools/live-studio') || Boolean(globalThis.location?.pathname?.includes('/tools/live-studio'));
+ const isC3Host = Boolean(resolveToolApiBase(serverStr)) && Boolean(overrides.adapter || provider.adapter || hostEl?.getAttribute?.('api-base'));
 
  const ctx = {
   hostEl,
@@ -611,10 +620,10 @@ export function collectCommandContext(hostEl, overrides = {}) {
  * Öppnar den gemensamma Ctrl+K-kommandopaletten & Magic Finder i angiven container.
  */
 export function openCommandPalette({
- mountEl,
+ mountEl = null,
  hostEl = null,
  targetTool = 'whiteboard',
- apiBase = '/tools/live-studio',
+ apiBase = '',
  unlockedTools = null,
  getSourceDocs = () => [],
  onInsert = async () => {},

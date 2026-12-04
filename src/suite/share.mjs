@@ -1,8 +1,9 @@
 // Delad QR-, länk- och rumskods-hjälpare för hela Studio-sviten (Board, Pulse, Mindmap, Deck, Notes, Studio).
 
+import {escHtml} from '../core/sanitize.mjs';
 import {qrSvg} from '../qr/qr.mjs';
-
-const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {getHostAdapter} from './hostAdapter.mjs';
+import {trackOpenSuiteModal} from './toolElementBase.mjs';
 
 const TOOL_PATHS = {
  whiteboard: 'b',
@@ -28,10 +29,11 @@ export function resolveShareInfo({roomId = '', tool = 'whiteboard', server = '',
 
  let joinUrl = explicitUrl;
  if (!joinUrl && cleanRoomId) {
-  if (srv.includes('/tools/live-studio') || (origin && globalThis.location?.pathname?.includes('/tools/live-studio'))) {
-   const base = srv.startsWith('http') ? srv : `${origin}${srv || '/tools/live-studio'}`;
-   joinUrl = `${base.replace(/\/+$/, '')}/rooms/${encodeURIComponent(cleanRoomId)}${tool === 'pulse' ? '?view=participant' : ''}`;
-  } else {
+  const adapter = getHostAdapter();
+  if (typeof adapter.shareUrlBuilder === 'function') {
+   joinUrl = String(adapter.shareUrlBuilder({roomId: cleanRoomId, tool, server: srv}) || '');
+  }
+  if (!joinUrl) {
    const seg = TOOL_PATHS[tool] || 'b';
    const base = srv.startsWith('http') ? srv : `${origin}${srv}`;
    joinUrl = `${base.replace(/\/+$/, '')}/${seg}/${encodeURIComponent(cleanRoomId)}`;
@@ -44,10 +46,7 @@ export function resolveShareInfo({roomId = '', tool = 'whiteboard', server = '',
 }
 
 function registerQrModalOpen(el, open) {
- if (!el) return;
- if (!globalThis.__conceptOpenSuiteModals) globalThis.__conceptOpenSuiteModals = new Set();
- if (open) globalThis.__conceptOpenSuiteModals.add(el);
- else globalThis.__conceptOpenSuiteModals.delete(el);
+ trackOpenSuiteModal(el, open);
 }
 
 /**
@@ -85,7 +84,10 @@ export function renderUnifiedQrCardHtml({joinUrl = '', code = '', label = '', ho
 /**
  * Öppnar en enhetlig, alltid kvadratisk och temaanpassad QR-modal med länk, rumskod och helskärmsvisning.
  */
-export function openShareQrModal(container, {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', onPresent, onCopied} = {}) {
+export function openShareQrModal(
+ container,
+ {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', onPresent = undefined, onCopied = undefined} = {}
+) {
  if (!container) return () => {};
  const doc = container.ownerDocument || globalThis.document;
  if (!doc) return () => {};

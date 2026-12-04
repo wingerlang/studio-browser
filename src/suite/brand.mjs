@@ -49,18 +49,20 @@ export const DEFAULT_SUITE_BRAND = Object.freeze({
   studio: Object.freeze({
    name: 'Space',
    tagline: 'Master-arbetsyta med flikar, dynamisk split-screen, dra-för-att-dela och samlad rapport.'
-  }),
-  cloud_media: Object.freeze({
-   name: 'Cloud & Memory',
-   tagline: 'Kontorets delade AW-bilder, minnesarkiv, album och taggning av kollegor.'
-  }),
-  lunch: Object.freeze({
-   name: 'Lunch',
-   tagline: 'Hitta lunchställen nära kontoret, filtrera menyer och föreslå gemensam matbeställning.'
   })
  })
 });
 
+/**
+ * @returns {{
+ *  suite: string,
+ *  separator: string,
+ *  workspace: string,
+ *  workspaceShort: string,
+ *  finder: string,
+ *  tools: Record<string, { name?: string, tagline?: string }>
+ * }}
+ */
 function cloneDefaultBrand() {
  return {
   suite: DEFAULT_SUITE_BRAND.suite,
@@ -142,6 +144,22 @@ export function configureSuiteBrand(overrides = {}) {
   SUITE_BRAND.workspace = `${SUITE_BRAND.suite}${SUITE_BRAND.separator}${spaceName}`;
  }
  return SUITE_BRAND;
+}
+
+/**
+ * Registrerar ett värdspecifikt verktyg eller tillägg i svitens varumärkesregister.
+ * @param {string} rawKey
+ * @param {{ name?: string, tagline?: string }} [entry]
+ */
+export function registerSuiteBrandTool(rawKey, entry = {}) {
+ const key = normalizeBrandToolKey(rawKey);
+ if (!key || !entry || typeof entry !== 'object') return null;
+ SUITE_BRAND.tools[key] = {
+  ...(SUITE_BRAND.tools[key] ?? {}),
+  ...(typeof entry.name === 'string' && entry.name.trim() ? {name: entry.name.trim()} : {}),
+  ...(typeof entry.tagline === 'string' ? {tagline: entry.tagline} : {})
+ };
+ return SUITE_BRAND.tools[key];
 }
 
 export function resetSuiteBrand() {

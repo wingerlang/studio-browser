@@ -99,6 +99,7 @@ function buildWidgetSlashSuggestions(mode, rawQuery) {
  const lowQ = q.toLowerCase();
 
  if (mode === '/timer') {
+  /** @type {Array<Record<string, any>>} */
   const items = [];
   if (q) {
    const parsed = parseTimerSpec(q);
@@ -151,6 +152,7 @@ function buildWidgetSlashSuggestions(mode, rawQuery) {
  }
 
  if (mode === '/poll') {
+  /** @type {Array<Record<string, any>>} */
   const items = [];
   if (q) {
    let opts = q
@@ -192,6 +194,7 @@ function buildWidgetSlashSuggestions(mode, rawQuery) {
  }
 
  if (mode === '/countdown') {
+  /** @type {Array<Record<string, any>>} */
   const items = [];
   if (q) {
    const parsed = parseCountdownSpec(q);
@@ -256,6 +259,7 @@ function buildWidgetSlashSuggestions(mode, rawQuery) {
  }
 
  if (mode === '/qr') {
+  /** @type {Array<Record<string, any>>} */
   const items = [];
   if (q) {
    const parts = q.split(/\s+/);
@@ -600,6 +604,7 @@ function replaceTextNodeRangeWithChip({textNode, start, end, chipEl, shadowRoot}
 function buildFormulaSuggestions(cat) {
  const constants = (cat?.constants || []).filter(c => c && !c.builtin);
  const numericConsts = constants.filter(c => Number.isFinite(Number(c.value)));
+ /** @type {Array<Record<string, any>>} */
  const items = [
   {
    kind: 'formula',

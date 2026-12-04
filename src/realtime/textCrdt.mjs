@@ -22,9 +22,25 @@ function compareId(a, b) {
 export function createCrdtText({clientId = 'c_' + Math.random().toString(36).slice(2, 8), initialText = ''} = {}) {
  const items = []; // [{id: [client, clock], originLeft, originRight, char, deleted}]
  const byKey = new Map(); // idKey -> item
+ /** @type {Map<string, number>} */
+ let indexByKey = new Map(); // idKey -> array index i items
+ let indexDirty = false;
  const pending = []; // out-of-order ops väntande på origin
  const maxClockByClient = new Map(); // client -> highest integrated clock
  let localClock = 0;
+
+ function markIndexDirty() {
+  indexDirty = true;
+ }
+
+ function rebuildIndexIfDirty() {
+  if (!indexDirty) return;
+  indexByKey = new Map();
+  for (let i = 0; i < items.length; i += 1) {
+   indexByKey.set(idKey(items[i].id), i);
+  }
+  indexDirty = false;
+ }
 
  function recordClock(id) {
   if (!id) return;
@@ -34,10 +50,18 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
 
  function indexOfId(id) {
   if (!id) return -1;
-  const k = idKey(id);
-  const target = byKey.get(k);
-  if (!target) return -1;
-  return items.indexOf(target);
+  rebuildIndexIfDirty();
+  const idx = indexByKey.get(idKey(id));
+  return idx !== undefined ? idx : -1;
+ }
+
+ function countVisibleBefore(limit) {
+  const capped = Math.max(0, Math.min(items.length, limit));
+  let count = 0;
+  for (let i = 0; i < capped; i += 1) {
+   if (!items[i].deleted) count += 1;
+  }
+  return count;
  }
 
  function visibleItems() {
@@ -84,8 +108,10 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
   };
   items.splice(dest, 0, node);
   byKey.set(k, node);
+  if (dest === items.length - 1 && !indexDirty) indexByKey.set(k, dest);
+  else markIndexDirty();
   recordClock(node.id);
-  return {ok: true, dup: false, insertVisibleIndex: items.slice(0, dest).filter(it => !it.deleted).length};
+  return {ok: true, dup: false, insertVisibleIndex: countVisibleBefore(dest)};
  }
 
  function integrateDelete(op) {
@@ -93,7 +119,7 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
   const node = byKey.get(k);
   if (!node) return {ok: false, wait: true};
   if (node.deleted) return {ok: true, dup: true};
-  const visIdx = items.slice(0, items.indexOf(node)).filter(it => !it.deleted).length;
+  const visIdx = countVisibleBefore(indexOfId(node.id));
   node.deleted = true;
   return {ok: true, dup: false, deleteVisibleIndex: visIdx};
  }
@@ -133,6 +159,7 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
    };
    items.push(node);
    byKey.set(idKey(id), node);
+   indexByKey.set(idKey(id), items.length - 1);
    recordClock(id);
    prevId = id;
   }
@@ -246,8 +273,7 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
    const idx = indexOfId(anchor.leftId);
    if (idx >= 0) {
     // Räkna synliga element t.o.m. leftId (om leftId raderats hittas synlig position strax före dess plats)
-    const count = items.slice(0, idx + 1).filter(it => !it.deleted).length;
-    return count;
+    return countVisibleBefore(idx + 1);
    }
   }
   if (anchor.rightId && anchor.leftId === null) return 0;
@@ -288,6 +314,34 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
   return ops;
  }
 
+ /**
+  * Tar bort tombstone-poster (raderade tecken) som inte längre refereras som
+  * `originLeft` eller `originRight` av någon kvarvarande post i dokumentet.
+  */
+ function compactTombstones() {
+  const referenced = new Set();
+  for (const it of items) {
+   if (it.originLeft) referenced.add(idKey(it.originLeft));
+   if (it.originRight) referenced.add(idKey(it.originRight));
+  }
+  let removed = 0;
+  let writeIdx = 0;
+  for (let i = 0; i < items.length; i += 1) {
+   const it = items[i];
+   const k = idKey(it.id);
+   if (it.deleted && !referenced.has(k)) {
+    byKey.delete(k);
+    removed += 1;
+   } else {
+    items[writeIdx] = it;
+    writeIdx += 1;
+   }
+  }
+  items.length = writeIdx;
+  if (removed > 0) markIndexDirty();
+  return {removed, remaining: items.length};
+ }
+
  return {
   clientId,
   seedFromText,
@@ -295,6 +349,7 @@ export function createCrdtText({clientId = 'c_' + Math.random().toString(36).sli
   deleteAt,
   applyDiff,
   applyUpdate,
+  compactTombstones,
   captureCaretAnchor,
   resolveCaretAnchor,
   toString,

@@ -1,22 +1,13 @@
 // Rapportgenerator för Mindmap: strukturerad trädlista, Markdown, HTML och Mermaid.
 
+import {escHtml} from '../core/sanitize.mjs';
+import {buildStandardReport, buildWidgetCtx} from '../protocol/reportBase.mjs';
 import {renderLiveWidgetsToPlainText} from '../suite/liveWidgets.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
-
-function buildMindmapWidgetCtx(state) {
- const roomTimer = state?.timer || state?.settings?.timer || null;
- return {
-  doc: state,
-  widgets: state?.liveWidgets && typeof state.liveWidgets === 'object' ? state.liveWidgets : {},
-  ...(roomTimer
-   ? {getRoomTimer: id => (id === 'room' ? {running: true, durationMs: roomTimer.durationMs ?? roomTimer.duration ?? 0, ...roomTimer} : null)}
-   : {})
- };
-}
+const esc = escHtml;
 
 export function buildMindmapReport(state) {
- const wctx = buildMindmapWidgetCtx(state);
+ const wctx = buildWidgetCtx(state);
  const plain = v => renderLiveWidgetsToPlainText(v, wctx);
  const nodes = state.nodes ?? {};
  const children = new Map();
@@ -29,9 +20,12 @@ export function buildMindmapReport(state) {
  for (const list of children.values()) list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
  const lines = [];
+ const visited = new Set();
  const walk = (id, depth) => {
+  if (!id || visited.has(id) || depth > 200) return;
   const n = nodes[id];
   if (!n) return;
+  visited.add(id);
   const votes = n.votes?.length ? ` (${n.votes.length} ⭐)` : '';
   lines.push(`${'  '.repeat(depth)}- ${plain(n.text)}${votes}`);
   for (const kid of children.get(id) ?? []) walk(kid.id, depth + 1);
@@ -40,19 +34,19 @@ export function buildMindmapReport(state) {
 
  const markdown = lines.join('\n');
  const itemCount = Math.max(0, Object.keys(nodes).length - 1);
- return {
+ return buildStandardReport({
   kind: 'mindmap',
   id: state.id,
   title: plain(state.title || 'Tankekarta'),
   itemCount,
   summary: `${itemCount} grenar runt ”${plain(nodes[state.rootId]?.text ?? 'Kärna')}”`,
   markdown,
-  mermaid: mindmapToMermaid(state)
- };
+  extra: {mermaid: mindmapToMermaid(state)}
+ });
 }
 
 export function mindmapToMermaid(state) {
- const wctx = buildMindmapWidgetCtx(state);
+ const wctx = buildWidgetCtx(state);
  const plain = v => renderLiveWidgetsToPlainText(v, wctx);
  const nodes = state.nodes ?? {};
  const lines = ['mindmap'];
@@ -63,9 +57,13 @@ export function mindmapToMermaid(state) {
   list.push(n);
   children.set(n.parentId, list);
  }
+ for (const list of children.values()) list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+ const visited = new Set();
  const walk = (id, depth) => {
+  if (!id || visited.has(id) || depth > 200) return;
   const n = nodes[id];
   if (!n) return;
+  visited.add(id);
   const label = plain(n.text).replace(/[()[\]]/g, '');
   lines.push(`${'  '.repeat(depth + 1)}${id === state.rootId ? `root((${label}))` : label}`);
   for (const kid of children.get(id) ?? []) walk(kid.id, depth + 1);

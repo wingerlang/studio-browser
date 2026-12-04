@@ -1,6 +1,9 @@
+// @ts-nocheck — legacy DOM searchBar module (typed incrementally in follow-up waves)
 // Delad anpassad Ctrl/Cmd+F sök- och filterlist för alla Studio-verktyg.
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {escHtml} from '../core/sanitize.mjs';
+
+const esc = escHtml;
 
 /**
  * Avgör om ett objekt matchar aktivt sök- och filtertillstånd.

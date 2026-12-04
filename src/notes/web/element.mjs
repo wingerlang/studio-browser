@@ -2,6 +2,7 @@
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {createCrdtText} from '../../realtime/textCrdt.mjs';
+import {getHostAdapter, resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {
  bindConceptChipInteractions,
  convertTokenToPlainText,
@@ -447,7 +448,7 @@ export class EmergensNotes extends HTMLElement {
  }
 
  get apiBase() {
-  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
+  return resolveToolApiBase(this.server, this.getAttribute('api-base'));
  }
 
  get roomId() {
@@ -500,11 +501,18 @@ export class EmergensNotes extends HTMLElement {
    });
    this.history = createHistoryStack(50);
    this.saveState = 'saved';
-   bindHistoryShortcuts(this.shell, {
+   this._unbindHistory = bindHistoryShortcuts(this.shell, {
     onUndo: () => this.undo(),
     onRedo: () => this.redo(),
     onSave: () => this.saveNow()
    });
+   if (!this.root.querySelector('[aria-live]')) {
+    const sr = document.createElement('div');
+    sr.setAttribute('aria-live', 'polite');
+    sr.setAttribute('role', 'status');
+    sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+    this.root.appendChild(sr);
+   }
    this._searchCtrl = createSuiteSearchController({
     mountEl: this.root,
     placeholder: 'Sök kort, block, checklistor, tabeller…',
@@ -627,6 +635,8 @@ export class EmergensNotes extends HTMLElement {
 
  disconnectedCallback() {
   clearActiveClipboardTool(this);
+  this._unbindHistory?.();
+  this._unbindHistory = null;
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
   this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
   this.removeEventListener('concept-command-action', this._onCommandAction);
@@ -2193,7 +2203,7 @@ export class EmergensNotes extends HTMLElement {
 
  async refreshDataSource(pageId, block) {
   const cfg = block.sourceConfig || {};
-  const sourceType = cfg.sourceType || 'c3_users';
+  const sourceType = cfg.sourceType || getHostAdapter().usersSourceKey || 'users';
   try {
    const qs = cfg.roomId ? `?room=${encodeURIComponent(cfg.roomId)}` : '';
    const res = await fetch(`${this.apiBase}/api/data-sources/${encodeURIComponent(sourceType)}${qs}`, {
@@ -2750,11 +2760,11 @@ export class EmergensNotes extends HTMLElement {
       b.kind === 'data_source'
        ? `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
-       <span class="n-ds-badge">⚡ Live Datakälla: ${escHtml(safeCell(b.sourceConfig?.label || b.sourceConfig?.sourceType || 'C3'))}</span>
+       <span class="n-ds-badge">⚡ Live Datakälla: ${escHtml(safeCell(b.sourceConfig?.label || b.sourceConfig?.sourceType || 'Datakälla'))}</span>
        <div style="display:flex;gap:6px">
         <select data-ds-type="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" style="background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:3px 6px">
-         <option value="c3_users" ${b.sourceConfig?.sourceType === 'c3_users' ? 'selected' : ''}>C3 Kollegor</option>
-         <option value="c3_rooms" ${b.sourceConfig?.sourceType === 'c3_rooms' ? 'selected' : ''}>${escHtml(suiteName())}-rum</option>
+         <option value="users" ${b.sourceConfig?.sourceType === 'users' || b.sourceConfig?.sourceType === 'c3_users' ? 'selected' : ''}>Kollegor</option>
+         <option value="rooms" ${b.sourceConfig?.sourceType === 'rooms' || b.sourceConfig?.sourceType === 'c3_rooms' ? 'selected' : ''}>${escHtml(suiteName())}-rum</option>
          <option value="m365_groups" ${b.sourceConfig?.sourceType === 'm365_groups' ? 'selected' : ''}>Microsoft 365-grupper</option>
          <option value="pulse_top" ${b.sourceConfig?.sourceType === 'pulse_top' ? 'selected' : ''}>Pulse Topp-ord</option>
         </select>

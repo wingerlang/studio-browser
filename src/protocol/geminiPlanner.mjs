@@ -10,8 +10,7 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const GEMINI_MODEL_PRESETS = [
  {id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Snabb)'},
  {id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Djupare design)'},
- {id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash'},
- {id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash'}
+ {id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash'}
 ];
 
 export const DECK_AI_PRESETS = [
@@ -20,7 +19,7 @@ export const DECK_AI_PRESETS = [
   label: '✦ Concepts datamodell (4 kort)',
   description: 'Bygger en pedagogisk slide med 4 visuella kort som förklarar Node, RefNode, Zero-Leak och Single Execution Plane.',
   prompt:
-   'Designa en pedagogisk, luftig och visuell slide om hur Concepts datamodell fungerar. Använd layout "title", tydlig rubrik + underrubrik, accent "#38bdf8", tom body, och 4 välplacerade fria kort (freeBlocks i 2x2-rutnät, bg "#0f172a"/"#142138", tydliga färger och korta exempel): (1) 01 · Konceptet är objektet (OfficeEvent/Node med Deck, Ark, Board & Notes som linser), (2) 02 · Länka, kopiera inte (RefNode, @konst.*, @stream.* och fryst snapshot), (3) 03 · Zero-Leak ner till atom (invisible/redacted, DENY vinner alltid, formel-taint & Audience View), (4) 04 · En motor: UI = CLI = AI (samma op.batch med 1-klicks Ctrl+Z). Skriv även korta, naturliga talaranteckningar.'
+   'Designa en pedagogisk, luftig och visuell slide om hur Concepts datamodell fungerar. Använd layout "title", tydlig rubrik + underrubrik, accent "#38bdf8", tom body, och 4 välplacerade fria kort (freeBlocks i 2x2-rutnät, bg "#0f172a"/"#142138", tydliga färger och korta exempel): (1) 01 · Konceptet är objektet (Node med Deck, Ark, Board & Notes som linser), (2) 02 · Länka, kopiera inte (RefNode, @konst.*, @stream.* och fryst snapshot), (3) 03 · Zero-Leak ner till atom (invisible/redacted, DENY vinner alltid, formel-taint & Audience View), (4) 04 · En motor: UI = CLI = AI (samma op.batch med 1-klicks Ctrl+Z). Skriv även korta, naturliga talaranteckningar.'
  },
  {
   id: 'polish-active',
@@ -117,11 +116,14 @@ function summarizeCatalogSnippet(catalog = {}) {
  return lines.join('\n');
 }
 
-/** Bygger systeminstruktion och användarprompt för Gemini + Concept ToolManifest. */
+/**
+ * Bygger systeminstruktion och användarprompt för Gemini + Concept ToolManifest.
+ * @param {{ tool?: string, doc?: Record<string, any>, prompt?: string, focusId?: string | null, contextSummary?: { markdown?: string } | null, schema?: { tool?: string, ops?: Record<string, any> } | null, catalog?: Record<string, unknown>, repairError?: string, previousRaw?: string }} [opts]
+ */
 export function buildConceptAiMessages({
- tool,
- doc,
- prompt,
+ tool = '',
+ doc = {},
+ prompt = '',
  focusId = null,
  contextSummary = null,
  schema = null,
@@ -174,7 +176,7 @@ VIKTIGT:
  const catalogSnippet = summarizeCatalogSnippet(catalog);
  const summaryMd = contextSummary?.markdown || JSON.stringify(doc, null, 2).slice(0, 4000);
  const repairSection = repairError
-  ? `\n\nFÖREGÅENDE FÖRSLAG MISSSLKADES VID TORRKÖRNING (dryRun):\nFel: ${repairError}\nFöregående JSON: ${String(previousRaw || '').slice(0, 2000)}\nRätta operationerna så att alla fält och ID:n validerar rent.`
+  ? `\n\nFÖREGÅENDE FÖRSLAG MISSLYCKADES VID TORRKÖRNING (dryRun):\nFel: ${repairError}\nFöregående JSON: ${String(previousRaw || '').slice(0, 2000)}\nRätta operationerna så att alla fält och ID:n validerar rent.`
   : '';
 
  const userPrompt = `DOKUMENTKONTEXT:
@@ -207,14 +209,17 @@ function mapGeminiHttpError(status, bodyObj = null) {
  return new Error(`Gemini-anropet misslyckades (HTTP ${status}).`);
 }
 
-/** Anropar Google Gemini generateContent direkt via HTTP med nyckel i header (aldrig i URL). */
+/**
+ * Anropar Google Gemini generateContent direkt via HTTP med nyckel i header (aldrig i URL).
+ * @param {{ apiKey?: string, model?: string, systemInstruction?: string, userPrompt?: string, fetcher?: typeof globalThis.fetch, signal?: AbortSignal, temperature?: number, maxOutputTokens?: number, baseUrl?: string }} [opts]
+ */
 export async function callGeminiGenerateContent({
- apiKey,
+ apiKey = '',
  model = DEFAULT_GEMINI_MODEL,
- systemInstruction,
- userPrompt,
+ systemInstruction = '',
+ userPrompt = '',
  fetcher = globalThis.fetch,
- signal,
+ signal = undefined,
  temperature = 0.35,
  maxOutputTokens = 4096,
  baseUrl = 'https://generativelanguage.googleapis.com/v1beta'
@@ -272,7 +277,10 @@ export async function callGeminiGenerateContent({
  };
 }
 
-/** Skapar en customPlanner för planConceptPrompt som kör Gemini + automatisk dry-run-reparation. */
+/**
+ * Skapar en customPlanner för planConceptPrompt som kör Gemini + automatisk dry-run-reparation.
+ * @param {{ apiKey?: string, model?: string, transport?: ((opts: Record<string, unknown>) => Promise<unknown>) | null, fetcher?: typeof globalThis.fetch, maxRepairAttempts?: number, temperature?: number, maxOutputTokens?: number, baseUrl?: string }} [opts]
+ */
 export function createGeminiConceptPlanner({
  apiKey = '',
  model = DEFAULT_GEMINI_MODEL,
@@ -281,8 +289,9 @@ export function createGeminiConceptPlanner({
  maxRepairAttempts = 1,
  temperature = 0.35,
  maxOutputTokens = 4096,
- baseUrl
+ baseUrl = undefined
 } = {}) {
+ /** @param {{ tool?: string, doc?: Record<string, any>, prompt?: string, focusId?: string | null, contextSummary?: { markdown?: string } | null, schema?: { tool?: string, ops?: Record<string, any> } | null, catalog?: Record<string, unknown>, actor?: Record<string, unknown> | null }} ctx */
  return async function geminiCustomPlanner({tool, doc, prompt, focusId, contextSummary, schema, catalog, actor}) {
   const manifest = getToolManifest(tool);
   if (!manifest) return {ok: false, error: `Okänt verktyg: ${tool}`};
@@ -322,7 +331,7 @@ export function createGeminiConceptPlanner({
         baseUrl
        });
 
-   const rawText = typeof reply === 'string' ? reply : String(reply?.text ?? '');
+   const rawText = typeof reply === 'string' ? reply : String(/** @type {Record<string, any>} */ (reply)?.text ?? '');
    previousRaw = rawText;
 
    let parsed;
@@ -340,7 +349,7 @@ export function createGeminiConceptPlanner({
      ok: true,
      summary: parsed.summary,
      explanation: parsed.explanation,
-     model: (typeof reply === 'object' && reply?.model) || chosenModel,
+     model: (reply && typeof reply === 'object' && /** @type {Record<string, any>} */ (reply).model) || chosenModel,
      ops: parsed.ops
     };
    }
@@ -355,11 +364,14 @@ export function createGeminiConceptPlanner({
  };
 }
 
-/** Hög-nivåhjälpare som kör Gemini + dryRunBatch + riskbedömning för valfritt Concept-dokument. */
+/**
+ * Hög-nivåhjälpare som kör Gemini + dryRunBatch + riskbedömning för valfritt Concept-dokument.
+ * @param {{ tool?: string, doc?: Record<string, any>, prompt?: string, focusId?: string | null, catalog?: Record<string, unknown>, actor?: Record<string, unknown> | null, apiKey?: string, model?: string, transport?: ((opts: Record<string, unknown>) => Promise<unknown>) | null, fetcher?: typeof globalThis.fetch, maxRepairAttempts?: number, temperature?: number, maxOutputTokens?: number, baseUrl?: string }} [opts]
+ */
 export async function planConceptWithGemini({
- tool,
- doc,
- prompt,
+ tool = '',
+ doc = {},
+ prompt = '',
  focusId = null,
  catalog = {},
  actor = null,
@@ -370,7 +382,7 @@ export async function planConceptWithGemini({
  maxRepairAttempts = 1,
  temperature = 0.35,
  maxOutputTokens = 4096,
- baseUrl
+ baseUrl = undefined
 } = {}) {
  return planConceptPrompt({
   tool,

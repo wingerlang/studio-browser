@@ -36,11 +36,12 @@ export function defineToolManifest({tool, version = 1, label = tool, summary = '
   };
  }
 
+ const enforceDeclared = Object.keys(normalizedOps).length > 0;
  const maxRisk = (opsList = []) => {
   let peak = 'read';
   for (const op of opsList) {
    const spec = normalizedOps[op?.type];
-   const r = spec?.risk || 'write';
+   const r = spec?.risk || (enforceDeclared ? 'destructive' : 'write');
    if (RISK_LEVELS[r] > RISK_LEVELS[peak]) peak = r;
   }
   return peak;
@@ -49,6 +50,9 @@ export function defineToolManifest({tool, version = 1, label = tool, summary = '
  const validate = (doc, op, actor = {id: 'dry', name: 'DryRun', role: 'admin'}) => {
   if (!op || typeof op !== 'object' || typeof op.type !== 'string' || !op.type) {
    return {ok: false, error: 'Operationen saknar giltig type.'};
+  }
+  if (enforceDeclared && !Object.prototype.hasOwnProperty.call(normalizedOps, op.type)) {
+   return {ok: false, error: `Odeklarerad operation "${op.type}" för "${tool}".`};
   }
   if (typeof apply !== 'function') return {ok: false, error: `Verktyget "${tool}" saknar reducer.`};
   const snapshot = doc ? structuredClone(doc) : doc;

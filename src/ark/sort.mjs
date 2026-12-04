@@ -1,6 +1,7 @@
 // Sorteringsmotor för Concept | Ark: 3-lägessortering (stigande / fallande / återgå till normal),
 // stöd för att sortera rader eller kolumner, samt detektering av intilliggande data.
 
+import {remapSheetCellMetadata} from './cellSecurityShift.mjs';
 import {cellKey, colIndexToLabel, parseCellKey, parseNumericInput, shiftFormulaReferences} from './formula.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -157,8 +158,10 @@ function restoreRowSort(sheet, state) {
  }
 
  const restored = [...entriesBySlot].sort((a, b) => a.origSlot - b.origSlot);
+ const rowMap = new Map();
  restored.forEach((snap, idx) => {
   const targetRow = slots[idx];
+  rowMap.set(snap.oldRow, targetRow);
   const dRow = targetRow - snap.oldRow;
   for (const [cStr, cell] of Object.entries(snap.cols)) {
    const c = Number(cStr);
@@ -171,6 +174,12 @@ function restoreRowSort(sheet, state) {
   if (!isColOnly && snap.rowHeight) {
    sheet.rowHeights = {...(sheet.rowHeights || {}), [String(targetRow)]: snap.rowHeight};
   }
+ });
+
+ remapSheetCellMetadata(sheet, (col, row) => {
+  if (!rowMap.has(row)) return null;
+  if (isColOnly && (col < cStart || col > cEnd)) return null;
+  return {col, row: rowMap.get(row)};
  });
 
  sheet.sortState = null;
@@ -213,8 +222,10 @@ function restoreColSort(sheet, state) {
  }
 
  const restored = [...entriesBySlot].sort((a, b) => a.origSlot - b.origSlot);
+ const colMap = new Map();
  restored.forEach((snap, idx) => {
   const targetCol = slots[idx];
+  colMap.set(snap.oldCol, targetCol);
   const dCol = targetCol - snap.oldCol;
   for (const [rStr, cell] of Object.entries(snap.rows)) {
    const r = Number(rStr);
@@ -231,6 +242,12 @@ function restoreColSort(sheet, state) {
    }
    sheet.columns[String(targetCol)] = meta;
   }
+ });
+
+ remapSheetCellMetadata(sheet, (col, row) => {
+  if (!colMap.has(col)) return null;
+  if (isRowOnly && (row < rStart || row > rEnd)) return null;
+  return {col: colMap.get(col), row};
  });
 
  sheet.sortState = null;
@@ -313,8 +330,10 @@ function sortRowsAxis(sheet, evaluatedCells, op) {
   }
  }
 
+ const rowMap = new Map();
  sorted.forEach((snap, idx) => {
   const targetRow = slots[idx];
+  rowMap.set(snap.oldRow, targetRow);
   const dRow = targetRow - snap.oldRow;
   for (const [cStr, cell] of Object.entries(snap.cols)) {
    const c = Number(cStr);
@@ -327,6 +346,12 @@ function sortRowsAxis(sheet, evaluatedCells, op) {
   if (scope === 'rows' && snap.rowHeight) {
    sheet.rowHeights = {...(sheet.rowHeights || {}), [String(targetRow)]: snap.rowHeight};
   }
+ });
+
+ remapSheetCellMetadata(sheet, (c, row) => {
+  if (!rowMap.has(row)) return null;
+  if (scope === 'col' && (c < cStart || c > cEnd)) return null;
+  return {col: c, row: rowMap.get(row)};
  });
 
  sheet.sortState = {
@@ -418,8 +443,10 @@ function sortColsAxis(sheet, evaluatedCells, op) {
   }
  }
 
+ const colMap = new Map();
  sorted.forEach((snap, idx) => {
   const targetCol = slots[idx];
+  colMap.set(snap.oldCol, targetCol);
   const dCol = targetCol - snap.oldCol;
   for (const [rStr, cell] of Object.entries(snap.rows)) {
    const r = Number(rStr);
@@ -436,6 +463,12 @@ function sortColsAxis(sheet, evaluatedCells, op) {
    }
    sheet.columns[String(targetCol)] = meta;
   }
+ });
+
+ remapSheetCellMetadata(sheet, (col, r) => {
+  if (!colMap.has(col)) return null;
+  if (scope === 'row' && (r < rStart || r > rEnd)) return null;
+  return {col: colMap.get(col), row: r};
  });
 
  sheet.sortState = {

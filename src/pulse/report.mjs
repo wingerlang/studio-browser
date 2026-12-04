@@ -1,8 +1,9 @@
 // Rapportgenerator för Live-puls (ordmoln, staplar och skalsnitt).
 
+import {escHtml} from '../core/sanitize.mjs';
 import {computeChoiceStats, computeScaleStats, computeWordFrequencies} from './model.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 export function buildPulseReport(state) {
  const blocks = [];

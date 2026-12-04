@@ -9,6 +9,7 @@ import {evaluateAccess} from './security.mjs';
 export const BLOCKER_KINDS = Object.freeze(['date', 'action', 'principal', 'event']);
 export const ACTION_STATUSES = Object.freeze(['open', 'done', 'blocked']);
 
+/** @param {number | string} [now] */
 function toIso(now = Date.now()) {
  if (typeof now === 'string' && now.trim()) {
   const ms = Date.parse(now);
@@ -283,6 +284,7 @@ export function evaluateActionState(action, store, {now = Date.now()} = {}) {
  return {status: 'open', isActionable: true, activeBlockers: []};
 }
 
+/** @param {ReturnType<typeof createActionStore>} store @param {{ now?: number | string, reason?: string, triggerId?: string | null }} [opts] */
 function recomputeAll(store, {now = Date.now(), reason = 'recompute', triggerId = null} = {}) {
  const unlockedEvents = [];
  const isoNow = toIso(now);
@@ -344,6 +346,9 @@ export function createAction(store, input, {now = Date.now()} = {}) {
  const action = {
   id,
   sourceNodeId,
+  conceptNodeId: input.conceptNodeId ? String(input.conceptNodeId).trim() : null,
+  ownerPrincipalId: input.ownerPrincipalId ? String(input.ownerPrincipalId).trim() : null,
+  sourceAnchor: input.sourceAnchor !== undefined ? structuredClone(input.sourceAnchor) : null,
   title: String(input.title ?? '').trim(),
   assignees: uniqueStrings(input.assignees),
   dueAt: input.dueAt ? String(input.dueAt).trim() : null,

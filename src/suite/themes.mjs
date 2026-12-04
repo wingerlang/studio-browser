@@ -1,7 +1,9 @@
 // Centralt, utbyggbart temaregister för hela Studio-sviten.
 // Ändrar typsnitt, färger, bakgrund/atmosfär och färgpalett direkt (0 ms) i alla verktyg.
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+import {escHtml} from '../core/sanitize.mjs';
+
+const esc = escHtml;
 
 export const LEGACY_THEME_ALIASES = Object.freeze({
  ambience: 'space',
@@ -476,12 +478,16 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--font', theme.font);
  s.setProperty('--font-heading', theme.headingFont || theme.font);
  s.setProperty('--bg', v.bg);
+ s.setProperty('--c-bg', v.bg);
  s.setProperty('--bg-image', v.bgImage);
  s.setProperty('--stage-bg', v.bg);
  s.setProperty('--atmo', v.atmo);
  s.setProperty('--bar', v.bar);
+ s.setProperty('--c-bar', v.bar);
  s.setProperty('--surface', v.surface);
+ s.setProperty('--c-surface', v.surface);
  s.setProperty('--surface-2', v.surface2);
+ s.setProperty('--c-surface-2', v.surface2);
  s.setProperty('--surface-ticket', v.surfaceTicket);
  s.setProperty('--stage-surface', v.stageSurface);
  s.setProperty('--surface-strong', v.surfaceStrong);
@@ -490,17 +496,21 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--specular', v.specular);
  s.setProperty('--hover-ghost', v.hoverGhost);
  s.setProperty('--line', v.line);
+ s.setProperty('--c-line', v.line);
  s.setProperty('--line-strong', v.lineStrong);
  s.setProperty('--border', v.line);
  s.setProperty('--stage-line', v.line);
  s.setProperty('--dot', v.dot);
  s.setProperty('--ink', v.ink);
+ s.setProperty('--c-ink', v.ink);
  s.setProperty('--text', v.ink);
  s.setProperty('--stage-ink', v.ink);
  s.setProperty('--muted', v.muted);
+ s.setProperty('--c-muted', v.muted);
  s.setProperty('--stage-muted', v.muted);
  s.setProperty('--note-ink', v.noteInk);
  s.setProperty('--accent', v.accent);
+ s.setProperty('--c-accent', v.accent);
  s.setProperty('--accent-2', v.accent2);
  s.setProperty('--accent-soft', v.accentSoft);
  s.setProperty('--stage-accent', v.accent);
@@ -512,6 +522,7 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--vote-bg', v.voteBg);
  s.setProperty('--vote-ink', v.voteInk);
  s.setProperty('--danger', v.danger);
+ s.setProperty('--c-danger', v.danger);
  s.setProperty('--danger-soft', v.dangerSoft);
  for (let idx = 0; idx < THEME_PALETTE_SIZE; idx++) {
   const p = theme.palette[idx % theme.palette.length];

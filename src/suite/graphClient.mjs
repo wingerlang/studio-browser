@@ -175,16 +175,16 @@ export function createMockGraphProvider(overrides = {}) {
   {
    id: 'u_anna',
    displayName: 'Anna Lind',
-   mail: 'anna.lind@consid.se',
+   mail: 'anna.lind@example.com',
    officeLocation: 'Malmö',
    jobTitle: 'UX Designer',
    department: 'Design',
-   kc: 'roger.berg@consid.se'
+   kc: 'roger.berg@example.com'
   },
   {
    id: 'u_roger',
    displayName: 'Roger Berg',
-   mail: 'roger.berg@consid.se',
+   mail: 'roger.berg@example.com',
    officeLocation: 'Malmö',
    jobTitle: 'Kontorschef',
    department: 'Ledning',
@@ -193,16 +193,16 @@ export function createMockGraphProvider(overrides = {}) {
   {
    id: 'u_sara',
    displayName: 'Sara Holm',
-   mail: 'sara.holm@consid.se',
+   mail: 'sara.holm@example.com',
    officeLocation: 'Stockholm',
    jobTitle: 'Tech Lead',
    department: 'Engineering',
-   manager: 'erik.nystrom@consid.se'
+   manager: 'erik.nystrom@example.com'
   },
   {
    id: 'u_erik',
    displayName: 'Erik Nyström',
-   mail: 'erik.nystrom@consid.se',
+   mail: 'erik.nystrom@example.com',
    officeLocation: 'Stockholm',
    jobTitle: 'Affärsansvarig',
    department: 'Sälj',
@@ -212,7 +212,7 @@ export function createMockGraphProvider(overrides = {}) {
  const defaultConstants = [
   {id: 'k_moms', key: 'moms', value: 25, unit: '%', label: 'Standardmoms', visibility: 'public-approved'},
   {id: 'k_timpris', key: 'timpris', value: 1250, unit: 'SEK', label: 'Riktpris per timme', visibility: 'org'},
-  {id: 'k_bolag', key: 'bolag', value: 'Consid', unit: '', label: 'Bolagsnamn', visibility: 'public-approved'}
+  {id: 'k_bolag', key: 'bolag', value: 'Exempel AB', unit: '', label: 'Bolagsnamn', visibility: 'public-approved'}
  ];
  return createLocalGraphProvider({
   users: overrides.users ?? defaultUsers,

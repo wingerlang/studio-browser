@@ -122,7 +122,34 @@ export const DECK_MANIFEST = defineToolManifest({
     officeName: 'string?',
     meetingDate: 'string?'
    }
-  }
+  },
+  'slide.deleteBlocks': {description: 'Ta bort flera fria block från en slide.', risk: 'destructive', params: {slideId: 'string?', blockIds: 'array'}},
+  'slide.duplicateFreeBlocks': {description: 'Duplicera markerade fria block på en slide.', risk: 'write', params: {slideId: 'string?', blockIds: 'array'}},
+  'slide.step': {description: 'Stega avslöjandenivå (revealStep) på en slide.', risk: 'write', params: {slideId: 'string?', step: 'number?', delta: 'number?'}},
+  'slide.createFromEvent': {description: 'Skapa spotlight-slide utifrån ett händelseobjekt.', risk: 'write', params: {afterId: 'string?', event: 'object'}},
+  'deck.follow': {
+   description: 'Styr följ-ledare och aktiv slide vid presentation.',
+   risk: 'write',
+   params: {followLeader: 'boolean?', leaderSlideId: 'string?', revealStep: 'number?'}
+  },
+  'deck.permissions': {
+   description: 'Uppdatera Q&A-, redigerings- och reaktionsrättigheter i Deck.',
+   risk: 'write',
+   params: {editMode: 'string?', allowQuestions: 'boolean?', allowReactions: 'boolean?'}
+  },
+  'deck.master': {
+   description: 'Konfigurera Master-layout (sidhuvud/sidfot, font, scenstorlek, sidnummer).',
+   risk: 'write',
+   params: {header: 'string?', footer: 'string?', font: 'string?', stageSize: 'object?'}
+  },
+  'deck.restore': {description: 'Återställ presentationens snapshot (t.ex. historisk återställning).', risk: 'destructive', params: {snapshot: 'object'}},
+  'deck.timer': {description: 'Starta, pausa eller rensa presentations-timer.', risk: 'write', params: {action: 'string?', durationMs: 'number?'}},
+  'deck.watermark': {description: 'Uppdatera vattenmärke på presentationen.', risk: 'write', params: {preset: 'string?', text: 'string?', imageUrl: 'string?'}},
+  'qa.add': {description: 'Ställ en publik fråga (Q&A) kopplad till en slide.', risk: 'write', params: {slideId: 'string?', text: 'string'}},
+  'qa.resolve': {description: 'Markera en Q&A-fråga som besvarad/löst.', risk: 'write', params: {qaId: 'string', resolved: 'boolean?'}},
+  'qa.delete': {description: 'Ta bort en Q&A-fråga.', risk: 'destructive', params: {qaId: 'string'}},
+  'reaction.send': {description: 'Skicka reaktionsemoji eller reaktion under presentation.', risk: 'write', params: {emoji: 'string'}},
+  'widget.update': {description: 'Uppdatera inbäddad live-widget i Deck.', risk: 'write', params: {id: 'string', kind: 'string', action: 'string?'}}
  },
  summarize(doc, {focusId = null} = {}) {
   const slides = Array.isArray(doc.slides) ? doc.slides : [];

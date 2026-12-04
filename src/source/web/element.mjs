@@ -1,6 +1,7 @@
 // Webbkomponent <emergens-source>: Apple-stilrent källflöde med progressiv kurering,
 // vyer (Kort, Galleri, Tabell, Träd), lokal mappsynk (File System Access API) och Blob Store.
 
+import {sanitizeImageUrl, sanitizeUrl} from '../../core/sanitize.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
@@ -298,6 +299,13 @@ export class EmergensSource extends HTMLElement {
     hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./source.css', import.meta.url).href],
     revealEl: this.shell
    });
+   if (!this.root.querySelector('[aria-live]')) {
+    const sr = document.createElement('div');
+    sr.setAttribute('aria-live', 'polite');
+    sr.setAttribute('role', 'status');
+    sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+    this.root.appendChild(sr);
+   }
   }
   this._unbindShortcuts = bindHistoryShortcuts(globalThis, {
    onUndo: () => this.undo(),
@@ -962,12 +970,13 @@ export class EmergensSource extends HTMLElement {
    </div>`;
   }
   if (kind === 'photo' || kind === 'file') {
+   const safeMediaUrl = kind === 'photo' ? sanitizeImageUrl(mediaUrl) : sanitizeUrl(mediaUrl);
    return `<div class="src-kind-box" data-kind-fields="${escHtml(kind)}">
     <div class="src-kind-box-title">${kind === 'photo' ? '🖼 Bild &amp; förhandsvisning' : '📎 Fil &amp; bilaga'}</div>
-    ${mediaUrl && kind === 'photo' ? `<img class="src-insp-preview" src="${escHtml(mediaUrl)}" alt="${escHtml(obj?.title || 'Förhandsvisning')}">` : ''}
+    ${safeMediaUrl && kind === 'photo' ? `<img class="src-insp-preview" src="${escHtml(safeMediaUrl)}" alt="${escHtml(obj?.title || 'Förhandsvisning')}">` : ''}
     <div class="src-form-row">
      <label class="src-field">Ladda upp ${kind === 'photo' ? 'bild' : 'fil'}<input type="file" data-modal-file accept="${kind === 'photo' ? 'image/*' : 'image/*,.pdf,.md,.txt,.json'}"></label>
-     <label class="src-field">Eller klistra in URL<input type="text" name="media_url" value="${escHtml(mediaUrl)}" placeholder="https://… eller /tools/live-studio/api/blobs/…"></label>
+     <label class="src-field">Eller klistra in URL<input type="text" name="media_url" value="${escHtml(safeMediaUrl)}" placeholder="https://… eller /api/blobs/…"></label>
     </div>
    </div>`;
   }
@@ -1077,7 +1086,10 @@ export class EmergensSource extends HTMLElement {
    </div>`;
   }
   if (o.kind === 'file' && media?.url) {
-   return `<div class="src-meta-pills"><a class="src-meta-pill" href="${escHtml(media.url)}" target="_blank" rel="noopener">📎 ${escHtml(media.filename || 'Öppna bilaga')} ↗</a></div>`;
+   const safeHref = sanitizeUrl(media.url);
+   return safeHref
+    ? `<div class="src-meta-pills"><a class="src-meta-pill" href="${escHtml(safeHref)}" target="_blank" rel="noopener">📎 ${escHtml(media.filename || 'Öppna bilaga')} ↗</a></div>`
+    : `<div class="src-meta-pills"><span class="src-meta-pill">📎 ${escHtml(media.filename || 'Bilaga (ogiltig länk)')}</span></div>`;
   }
   if (mode !== 'gallery' && (o.tags || []).length) {
    return `<div class="src-meta-pills">${o.tags
@@ -1091,7 +1103,7 @@ export class EmergensSource extends HTMLElement {
  renderObjectCard(o, mode) {
   const selected = this.selectedIds.has(o.id);
   const inspected = this.inspectedId === o.id;
-  const imgUrl = o.media?.[0]?.url || '';
+  const imgUrl = sanitizeImageUrl(o.media?.[0]?.url || '');
   const isApproved = o.status === 'approved';
   const isPublic = o.visibility === 'public-approved';
   const nextVis = isPublic ? 'org' : 'public-approved';

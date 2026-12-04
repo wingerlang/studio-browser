@@ -2,6 +2,7 @@
 // Formaten (Markdown, HTML, CSV, JSON, Teams-kort) bygger alla på samma rapportobjekt.
 // En värd kan koppla in en AI-sammanfattning via summarize-kroken i servern.
 
+import {escHtml} from '../core/sanitize.mjs';
 import {buildCompositeReport, compositeToMarkdown} from '../protocol/contract.mjs';
 import {renderLiveWidgetsToPlainText} from '../suite/liveWidgets.mjs';
 import {clusterNotes, tokenize} from './cluster.mjs';
@@ -259,7 +260,7 @@ export function reportToMarkdown(report) {
  return `${lines.join('\n')}\n`;
 }
 
-const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 
 export function reportToHtml(report) {
  const card = (title, body) => (body ? `<section><h2>${esc(title)}</h2>${body}</section>` : '');
@@ -299,7 +300,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 6px;
 .hl li{list-style:'–  '}
 @media print{body{background:#fff}section,.stat{border-color:#ccc}}
 </style></head><body><main>
-<header><h1>${esc(report.board.title)}</h1><p>${esc(date(report.generatedAt))} · ${report.durationMin ? `${esc(formatDuration(report.durationMin))} · ` : ''}rapport från Emergens Live Board</p></header>
+<header><h1>${esc(report.board.title)}</h1><p>${esc(date(report.generatedAt))} · ${report.durationMin ? `${esc(formatDuration(report.durationMin))} · ` : ''}rapport från Concept | Board</p></header>
 <div class="stats">${[
   ['Deltagare', t.participants],
   ['Lappar', t.notes],

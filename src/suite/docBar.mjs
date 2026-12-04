@@ -1,3 +1,4 @@
+// @ts-nocheck — legacy DOM docBar module (typed incrementally in follow-up waves)
 // Gemensam DocumentHostAdapter & Apple-stilren Dokument-bar ("Allt är dokument") för alla 7 Concept-verktyg.
 
 import {qrSvg} from '../qr/qr.mjs';
@@ -180,7 +181,7 @@ export function createDocumentBarController({
 
  const rootNode = mountEl?.getRootNode?.();
  const detachRefPicker =
-  tool !== 'studio' && rootNode && rootNode !== globalThis.document
+  tool !== 'studio' && tool !== 'pulse' && rootNode && rootNode !== globalThis.document
    ? attachRootRefPicker(rootNode, {
       getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
       getHeaders: authHeaders,

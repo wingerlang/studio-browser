@@ -1,5 +1,8 @@
 // Webbkomponent <emergens-deck>: Studio | Deck — instant inline-redigering, stegvis avslöjande, live-förflyttningar, effekter & granulär behörighetsstyrning.
 
+import {escHtml} from '../../core/sanitize.mjs';
+import {buildDeckOpsFromPptx} from '../pptxImport.mjs';
+import {getHostAdapter, resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import {createCrdtText} from '../../realtime/textCrdt.mjs';
 import {qrSvg} from '../../qr/qr.mjs';
@@ -58,6 +61,9 @@ import {
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {
  applyStudioTheme,
+ bindHistoryShortcuts,
+ bindRemoteBatchUndo,
+ createHistoryStack,
  createSuiteSearchController,
  describeSaveState,
  findIdsInRect,
@@ -191,7 +197,7 @@ const SMART_SLIDE_PRESETS = {
  }
 };
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 const LAYOUT_LABELS = {
  title: 'Titelsida',
  bullets: 'Punktlista / Text',
@@ -461,8 +467,8 @@ export class EmergensDeck extends BaseHtmlElement {
   this.dragThumbId = null;
   this.resizeMode = 'global'; // 'global' | 'slide'
   this.showEffectsBar = false;
-  this.undoStack = [];
-  this.redoStack = [];
+  this.history = createHistoryStack(40);
+  this._detachBatchUndo = null;
   this.saveState = 'saved';
   this.docAccess = null;
   this.docBar = null;
@@ -712,7 +718,7 @@ export class EmergensDeck extends BaseHtmlElement {
  }
 
  get apiBase() {
-  return this.server.endsWith('/tools/live-studio') ? this.server : `${this.server}/tools/live-studio`;
+  return resolveToolApiBase(this.server, this.getAttribute('api-base'));
  }
 
  get roomId() {
@@ -1117,6 +1123,25 @@ export class EmergensDeck extends BaseHtmlElement {
   }
  }
 
+ pushDeckSnapshotUndo(label, beforeSnap) {
+  if (!beforeSnap || !this.history?.push) return;
+  const self = this;
+  let afterSnap = null;
+  this.history.push({
+   label: label || 'Ändring',
+   undo: async () => {
+    if (!afterSnap) afterSnap = self.makeSnapshot();
+    const res = await self.op({type: 'deck.restore', snapshot: beforeSnap}, {skipHistory: true});
+    return res?.ok !== false;
+   },
+   redo: async () => {
+    if (!afterSnap) return false;
+    const res = await self.op({type: 'deck.restore', snapshot: afterSnap}, {skipHistory: true});
+    return res?.ok !== false;
+   }
+  });
+ }
+
  async commitDeckBatchOps(ops, label = 'Ändring') {
   if (!Array.isArray(ops) || !ops.length) return false;
   if (typeof this.rt?.batch === 'function') {
@@ -1124,9 +1149,7 @@ export class EmergensDeck extends BaseHtmlElement {
    return res?.ok !== false;
   }
   if (this.doc) {
-   this.undoStack.push(this.makeSnapshot());
-   if (this.undoStack.length > 40) this.undoStack.shift();
-   this.redoStack = [];
+   this.pushDeckSnapshotUndo(label, this.makeSnapshot());
   }
   let ok = true;
   for (const op of ops) {
@@ -1314,6 +1337,16 @@ export class EmergensDeck extends BaseHtmlElement {
     this.render();
    }
   });
+  if (this.canAdd) {
+   collector.addLiveAction({
+    id: 'import-pptx',
+    title: 'Importera PowerPoint (.pptx)',
+    subtitle: 'Lägg till slides, text och bilder från en lokal .pptx-fil',
+    icon: '📥',
+    aliases: ['pptx', 'powerpoint', 'import', 'importera'],
+    run: () => this.promptImportPptx()
+   });
+  }
   const activeSlide = (this.doc.slides || []).find(s => s.id === this.currentSlideId) || this.doc.slides?.[0] || null;
   if (activeSlide) {
    for (const t of [
@@ -1592,9 +1625,7 @@ export class EmergensDeck extends BaseHtmlElement {
   const list = Array.isArray(ops) ? ops : [];
   const dry = DECK_MANIFEST.dryRunBatch(this.doc, list, this.me || {id: 'ai', name: 'AI', role: 'admin'});
   if (!dry.ok) return {ok: false, error: dry.error || 'Kunde inte validera AI-ändringarna.'};
-  this.undoStack.push(this.makeSnapshot());
-  if (this.undoStack.length > 40) this.undoStack.shift();
-  this.redoStack = [];
+  this.pushDeckSnapshotUndo(String(label || 'AI-uppdatering'), this.makeSnapshot());
   for (const op of list) {
    const res = await this.op(op, {skipHistory: true});
    if (res?.ok === false) return {ok: false, error: res.error || 'Kunde inte applicera AI-ändring.'};
@@ -1636,6 +1667,41 @@ export class EmergensDeck extends BaseHtmlElement {
    el.hidden = true;
    el.textContent = '';
   }, durationMs);
+ }
+
+ promptImportPptx() {
+  if (!this.canAdd || !this.doc) return;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  input.addEventListener('change', async () => {
+   const file = input.files?.[0];
+   if (!file) return;
+   const remaining = Math.max(0, 60 - (this.doc?.slides?.length || 0));
+   if (remaining <= 0) {
+    this.showToast('Max 60 slides per presentation är nått.');
+    return;
+   }
+   try {
+    const buffer = await file.arrayBuffer();
+    const afterId = this.currentSlide?.id;
+    const {ops, warnings} = await buildDeckOpsFromPptx(buffer, {afterId, maxSlides: remaining});
+    let added = 0;
+    for (const op of ops) {
+     const res = await this.op(op);
+     if (res && res.ok === false) {
+      if (res.error) this.showToast(res.error);
+      break;
+     }
+     added += 1;
+    }
+    const warnSuffix = warnings.length ? ` (${warnings.length} varning)` : '';
+    this.showToast(`Importerade ${added} slide(s) från .pptx ✓${warnSuffix}`);
+   } catch (err) {
+    this.showToast(err instanceof Error ? err.message : 'Kunde inte importera .pptx-filen.');
+   }
+  });
+  input.click();
  }
 
  isEditableElement(el) {
@@ -2244,6 +2310,8 @@ export class EmergensDeck extends BaseHtmlElement {
   this._detachReviewToolbar = null;
   this.docBar?.destroy?.();
   this.docBar = null;
+  this._detachBatchUndo?.();
+  this._detachBatchUndo = null;
   this.rt?.close?.();
   this.rt = null;
  }
@@ -2315,6 +2383,8 @@ export class EmergensDeck extends BaseHtmlElement {
  }
 
  connect() {
+  this._detachBatchUndo?.();
+  this._detachBatchUndo = null;
   this.rt?.close?.();
   this.clearConnectTimer();
   this.connectTimedOut = false;
@@ -2513,17 +2583,10 @@ export class EmergensDeck extends BaseHtmlElement {
     }
    }
   });
-  rt.on('batch', info => {
-   if (!info?.batchId) return;
-   if (info?.by && this.me?.id && info.by !== this.me.id) return;
-   this.undoStack.push({
-    kind: 'batch',
-    batchId: info.batchId,
-    label: info.label || 'Batch'
-   });
-   if (this.undoStack.length > 40) this.undoStack.shift();
-   this.redoStack = [];
-   this.render();
+  this._detachBatchUndo?.();
+  this._detachBatchUndo = bindRemoteBatchUndo(rt, this.history, {
+   onBatch: () => this.render(),
+   getActorId: () => this.me?.id || ''
   });
   rt.on('saveState', st => {
    this.saveState = st || 'saved';
@@ -2810,9 +2873,7 @@ export class EmergensDeck extends BaseHtmlElement {
   let nextOp = op;
   const nonUndoable = ['slide.goto', 'slide.step', 'reaction.send', 'qa.add', 'qa.resolve', 'qa.delete', 'deck.restore', 'widget.update'];
   if (!skipHistory && !nonUndoable.includes(op.type)) {
-   this.undoStack.push(this.makeSnapshot());
-   if (this.undoStack.length > 40) this.undoStack.shift();
-   this.redoStack = [];
+   this.pushDeckSnapshotUndo(op.type, this.makeSnapshot());
   }
   if (op.type === 'slide.add' && !op.slideId && !op.slide?.id) {
    const slideId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -2883,29 +2944,13 @@ export class EmergensDeck extends BaseHtmlElement {
  }
 
  async undo() {
-  if (!this.canInteractiveEdit || this.undoStack.length === 0) return;
-  const prev = this.undoStack.pop();
-  if (prev?.kind === 'batch') {
-   const res = await this.rt?.undoBatch?.(prev.batchId);
-   if (res?.ok !== false) this.redoStack.push(prev);
-   else this.undoStack.push(prev);
-   return;
-  }
-  this.redoStack.push(this.makeSnapshot());
-  await this.op({type: 'deck.restore', snapshot: prev}, {skipHistory: true});
+  if (!this.canInteractiveEdit || !this.history.canUndo()) return false;
+  return await this.history.undo();
  }
 
  async redo() {
-  if (!this.canInteractiveEdit || this.redoStack.length === 0) return;
-  const next = this.redoStack.pop();
-  if (next?.kind === 'batch') {
-   const res = await this.rt?.redoBatch?.(next.batchId);
-   if (res?.ok !== false) this.undoStack.push(next);
-   else this.redoStack.push(next);
-   return;
-  }
-  this.undoStack.push(this.makeSnapshot());
-  await this.op({type: 'deck.restore', snapshot: next}, {skipHistory: true});
+  if (!this.canInteractiveEdit || !this.history.canRedo()) return false;
+  return await this.history.redo();
  }
 
  get currentSlideId() {
@@ -3237,7 +3282,8 @@ export class EmergensDeck extends BaseHtmlElement {
   const d = new Date(`${from}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + (b.horizonDays || 60));
   const to = d.toISOString().slice(0, 10);
-  const url = `${this.server}/api/data-sources/c3_upcoming_events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&include_outlook=${b.includeOutlook !== false ? '1' : '0'}`;
+  const sourceKey = encodeURIComponent(b.source || getHostAdapter().eventsSourceKey || 'upcoming_events');
+  const url = `${this.apiBase}/api/data-sources/${sourceKey}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&include_outlook=${b.includeOutlook !== false ? '1' : '0'}`;
   this.upcomingSyncing = true;
   this.upcomingStatus = null;
   this.render();
@@ -4654,7 +4700,7 @@ export class EmergensDeck extends BaseHtmlElement {
      ${this.themePopOpen ? `<div class="suite-theme-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(theme, {attrName: 'data-deck-theme-opt'})}</div>` : ''}
     </div>
     ${this.canInteractiveEdit ? `<select class="deck-btn sm" data-surface-select aria-label="Bakgrundsyta">${SUITE_SURFACES.map(sf => `<option value="${sf.id}" ${surface === sf.id ? 'selected' : ''}>🌌 ${esc(sf.label)}</option>`).join('')}</select>` : ''}
-    <span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-act="undo" ${!this.canInteractiveEdit || this.undoStack.length === 0 ? 'disabled' : ''} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="suite-history-btn" data-act="redo" ${!this.canInteractiveEdit || this.redoStack.length === 0 ? 'disabled' : ''} title="Gör om (Ctrl+Y)">↷</button></span>
+    <span class="suite-history-group" role="group" aria-label="Historik"><button type="button" class="suite-history-btn" data-act="undo" ${!this.canInteractiveEdit || !this.history.canUndo() ? 'disabled' : ''} title="Ångra (Ctrl+Z)">↶</button><button type="button" class="suite-history-btn" data-act="redo" ${!this.canInteractiveEdit || !this.history.canRedo() ? 'disabled' : ''} title="Gör om (Ctrl+Y)">↷</button></span>
     <button type="button" class="suite-save-btn" data-act="save" data-save-state="${esc(this.saveState || 'saved')}" title="${esc(saveUi.title)}">💾 <span>${esc(saveUi.label)}</span></button>
     ${
      this.canInteractiveEdit
@@ -4728,7 +4774,7 @@ export class EmergensDeck extends BaseHtmlElement {
       return `<button type="button" class="deck-thumb ${s.id === slide?.id ? 'on' : ''} ${this.selectedIds.has(s.id) ? 'multi-selected' : ''} ${s.hidden ? 'is-hidden-slide' : ''}" ${this.canInteractiveEdit ? 'draggable="true"' : ''} data-goto="${esc(s.id)}"><small><span>${i + 1} · ${esc(LAYOUT_LABELS[s.layout] ?? s.layout)}</span>${thumbAuto ? `<span class="deck-thumb-pulse" title="Uppdateras automatiskt"></span>` : ''}</small><b>${esc(this.tok(s.title, s, i))}</b></button>`;
      })
      .join('')}
-    ${this.canAdd && !this.presenting ? `<button type="button" class="deck-btn sm primary" data-act="slash-open" title="Öppna snabbmeny för smarta slides (/)">+ Smart slide (/)</button><button type="button" class="deck-btn sm" data-act="add-slide">+ Ny slide</button>` : ''}
+    ${this.canAdd && !this.presenting ? `<button type="button" class="deck-btn sm primary" data-act="slash-open" title="Öppna snabbmeny för smarta slides (/)">+ Smart slide (/)</button><button type="button" class="deck-btn sm" data-act="add-slide">+ Ny slide</button><button type="button" class="deck-btn sm" data-act="import-pptx" title="Importera slides från PowerPoint (.pptx)">Importera .pptx</button>` : ''}
     ${this.isAdmin && slides.length > 1 && !this.presenting ? `<button type="button" class="deck-btn sm" data-act="del-slide">Ta bort aktiv</button>` : ''}
    </footer>
    <div class="deck-bulk-wrap" hidden></div>
@@ -5385,6 +5431,7 @@ export class EmergensDeck extends BaseHtmlElement {
     }
    })
   );
+  this.shell.querySelector('[data-act="import-pptx"]')?.addEventListener('click', () => this.promptImportPptx());
   this.shell.querySelector('[data-act="del-slide"]')?.addEventListener('click', () => slide && this.op({type: 'slide.delete', slideId: slide.id}));
 
   // Quick reveal / transition / reset position controls

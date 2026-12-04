@@ -17,7 +17,7 @@ export function attachToolStyles(root, {hrefs = [], hostCss = '', revealEl = nul
 
  const critical = document.createElement('style');
  critical.dataset.suiteCritical = '';
- critical.textContent = `:host{display:flex;flex-direction:column;width:100%;height:100%;background:#0b1224;color:#f0f7ff}${hostCss}`;
+ critical.textContent = `:host{display:flex;flex-direction:column;width:100%;height:100%;background:var(--c-bg,var(--bg,transparent));color:var(--c-ink,var(--ink,inherit))}${hostCss}`;
 
  const gate = document.createElement('style');
  gate.dataset.suiteCssGate = '';

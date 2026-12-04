@@ -1,4 +1,17 @@
-/* Delad Studio-svit: skarpt arkitektoniskt formspråk, färgpalett, timer, vattenmärke & GPU-snälla Space Ambiance-ytor */
+/* Delad Studio-svit: skarpt arkitektoniskt formspråk, semantiska --c-*-tokens, färgpalett, timer, vattenmärke & GPU-snälla Space Ambiance-ytor */
+
+:host,
+:root {
+ --c-bg: var(--bg, var(--stage-bg, #060919));
+ --c-surface: var(--surface, var(--stage-surface, #10193b));
+ --c-surface-2: var(--surface-2, #172352);
+ --c-ink: var(--ink, var(--text, var(--stage-ink, #f0f7ff)));
+ --c-muted: var(--muted, var(--stage-muted, #a2bae0));
+ --c-line: var(--line, var(--border, var(--stage-line, rgba(148, 197, 255, 0.16))));
+ --c-accent: var(--accent, var(--stage-accent, #38bdf8));
+ --c-bar: var(--bar, rgba(9, 14, 34, 0.88));
+ --c-danger: var(--danger, #fb7185);
+}
 
 .suite-swatches {
  display: inline-flex;

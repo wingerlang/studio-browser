@@ -669,10 +669,14 @@ export function canVoteInLiveWidgets(doc, actor, {allowVotes = true} = {}) {
  );
 }
 
-/** Bygger en kanonisk `widget.update`-operation utifrån en widget-handling och rumskontext. */
+/**
+ * Bygger en kanonisk `widget.update`-operation utifrån en widget-handling och rumskontext.
+ * @param {Record<string, any>} [act]
+ * @param {Record<string, any>} [roomCtx]
+ */
 export function buildWidgetUpdateOp(act = {}, roomCtx = {}) {
- const a = act && typeof act === 'object' ? act : {};
- const ctx = roomCtx && typeof roomCtx === 'object' ? roomCtx : {};
+ const a = /** @type {Record<string, any>} */ (act && typeof act === 'object' ? act : {});
+ const ctx = /** @type {Record<string, any>} */ (roomCtx && typeof roomCtx === 'object' ? roomCtx : {});
  const id = a.widgetId || a.id;
  const extra = {};
  for (const k of ['optionIdx', 'optionCount', 'state', 'deltaMs', 'durationMs', 'spec', 'label', 'mode', 'seed', 'targetMs', 'keepRunning', 'autoStart']) {

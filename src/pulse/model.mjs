@@ -1,5 +1,7 @@
 // Datamodell för Live-puls (Mentimeter-läge): ordmoln, omröstning, skala och mobil + storskärm.
 
+import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
+
 const clampText = (s, max = 140) =>
  String(s ?? '')
   .replace(/\s+/g, ' ')
@@ -199,7 +201,8 @@ export const PULSE_OPS = {
   return {ok: true, state: {...state, maxVotesPerWord}, touched: {meta: true}};
  },
 
- 'reaction.bump'(state, op) {
+ 'reaction.bump'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const allowed = ['🔥', '💡', '🎯', '🚀', '👏'];
   const emoji = allowed.includes(op.emoji) ? op.emoji : '🔥';
   const reactions = {...(state.reactions ?? {})};
@@ -224,7 +227,8 @@ export const PULSE_OPS = {
   return {ok: true, state: {...state, vizMode}, touched: {meta: true}};
  },
 
- 'word.color'(state, op) {
+ 'word.color'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const color = typeof op.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(op.color) ? op.color.toLowerCase() : null;
   if (!color) return fail('Ogiltig färg.');
   const list = Array.isArray(op.words) ? op.words : [op.word];
@@ -236,7 +240,8 @@ export const PULSE_OPS = {
   return {ok: true, state: {...state, wordColors}, touched: {wordColors: true}};
  },
 
- 'word.move'(state, op) {
+ 'word.move'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const moves = op.moves && typeof op.moves === 'object' ? op.moves : {};
   const wordPositions = {...(state.wordPositions ?? {})};
   for (const [rawKey, pos] of Object.entries(moves)) {
@@ -250,6 +255,7 @@ export const PULSE_OPS = {
  },
 
  'annotation.create'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const id = isId(op.id) ? op.id : `ann_${state.seq + 1}`;
   const kind = op.kind === 'heading' ? 'heading' : 'text';
   const text = clampText(op.text || (kind === 'heading' ? 'Rubrik' : 'Text'), 200);
@@ -258,7 +264,7 @@ export const PULSE_OPS = {
    id,
    kind,
    text,
-   color: typeof op.color === 'string' ? op.color : '#f8fafc',
+   color: sanitizeCssColor(op.color, '#f8fafc'),
    x: Math.round(Number(op.x) || 40),
    y: Math.round(Number(op.y) || 40),
    authorId: actor.id
@@ -267,13 +273,14 @@ export const PULSE_OPS = {
  },
 
  'annotation.update'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const cur = (state.annotations ?? {})[op.id];
   if (!cur) return fail('Anteckningen finns inte.');
   if (actor.role !== 'admin' && cur.authorId !== actor.id) return fail('Bara författaren eller facilitatorn kan ändra.');
   const next = {
    ...cur,
    ...(op.text !== undefined ? {text: clampText(op.text, 200)} : {}),
-   ...(op.color !== undefined ? {color: String(op.color)} : {}),
+   ...(op.color !== undefined ? {color: sanitizeCssColor(op.color, cur.color || '#f8fafc')} : {}),
    ...(op.x !== undefined ? {x: Math.round(Number(op.x) || cur.x)} : {}),
    ...(op.y !== undefined ? {y: Math.round(Number(op.y) || cur.y)} : {})
   };
@@ -281,6 +288,7 @@ export const PULSE_OPS = {
  },
 
  'annotation.delete'(state, op, actor) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
   const cur = (state.annotations ?? {})[op.id];
   if (!cur) return fail('Anteckningen finns inte.');
   if (actor.role !== 'admin' && cur.authorId !== actor.id) return fail('Bara författaren eller facilitatorn kan ta bort.');
@@ -302,7 +310,14 @@ export const PULSE_OPS = {
 
  'watermark.set'(state, op, actor) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn ändrar vattenmärke.');
-  return {ok: true, state: {...state, watermark: op.watermark ?? null}, touched: {meta: true}};
+  const rawWm = op.watermark && typeof op.watermark === 'object' ? op.watermark : null;
+  const watermark = rawWm
+   ? {
+      ...rawWm,
+      ...(rawWm.imageUrl !== undefined ? {imageUrl: sanitizeImageUrl(rawWm.imageUrl)} : {})
+     }
+   : null;
+  return {ok: true, state: {...state, watermark}, touched: {meta: true}};
  },
 
  'pulse.title'(state, op, actor) {

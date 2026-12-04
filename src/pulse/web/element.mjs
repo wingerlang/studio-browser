@@ -1,5 +1,6 @@
 // Webbkomponent <emergens-pulse>: Concept | Pulse — Korsord, Tight Klump, Ordkaos, Konstellation, Fritt läge med box-markering, delade färger/rubriker & Konvertera till Board.
 
+import {escHtml} from '../../core/sanitize.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {
@@ -14,6 +15,7 @@ import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {docToTransferItems, pulseToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
 import {syncIdleFooter} from '../../suite/docStats.mjs';
+import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
@@ -55,7 +57,7 @@ import {
 } from '../model.mjs';
 import {buildPulseReport, pulseToHtml, pulseToMarkdown} from '../report.mjs';
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const esc = escHtml;
 const STAGE_PALETTE = ['#38bdf8', '#a855f7', '#34d399', '#fbbf24', '#f472b6', '#fb7185'];
 const CHAOS_ANGLES = [-14, 9, -6, 13, 0, -10, 7, -4, 11];
 const WAVE_EMOJIS = ['🔥', '💡', '🎯', '🚀', '👏'];
@@ -268,11 +270,19 @@ export class EmergensPulse extends HTMLElement {
   this.wrapEl.addEventListener('pointerdown', this._onPointerDownMark);
   this._detachTextFormat = attachUniversalTextFormatShortcuts(this.root, {shouldIgnore: isEventInsideSuiteModal});
   globalThis.addEventListener('keydown', this._onKeyDown, true);
-  bindHistoryShortcuts(this.wrapEl, {
+  this._unbindHistory = bindHistoryShortcuts(this.wrapEl, {
    onUndo: () => this.undo(),
    onRedo: () => this.redo(),
    onSave: () => this.saveNow()
   });
+
+  if (!this.root.querySelector('[aria-live]')) {
+   const sr = document.createElement('div');
+   sr.setAttribute('aria-live', 'polite');
+   sr.setAttribute('role', 'status');
+   sr.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
+   this.root.appendChild(sr);
+  }
 
   this.timerInterval = globalThis.setInterval(() => {
    const timerEl = this.barEl?.querySelector('.suite-timer');
@@ -287,6 +297,8 @@ export class EmergensPulse extends HTMLElement {
 
  disconnectedCallback() {
   clearActiveClipboardTool(this);
+  this._unbindHistory?.();
+  this._unbindHistory = null;
   globalThis.removeEventListener('keydown', this._onKeyDown, true);
   this.removeEventListener(COMMAND_COLLECT_EVENT, this._onCommandCollect);
   this.removeEventListener('focusin', this._onFocusIn);
@@ -310,7 +322,7 @@ export class EmergensPulse extends HTMLElement {
   openMagicFinder({
    mountEl: this.root,
    targetTool: 'pulse',
-   apiBase: `${this.server}/tools/live-studio`,
+   apiBase: resolveToolApiBase(this.server, this.getAttribute('api-base')),
    getSourceDocs: () => {
     const docs = [{tool: 'pulse', roomId: this.roomId, title: this.doc.title, doc: this.doc}];
     this.dispatchEvent(new CustomEvent('studio-query-sources', {bubbles: true, composed: true, detail: {docs}}));
