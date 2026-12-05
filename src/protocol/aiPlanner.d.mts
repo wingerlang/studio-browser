@@ -49,3 +49,78 @@ export declare function planConceptPrompt({ tool, doc, prompt, focusId, catalog,
     requiresConfirmation: boolean;
     contextSummary: any;
 }>;
+/**
+ * Paketerar en framtagen Ark-plan som en isolerad förslagsgren (`proposal:create`)
+ * tillsammans med dess semantiska resultat- och kontrolldiff.
+ * @param {Record<string, any>} doc
+ * @param {{ ops?: any[], summary?: string }} plan
+ * @param {{ id?: string, title?: string, source?: string, author?: Record<string, any> | null }} [opts]
+ */
+export declare function wrapArkPlanAsProposal(doc: Record<string, any>, plan?: {
+    ops?: any[];
+    summary?: string;
+}, opts?: {
+    id?: string;
+    title?: string;
+    source?: string;
+    author?: Record<string, any> | null;
+}): {
+    proposal: {
+        id: string;
+        title: string;
+        summary: string;
+        source: string;
+        author: {
+            id: string;
+            name: string;
+        } | null;
+        createdAt: number;
+        status: string;
+        visibility: string;
+        ops: Record<string, any>[];
+    };
+    semanticDiff: {
+        ok: boolean;
+        proposedDoc: Record<string, any>;
+        changedInputs: {
+            sheetId: any;
+            sheetName: string;
+            key: string;
+            label: any;
+            beforeRaw: string;
+            afterRaw: string;
+        }[];
+        impactedOutputs: {
+            sheetId: any;
+            sheetName: string;
+            key: string;
+            label: any;
+            baseDisplay: string;
+            proposedDisplay: string;
+            delta: number;
+            pct: number | null;
+            direction: string;
+            isKpi: boolean;
+        }[];
+        assertions: {
+            total: number;
+            beforeFailed: number;
+            afterFailed: number;
+            newlyBroken: any[];
+            newlyFixed: any[];
+        };
+        headline: string;
+    };
+    op: {
+        type: string;
+        id: string;
+        title: string;
+        summary: string;
+        source: string;
+        author: {
+            id: string;
+            name: string;
+        } | null;
+        ops: Record<string, any>[];
+    };
+};

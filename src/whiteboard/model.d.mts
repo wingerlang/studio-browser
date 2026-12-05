@@ -1,8 +1,10 @@
 export type Actor = {
     id: string;
     name: string;
-    role: 'admin' | 'member';
+    role: 'admin' | 'member' | 'guest' | 'viewer' | string;
     color?: string;
+    isGuest?: boolean;
+    via?: string;
 };
 export type Claim = {
     id: string;
@@ -19,7 +21,7 @@ export type Comment = {
 };
 export type Note = {
     id: string;
-    kind: 'note' | 'ticket' | 'heading' | 'text';
+    kind: 'note' | 'ticket' | 'heading' | 'text' | 'table' | 'checklist' | 'shortcut' | 'image' | 'person' | 'qr';
     title: string;
     text: string;
     color: string;
@@ -43,6 +45,40 @@ export type Note = {
     masked?: boolean;
     cluster: string | null;
     tags: string[];
+    font?: string | null;
+    cardStyle?: string;
+    shape?: string;
+    collapsed?: boolean;
+    anonymous?: boolean;
+    pulseVotes?: number;
+    screenPin?: {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+    } | null;
+    contributorIds?: string[];
+    tabId?: string;
+    headers?: string[];
+    rows?: string[][];
+    items?: Array<{
+        id?: string;
+        text: string;
+        done?: boolean;
+    }>;
+    mergedFromTab?: string | null;
+    mergedAt?: number;
+    imageUrl?: string;
+    shortcut?: Record<string, unknown> | null;
+    personName?: string;
+    personRole?: string;
+    personEmail?: string;
+    qrValue?: string;
+    budget?: number;
+    effort?: number;
+    overLimit?: boolean;
+    limitBadge?: string;
+    meta?: import('../types/core.d.mts').ItemMeta;
 };
 export type Section = {
     id: string;
@@ -57,6 +93,12 @@ export type Section = {
     locked: boolean;
     layout: 'free' | 'grid' | 'compact';
     autoGrow: boolean;
+    tabId?: string;
+    mergedFromTab?: string | null;
+    mergedAt?: number;
+    budgetLimit?: number;
+    overLimit?: boolean;
+    limitBadge?: string;
 };
 export type Connector = {
     id: string;
@@ -94,6 +136,9 @@ export type Checkin = {
         color: string;
         at: number;
     }>;
+    tabId?: string;
+    mergedFromTab?: string | null;
+    mergedAt?: number;
 };
 export type HistoryEvent = {
     seq: number;
@@ -114,6 +159,29 @@ export type TimeCapsule = {
         status: 'open' | 'done' | 'moved';
         movedNoteId?: string;
     }>;
+};
+export type BoardEmbed = {
+    id: string;
+    kind?: 'entity' | 'tool' | string;
+    title?: string;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    tabId?: string;
+    visibility?: string;
+    frameless?: boolean;
+    snapshot?: unknown;
+    authorId?: string;
+    authorName?: string;
+    createdAt?: number;
+    frozenAt?: number | null;
+    mergedFromTab?: string | null;
+    mergedAt?: number;
+    tool?: string | null;
+    roomId?: string | null;
+    entityType?: string | null;
+    entityId?: string | null;
 };
 export type Settings = {
     pickMode: 'off' | 'board' | 'section' | 'points';
@@ -153,8 +221,19 @@ export type Settings = {
         endsAt: number;
         votes: Record<string, 'more' | 'next'>;
     };
+    lastFx?: Record<string, unknown> | null;
     frozen: boolean;
     maxNotesPerUser: number;
+    font?: string;
+    theme?: string | null;
+    anonymous?: boolean;
+    blurOthers?: boolean;
+    tabs?: Array<{
+        id: string;
+        title: string;
+        hidden?: boolean;
+        members?: string[];
+    }>;
 };
 export type BoardState = {
     id: string;
@@ -169,6 +248,11 @@ export type BoardState = {
     checkins: Record<string, Checkin>;
     history: HistoryEvent[];
     capsule: TimeCapsule | null;
+    embeds?: Record<string, BoardEmbed>;
+    liveWidgets?: Record<string, Record<string, unknown>>;
+    projections?: import('../types/core.d.mts').LiveProjectionBinding[];
+    locked?: boolean;
+    frozen?: boolean;
     people: Record<string, {
         id: string;
         name: string;
@@ -178,23 +262,32 @@ export type BoardState = {
     }>;
     closedAt: number | null;
 };
-/** @typedef {{id: string, name: string, role: 'admin' | 'member', color?: string}} Actor */
+/** @typedef {{id: string, name: string, role: 'admin' | 'member' | 'guest' | 'viewer' | string, color?: string, isGuest?: boolean, via?: string}} Actor */
 /** @typedef {{id: string, name: string, at: number}} Claim */
 /** @typedef {{id: string, authorId: string, authorName: string, text: string, visibility: 'all' | 'author' | 'private', createdAt: number}} Comment */
 /**
  * @typedef {{
- *  id: string, kind: 'note' | 'ticket' | 'heading' | 'text', title: string, text: string, color: string, x: number, y: number, w: number, h: number,
+ *  id: string, kind: 'note' | 'ticket' | 'heading' | 'text' | 'table' | 'checklist' | 'shortcut' | 'image' | 'person' | 'qr',
+ *  title: string, text: string, color: string, x: number, y: number, w: number, h: number,
  *  sectionId: string | null, authorId: string, authorName: string, coAuthors: string[], createdAt: number, updatedAt: number,
  *  claimedBy: Claim | null, picks: string[], points: Record<string, number>, reactions: Record<string, string[]>, comments: Comment[], pinned: boolean,
- *  hidden: boolean, masked?: boolean, cluster: string | null, tags: string[]
+ *  hidden: boolean, masked?: boolean, cluster: string | null, tags: string[],
+ *  font?: string | null, cardStyle?: string, shape?: string, collapsed?: boolean, anonymous?: boolean, pulseVotes?: number,
+ *  screenPin?: {x: number, y: number, w: number, h: number} | null, contributorIds?: string[], tabId?: string,
+ *  headers?: string[], rows?: string[][], items?: Array<{id?: string, text: string, done?: boolean}>,
+ *  mergedFromTab?: string | null, mergedAt?: number, imageUrl?: string, shortcut?: Record<string, unknown> | null,
+ *  personName?: string, personRole?: string, personEmail?: string, qrValue?: string,
+ *  budget?: number, effort?: number, overLimit?: boolean, limitBadge?: string,
+ *  meta?: import('../types/core.d.mts').ItemMeta
  * }} Note
  */
-/** @typedef {{id: string, title: string, hint: string, x: number, y: number, w: number, h: number, color: string, pickLimit: number | null, locked: boolean, layout: 'free' | 'grid' | 'compact', autoGrow: boolean}} Section */
+/** @typedef {{id: string, title: string, hint: string, x: number, y: number, w: number, h: number, color: string, pickLimit: number | null, locked: boolean, layout: 'free' | 'grid' | 'compact', autoGrow: boolean, tabId?: string, mergedFromTab?: string | null, mergedAt?: number, budgetLimit?: number, overLimit?: boolean, limitBadge?: string}} Section */
 /** @typedef {{id: string, fromId: string, toId: string, routing: 'straight' | 'step', directed: boolean, label: string, color: string}} Connector */
 /** @typedef {{id: string, label: string, x: number, y: number, noteIds: string[], keywords: string[]}} Cluster */
-/** @typedef {{id: string, kind: 'scale' | 'matrix', title: string, leftLabel: string, rightLabel: string, topLabel: string, bottomLabel: string, x: number, y: number, w: number, h: number, marks: Record<string, {nx: number, ny: number, name: string, color: string, at: number}>}} Checkin */
+/** @typedef {{id: string, kind: 'scale' | 'matrix', title: string, leftLabel: string, rightLabel: string, topLabel: string, bottomLabel: string, x: number, y: number, w: number, h: number, marks: Record<string, {nx: number, ny: number, name: string, color: string, at: number}>, tabId?: string, mergedFromTab?: string | null, mergedAt?: number}} Checkin */
 /** @typedef {{seq: number, type: string, actorName: string, at: number, summary: string}} HistoryEvent */
 /** @typedef {{id: string, sourceTitle: string, createdAt: number, opened: boolean, items: Array<{id: string, text: string, ownerName: string, status: 'open' | 'done' | 'moved', movedNoteId?: string}>}} TimeCapsule */
+/** @typedef {{id: string, kind?: 'entity' | 'tool' | string, title?: string, x: number, y: number, w?: number, h?: number, tabId?: string, visibility?: string, frameless?: boolean, snapshot?: unknown, authorId?: string, authorName?: string, createdAt?: number, frozenAt?: number | null, mergedFromTab?: string | null, mergedAt?: number, tool?: string | null, roomId?: string | null, entityType?: string | null, entityId?: string | null}} BoardEmbed */
 /**
  * @typedef {{
  *  pickMode: 'off' | 'board' | 'section' | 'points', pickLimit: number, pointBudget: number, picksHidden: boolean, allowMemberCreate: boolean,
@@ -205,7 +298,10 @@ export type BoardState = {
  *  phase: null | {index: number, steps: string[]},
  *  spotlight: null | {noteId: string, startedAt: number},
  *  timePoll: null | {startedAt: number, endsAt: number, votes: Record<string, 'more' | 'next'>},
- *  frozen: boolean, maxNotesPerUser: number
+ *  lastFx?: Record<string, unknown> | null,
+ *  frozen: boolean, maxNotesPerUser: number,
+ *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean,
+ *  tabs?: Array<{id: string, title: string, hidden?: boolean, members?: string[]}>
  * }} Settings
  */
 /**
@@ -213,6 +309,10 @@ export type BoardState = {
  *  id: string, title: string, createdAt: number, seq: number, settings: Settings,
  *  sections: Record<string, Section>, notes: Record<string, Note>, connectors: Record<string, Connector>, clusters: Cluster[],
  *  checkins: Record<string, Checkin>, history: HistoryEvent[], capsule: TimeCapsule | null,
+ *  embeds?: Record<string, BoardEmbed>,
+ *  liveWidgets?: Record<string, Record<string, unknown>>,
+ *  projections?: import('../types/core.d.mts').LiveProjectionBinding[],
+ *  locked?: boolean, frozen?: boolean,
  *  people: Record<string, {id: string, name: string, color: string, role: string, firstSeen: number}>,
  *  closedAt: number | null
  * }} BoardState
@@ -301,35 +401,16 @@ export declare function projectState(state: BoardState, viewerId: string): Board
     seq: number;
     settings: Settings;
     sections: Record<string, Section>;
-    notes: Record<string, Note>;
     connectors: Record<string, Connector>;
     clusters: Cluster[];
     checkins: Record<string, Checkin>;
     history: HistoryEvent[];
     capsule: TimeCapsule | null;
-    people: Record<string, {
-        id: string;
-        name: string;
-        color: string;
-        role: string;
-        firstSeen: number;
-    }>;
+    projections?: import('../types/core.d.mts').LiveProjectionBinding[];
+    locked?: boolean;
+    frozen?: boolean;
     closedAt: number | null;
-    liveWidgets: any;
-} | {
-    id: string;
-    title: string;
-    createdAt: number;
-    seq: number;
-    settings: Settings;
-    sections: Record<string, Section>;
-    connectors: Record<string, Connector>;
-    clusters: Cluster[];
-    checkins: Record<string, Checkin>;
-    history: HistoryEvent[];
-    capsule: TimeCapsule | null;
-    closedAt: number | null;
-    liveWidgets: any;
+    liveWidgets: Record<string, Record<string, unknown>>;
     notes: {};
     embeds: {};
     people: Record<string, {
@@ -350,35 +431,16 @@ export declare function patchFor(state: any, touched: any, viewerId: any): {
         seq: number;
         settings: Settings;
         sections: Record<string, Section>;
-        notes: Record<string, Note>;
         connectors: Record<string, Connector>;
         clusters: Cluster[];
         checkins: Record<string, Checkin>;
         history: HistoryEvent[];
         capsule: TimeCapsule | null;
-        people: Record<string, {
-            id: string;
-            name: string;
-            color: string;
-            role: string;
-            firstSeen: number;
-        }>;
+        projections?: import('../types/core.d.mts').LiveProjectionBinding[];
+        locked?: boolean;
+        frozen?: boolean;
         closedAt: number | null;
-        liveWidgets: any;
-    } | {
-        id: string;
-        title: string;
-        createdAt: number;
-        seq: number;
-        settings: Settings;
-        sections: Record<string, Section>;
-        connectors: Record<string, Connector>;
-        clusters: Cluster[];
-        checkins: Record<string, Checkin>;
-        history: HistoryEvent[];
-        capsule: TimeCapsule | null;
-        closedAt: number | null;
-        liveWidgets: any;
+        liveWidgets: Record<string, Record<string, unknown>>;
         notes: {};
         embeds: {};
         people: Record<string, {

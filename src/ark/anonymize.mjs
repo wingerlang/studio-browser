@@ -12,6 +12,7 @@ import {
 } from '../suite/datasets.mjs';
 import {cellKey, colLabelToIndex, evaluateWorkbook, parseNumericInput} from './formula.mjs';
 import {classifySheetColumns} from './patterns.mjs';
+import {jitterProbabilisticSpec, parseProbabilisticSpec} from './probSpec.mjs';
 
 const PNR_RX = /(?<!\d)(?:19|20)?\d{6}[-+]\d{4}(?!\d)|(?<!\d)(?:19|20)\d{10}(?!\d)/g;
 const EMAIL_RX = /[A-Za-z0-9ÅÄÖåäö._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
@@ -243,7 +244,7 @@ export function previewSheetAnonymization(doc, sheetId = null, {seed = 'anon_v1'
   const col = colLabelToIndex(m[1]);
   const row = Number(m[2]) - 1;
   const prof = profiles[String(col)] || {title: m[1], semanticType: 'text', hasHeader: false, dataRowStart: 0};
-  if (prof.hasHeader && row < prof.dataRowStart) {
+  if (prof.hasHeader && row < prof.dataRowStart && !parseProbabilisticSpec(rawStr)) {
    const cleanHdr = activeMapper.scrubText(rawStr);
    if (cleanHdr !== rawStr) changes.push({key: k, raw: cleanHdr});
    continue;
@@ -258,6 +259,9 @@ export function previewSheetAnonymization(doc, sheetId = null, {seed = 'anon_v1'
    nextRaw = activeMapper.mapEmail(rawStr, rowPerson);
   } else if (sem === 'person_name' || sem === 'company' || sem === 'city' || sem === 'role') {
    nextRaw = activeMapper.mapEntity(sem, rawStr);
+  } else if (parseProbabilisticSpec(rawStr)) {
+   const cellPrng = createPrng(deriveCellSeed(seed, sid, k, 'prob_jitter'));
+   nextRaw = jitterProbabilisticSpec(rawStr, cellPrng);
   } else if (sem === 'age' || sem === 'currency' || sem === 'percent' || sem === 'number' || sem === 'date') {
    const cellPrng = createPrng(deriveCellSeed(seed, sid, k, 'jitter'));
    nextRaw = jitterValue(rawStr, sem, prof, cellPrng);
@@ -360,6 +364,11 @@ export function anonymizeWorkbookInMemory(doc, {seed = 'demo_live', preserveForm
   for (const colMeta of Object.values(sheet.columns || {})) {
    if (colMeta?.title) colMeta.title = mapper.scrubText(colMeta.title);
   }
+  if (Array.isArray(sheet.formatRules)) {
+   for (const rule of sheet.formatRules) {
+    if (rule?.value && !parseNumericInput(rule.value)) rule.value = mapper.scrubText(rule.value);
+   }
+  }
   sheet.name = mapper.scrubText(sheet.name || '');
  }
 
@@ -389,6 +398,14 @@ export function anonymizeWorkbookInMemory(doc, {seed = 'demo_live', preserveForm
   clone.people = nextPeople;
  }
  if (clone.title) clone.title = mapper.scrubText(clone.title);
+ if (clone.ruleTemplates && typeof clone.ruleTemplates === 'object') {
+  for (const tpl of Object.values(clone.ruleTemplates)) {
+   if (tpl?.name) tpl.name = mapper.scrubText(tpl.name);
+   if (tpl?.description) tpl.description = mapper.scrubText(tpl.description);
+  }
+ }
+ delete clone.editLog;
+ delete clone.proposals;
  clone.demoAnonymized = true;
  return clone;
 }

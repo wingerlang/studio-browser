@@ -1,15 +1,25 @@
 /**
  * Skapar kontroller för den globala AI-kommandopaletten (`Ctrl+J` / `Cmd+J`).
+ * @param {{
+ *  getServer?: () => string,
+ *  getRoomId?: () => string,
+ *  getHeaders?: () => Record<string, string>,
+ *  getHostEl?: () => HTMLElement | null,
+ *  hostEl?: HTMLElement | null,
+ *  canUse?: () => boolean,
+ *  onApplied?: ((data: Record<string, unknown>) => void) | null,
+ *  onToast?: ((msg: string, opts?: Record<string, unknown>) => void) | null
+ * }} [opts]
  */
 export declare function createAiCommandBarController({ getServer, getRoomId, getHeaders, getHostEl, hostEl, canUse, onApplied, onToast }?: {
-    canUse?: (() => true) | undefined;
-    getHeaders?: (() => {}) | undefined;
-    getHostEl?: (() => HTMLElement) | undefined;
-    getRoomId?: (() => "") | undefined;
-    getServer?: (() => "") | undefined;
-    hostEl?: null | undefined;
-    onApplied?: null | undefined;
-    onToast?: null | undefined;
+    getServer?: () => string;
+    getRoomId?: () => string;
+    getHeaders?: () => Record<string, string>;
+    getHostEl?: () => HTMLElement | null;
+    hostEl?: HTMLElement | null;
+    canUse?: () => boolean;
+    onApplied?: ((data: Record<string, unknown>) => void) | null;
+    onToast?: ((msg: string, opts?: Record<string, unknown>) => void) | null;
 }): {
     open: () => void;
     close: () => void;

@@ -2,7 +2,9 @@
 // Ren ESM utan Node-beroenden; återanvänder befintlig autocomplete-motor och kompilerar till vanliga ops.
 
 import {SAMPLE_SCHEMAS} from '../suite/datasets.mjs';
+import {createTimerToken} from '../suite/liveWidgets.mjs';
 import {compileFillDsl} from './fillDsl.mjs';
+import {parseSimpleRules} from './formatRules.mjs';
 import {cellKey, colIndexToLabel} from './formula.mjs';
 
 function foldSv(s) {
@@ -245,6 +247,56 @@ export const ARK_SLASH_COMMANDS = Object.freeze([
   syntax: '/slumpa-om [grupp]'
  },
  {
+  id: 'berakningar',
+  trigger: '/beräkningar',
+  icon: 'ƒx',
+  label: 'Beräkningsrader (visning & filter)',
+  category: 'Vy',
+  desc: 'Visualisera, filtrera eller växla visning av rader med formler (=)',
+  aliases: ['berakningar', 'formler', 'calc', 'formelrader'],
+  syntax: '/beräkningar [filtrera|alla|formler]'
+ },
+ {
+  id: 'rontgen',
+  trigger: '/röntgen',
+  icon: '🩻',
+  label: 'Röntgenlinser (Härkomst / Känslighet / Död kod)',
+  category: 'Vy',
+  desc: 'Växla röntgenlins: beroendepilar, härkomst & overrides, känslighets-heatmap eller död kod',
+  aliases: ['rontgen', 'xray', 'harkomst', 'kanslighet', 'dodkod'],
+  syntax: '/röntgen [pilar|härkomst|känslighet|död|av]'
+ },
+ {
+  id: 'kontroll',
+  trigger: '/kontroll',
+  icon: '✓',
+  label: 'Modellkontroll (=KONTROLL / =ASSERT)',
+  category: 'Kontroll',
+  desc: 'Lägg till modellkontroll som verifierar antaganden (t.ex. /kontroll B10>=0)',
+  aliases: ['assert', 'check', 'verifiera'],
+  syntax: '/kontroll [villkor]'
+ },
+ {
+  id: 'enhet',
+  trigger: '/enhet',
+  icon: '⚖',
+  label: 'Enhet (h, kWh, km, kr/h, av)',
+  category: 'Format',
+  desc: 'Sätt valfri enhet på kolumnen för härledning & mjuka krockvarningar (t.ex. /enhet kWh)',
+  aliases: ['unit', 'enheter', 'dim'],
+  syntax: '/enhet [h|kWh|km|kr/h|st|av]'
+ },
+ {
+  id: 'forslag',
+  trigger: '/förslag',
+  icon: '🌿',
+  label: 'Förslagsgren & Sandlåda',
+  category: 'Verktyg',
+  desc: 'Starta en isolerad sandlådegren eller granska väntande förslag med semantisk diff',
+  aliases: ['forslag', 'branch', 'sandlada', 'proposal'],
+  syntax: '/förslag [sandlåda|lista]'
+ },
+ {
   id: 'anonymisera',
   trigger: '/anonymisera',
   icon: '🎭',
@@ -253,6 +305,56 @@ export const ARK_SLASH_COMMANDS = Object.freeze([
   desc: 'Förhandsgranska och byt namn, företag, e-post, PNR & belopp mot konsekvent svensk demo-data',
   aliases: ['anonymize', 'maskera', 'demodata', 'pii'],
   syntax: '/anonymisera'
+ },
+ {
+  id: 'oppna',
+  trigger: '/öppna',
+  icon: '📂',
+  label: 'Öppna CSV eller tabulär JSON',
+  category: 'Data',
+  desc: 'Importera CSV, TSV eller JSON med tvåvägssparande direkt tillbaka till filen',
+  aliases: ['oppna', 'csv', 'json', 'importera', 'fil', 'open', 'import'],
+  syntax: '/öppna'
+ },
+ {
+  id: 'osakerhet',
+  trigger: '/osäkerhet',
+  icon: '📊',
+  label: 'Osäkerhet / Probabilistiskt värde',
+  category: 'Format',
+  desc: 'Sätt kolumntyp Osäkerhet och skriv t.ex. 100k..150k, Normal(120k, 15k) eller 60% chans 100k',
+  aliases: ['osakerhet', 'prob', 'intervall', 'chans', 'normal', 'mc', 'montecarlo'],
+  syntax: '/osäkerhet [100k..150k]'
+ },
+ {
+  id: 'tarning',
+  trigger: '/tärning',
+  icon: '🎲',
+  label: 'Interaktiv tärning ({{dice}})',
+  category: 'Data & Slump',
+  desc: 'Infoga en klickbar tärning t.ex. {{dice}}, {{2d6}} eller {{d20}} vars slag går att använda i formler',
+  aliases: ['dice', 'tarning', 'd6', 'd20', '2d6', 'slå', 'sla'],
+  syntax: '/tärning [d6|2d6|d20]'
+ },
+ {
+  id: 'strukturera',
+  trigger: '/strukturera',
+  icon: '✨',
+  label: 'Strukturera markering (tabell, par, grupper)',
+  category: 'Verktyg',
+  desc: 'Städa och ordna markerade celler semantiskt — upprepa för nästa vy',
+  aliases: ['ordna', 'stada', 'tidy', 'organize', 'par', 'gruppera', 'transponera'],
+  syntax: '/strukturera [auto|tabell|par|gruppera|transponera]'
+ },
+ {
+  id: 'timer',
+  trigger: '/timer',
+  icon: '⏱',
+  label: 'Live-timer (klickbar nedräkning)',
+  category: 'Verktyg',
+  desc: 'Infoga en klickbar timer i cellen (kan läsas i formler med =TOSECONDS(A1))',
+  aliases: ['tidtagare', 'nedrakning', 'stopwatch'],
+  syntax: '/timer [5m | 30s | 14:30] [etikett]'
  }
 ]);
 
@@ -1269,7 +1371,16 @@ export function compileSlashCommand(doc, commandOrId, {sheetId = null, col = 0, 
   }
 
   case 'fargregel':
-   uiAction = 'open-rules';
+   if (effectiveArg) {
+    const parsed = parseSimpleRules(effectiveArg, {defaultScope: `col:${col}`, activeCol: col, activeRow: row});
+    if (!parsed.ok) return {ok: false, error: parsed.error};
+    for (const rule of parsed.rules) {
+     ops.push({type: 'formatRule:upsert', sheetId: sid, rule});
+    }
+    toast = `Lade till ${parsed.rules.length} ${parsed.rules.length === 1 ? 'regel' : 'regler'} (Ctrl+Z ångrar)`;
+   } else {
+    uiAction = 'open-rules';
+   }
    break;
 
   case 'frys': {
@@ -1359,10 +1470,125 @@ export function compileSlashCommand(doc, commandOrId, {sheetId = null, col = 0, 
    toast = effectiveArg ? `Slumpade om grupp "${effectiveArg}" (Ctrl+Z ångrar)` : 'Slumpade om alla slumptal (Ctrl+Z ångrar)';
    break;
 
+  case 'berakningar': {
+   const sub = foldSv(effectiveArg);
+   if (sub === 'filtrera' || sub === 'filter' || sub === 'endast') {
+    uiAction = 'toggle-calc-filter';
+   } else if (sub === 'alla' || sub === 'visa') {
+    uiAction = 'show-all-calc-rows';
+   } else if (sub === 'formler' || sub === 'raw') {
+    uiAction = 'toggle-calc-formulas';
+   } else {
+    uiAction = 'open-calc-rows';
+   }
+   break;
+  }
+
+  case 'rontgen': {
+   const sub = foldSv(effectiveArg);
+   let lens = null;
+   let active = true;
+   if (sub === 'av' || sub === 'off' || sub === 'stang') {
+    active = false;
+   } else if (sub.startsWith('har') || sub.startsWith('prov') || sub.startsWith('over')) {
+    lens = 'provenance';
+   } else if (sub.startsWith('kan') || sub.startsWith('sens') || sub.startsWith('heat')) {
+    lens = 'sensitivity';
+   } else if (sub.startsWith('dod') || sub.startsWith('dead') || sub.startsWith('spok')) {
+    lens = 'deadcode';
+   } else if (sub.startsWith('pil') || sub.startsWith('lin') || sub.startsWith('dep')) {
+    lens = 'lineage';
+   }
+   uiAction = 'xray';
+   uiPayload = {lens, active};
+   toast = !active ? 'Röntgen av' : lens ? `Röntgenlins: ${lens}` : 'Röntgenlinser';
+   break;
+  }
+
+  case 'kontroll': {
+   if (effectiveArg) {
+    const cond = effectiveArg.replace(/^=/, '').trim();
+    ops.push({type: 'cell:set', sheetId: sid, key, raw: `=KONTROLL(${cond}; "Kontroll bruten: ${cond.replace(/"/g, "'")}")`});
+    toast = `Lade till modellkontroll i ${key}`;
+   } else {
+    uiAction = 'insert-formula';
+    insertText = '=KONTROLL(; "Kontroll bruten")';
+   }
+   break;
+  }
+
+  case 'enhet': {
+   const argClean = String(effectiveArg || '').trim();
+   const low = foldSv(argClean);
+   const nextUnit = !argClean || low === 'av' || low === 'ingen' || low === 'off' ? '' : argClean.slice(0, 16);
+   ops.push({type: 'col:update', sheetId: sid, col, patch: {unit: nextUnit}});
+   toast = nextUnit ? `Kolumnenhet satt till "${nextUnit}"` : 'Kolumnenhet borttagen';
+   break;
+  }
+
+  case 'forslag': {
+   const sub = foldSv(effectiveArg);
+   if (sub.startsWith('sand') || sub.startsWith('ny') || sub === 'start') {
+    uiAction = 'start-sandbox';
+   } else {
+    uiAction = 'open-scenarios';
+   }
+   break;
+  }
+
   case 'anonymisera':
    uiAction = 'open-anonymize';
    if (effectiveArg) uiPayload = {seed: effectiveArg};
    break;
+
+  case 'oppna':
+   uiAction = 'open-data-file';
+   break;
+
+  case 'osakerhet':
+   ops.push({type: 'col:update', sheetId: sid, col, patch: {type: 'probabilistic'}});
+   if (effectiveArg) {
+    ops.push({type: 'cell:set', sheetId: sid, key, raw: effectiveArg});
+    toast = `Osäkerhetsvärde satt (${effectiveArg})`;
+   } else {
+    uiAction = 'focus-edit';
+    insertText = existingRaw && !existingRaw.startsWith('/') ? existingRaw : '100k..150k';
+    toast = 'Kolumntyp satt till Osäkerhet — skriv t.ex. 100k..150k eller 60% chans 100k';
+   }
+   break;
+
+  case 'tarning': {
+   const argClean = String(effectiveArg || '').trim();
+   const diceRaw = argClean
+    ? argClean.startsWith('{{')
+     ? argClean
+     : /^(?:dice|tärning|tarning|\d{0,2}d\d+)$/i.test(argClean.split(/[:#]/)[0].trim())
+       ? `{{${argClean}}}`
+       : `{{dice:${argClean}}}`
+    : '{{dice}}';
+   ops.push({type: 'cell:set', sheetId: sid, key, raw: diceRaw});
+   toast = `Tärning infogad (${diceRaw}) — klicka på tärningen för att slå`;
+   break;
+  }
+
+  case 'strukturera': {
+   const sub = foldSv(effectiveArg);
+   let mode = 'auto';
+   if (sub.startsWith('tabell') || sub.startsWith('kompakt') || sub === 'compact') mode = 'compact-table';
+   else if (sub.startsWith('par') || sub.startsWith('pair')) mode = 'pairs';
+   else if (sub.startsWith('grupp') || sub.startsWith('klust') || sub === 'group') mode = 'group';
+   else if (sub.startsWith('transp')) mode = 'transpose';
+   uiAction = 'organize-selection';
+   uiPayload = {mode};
+   break;
+  }
+
+  case 'timer': {
+   const token = createTimerToken(effectiveArg || '5m');
+   ops.push({type: 'cell:set', sheetId: sid, key, raw: token});
+   toast = `Timer infogad — starta den och referera med =TOSECONDS(${key})`;
+   break;
+  }
 
   default:
    return {ok: false, error: 'Okänt snabbkommando.'};

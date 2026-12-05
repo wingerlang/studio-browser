@@ -61,20 +61,75 @@ export declare function collectCommandContext(hostEl: any, overrides?: {}): {
 };
 /**
  * Öppnar den gemensamma Ctrl+K-kommandopaletten & Magic Finder i angiven container.
+ * @param {{
+ *  mountEl?: HTMLElement | ShadowRoot | null,
+ *  hostEl?: HTMLElement | null,
+ *  targetTool?: string,
+ *  apiBase?: string,
+ *  unlockedTools?: Set<string> | null,
+ *  getSourceDocs?: () => Array<{ tool: string, doc?: { title?: string }, roomId: string, title?: string }>,
+ *  onInsert?: (items: unknown[], mode: string) => void | Promise<void>,
+ *  onCreateTool?: ((spec: Record<string, unknown>) => void | Promise<void>) | null,
+ *  initialMode?: 'hybrid' | 'insert',
+ *  initialQuery?: string,
+ *  contextOverrides?: Record<string, unknown> | null,
+ *  finderHelpers?: {
+ *   CATEGORIES?: Array<{ id: string, label: string }>,
+ *   INSERT_MODES?: Array<{ id: string, label: string, hint: string }>,
+ *   extractRoomSlices?: (tool: string, doc: unknown, roomId: string, title?: string) => Array<Record<string, unknown>>,
+ *   extractFileSlices?: (file?: { name?: string, mimeType?: string, textContent?: string, dataUrl?: string }) => Array<Record<string, unknown>>,
+ *   prepareFinderInsertItems?: (items: unknown[], mode: string) => unknown[],
+ *   readLocalFile?: (file: File) => Promise<Array<Record<string, unknown>>>,
+ *   listFinderProviders?: () => Array<{ search: (query: string, ctx: Record<string, unknown>) => unknown }>,
+ *   fetchC3BuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>,
+ *   fetchHostBuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>
+ *  } | null
+ * }} [opts]
  */
 export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBase, unlockedTools, getSourceDocs, onInsert, onCreateTool, initialMode, initialQuery, contextOverrides, finderHelpers }?: {
-    apiBase?: string | undefined;
-    contextOverrides?: null | undefined;
-    finderHelpers?: null | undefined;
-    getSourceDocs?: (() => never[]) | undefined;
-    hostEl?: null | undefined;
-    initialMode?: string | undefined;
-    initialQuery?: string | undefined;
-    mountEl?: null | undefined;
-    onCreateTool?: null | undefined;
-    onInsert?: (() => Promise<void>) | undefined;
-    targetTool?: string | undefined;
-    unlockedTools?: null | undefined;
+    mountEl?: HTMLElement | ShadowRoot | null;
+    hostEl?: HTMLElement | null;
+    targetTool?: string;
+    apiBase?: string;
+    unlockedTools?: Set<string> | null;
+    getSourceDocs?: () => Array<{
+        tool: string;
+        doc?: {
+            title?: string;
+        };
+        roomId: string;
+        title?: string;
+    }>;
+    onInsert?: (items: unknown[], mode: string) => void | Promise<void>;
+    onCreateTool?: ((spec: Record<string, unknown>) => void | Promise<void>) | null;
+    initialMode?: 'hybrid' | 'insert';
+    initialQuery?: string;
+    contextOverrides?: Record<string, unknown> | null;
+    finderHelpers?: {
+        CATEGORIES?: Array<{
+            id: string;
+            label: string;
+        }>;
+        INSERT_MODES?: Array<{
+            id: string;
+            label: string;
+            hint: string;
+        }>;
+        extractRoomSlices?: (tool: string, doc: unknown, roomId: string, title?: string) => Array<Record<string, unknown>>;
+        extractFileSlices?: (file?: {
+            name?: string;
+            mimeType?: string;
+            textContent?: string;
+            dataUrl?: string;
+        }) => Array<Record<string, unknown>>;
+        prepareFinderInsertItems?: (items: unknown[], mode: string) => unknown[];
+        readLocalFile?: (file: File) => Promise<Array<Record<string, unknown>>>;
+        listFinderProviders?: () => Array<{
+            search: (query: string, ctx: Record<string, unknown>) => unknown;
+        }>;
+        fetchC3BuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>;
+        fetchHostBuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>;
+    } | null;
 }): {
     close: () => void;
     handleEscape: () => void;
@@ -83,11 +138,13 @@ export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBas
 } | null;
 /**
  * Öppnar den enade kommandopaletten för ett registrerat Concept-verktyg (eller dess aktiva Studio-flik).
+ * @param {HTMLElement | null} hostEl
+ * @param {{ initialMode?: 'hybrid' | 'insert', initialQuery?: string, toggle?: boolean }} [opts]
  */
-export declare function openPaletteForHost(hostEl: any, { initialMode, initialQuery, toggle }?: {
-    initialMode?: string | undefined;
-    initialQuery?: string | undefined;
-    toggle?: boolean | undefined;
+export declare function openPaletteForHost(hostEl: HTMLElement | null, { initialMode, initialQuery, toggle }?: {
+    initialMode?: 'hybrid' | 'insert';
+    initialQuery?: string;
+    toggle?: boolean;
 }): any;
 export declare function openPaletteForActiveHost(opts?: {}): any;
 export { BUILTIN_MASTER_COMMANDS, COMMAND_COLLECT_EVENT, registerGlobalCommand, unregisterGlobalCommand } from './commands.mjs';

@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applyNotesOp} from './model.mjs';
 
@@ -5,6 +6,7 @@ export const NOTES_MANIFEST = defineToolManifest({
  tool: 'notes',
  label: 'Concept | Notes',
  summary: 'Anteckningsbok & snabbkort med rubriker, stycken, checklistor, tabeller och sektioner.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'pingMention', 'rollDice', 'toast'],
  apply: (doc, op, actor) => applyNotesOp(doc, op, actor),
  ops: {
   'note:setTitle': {description: 'Byt titel på anteckningsboken.', risk: 'write', params: {title: 'string'}},
@@ -88,7 +90,8 @@ export const NOTES_MANIFEST = defineToolManifest({
    description: 'Uppdatera inbäddad live-widget i Notes.',
    risk: 'write',
    params: {id: 'string', kind: 'string', action: 'string?', pageId: 'string?'}
-  }
+  },
+  ...itemMetaManifestOps({pageId: 'string?', blockId: 'string?', targetId: 'string?'})
  },
  summarize(doc, {focusId = null} = {}) {
   const sections = Object.values(doc.sections || {}).map(s => ({id: s.id, title: s.title}));

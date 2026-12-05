@@ -94,6 +94,7 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             detail: string;
         })[];
         streams: ({
+            value?: undefined;
             kind: string;
             id: string;
             streamId: string;
@@ -110,7 +111,6 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             formulaToken: string;
             countSnippet: string;
             detail: string;
-            value?: undefined;
             unit?: undefined;
             labelText?: undefined;
         } | {
@@ -259,6 +259,7 @@ export declare function createMockGraphProvider(overrides?: {}): {
             detail: string;
         })[];
         streams: ({
+            value?: undefined;
             kind: string;
             id: string;
             streamId: string;
@@ -275,7 +276,6 @@ export declare function createMockGraphProvider(overrides?: {}): {
             formulaToken: string;
             countSnippet: string;
             detail: string;
-            value?: undefined;
             unit?: undefined;
             labelText?: undefined;
         } | {

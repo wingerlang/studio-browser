@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applyDeckOp} from './model.mjs';
 
@@ -5,6 +6,7 @@ export const DECK_MANIFEST = defineToolManifest({
  tool: 'deck',
  label: 'Concept | Deck',
  summary: 'Interaktiva presentationer med slides, layouter, teman, möteskontext, Q&A och live-bindningar.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'advanceStagePhase', 'pingMention', 'toast'],
  apply: (doc, op, actor) => applyDeckOp(doc, op, actor),
  ops: {
   'slide.add': {
@@ -149,7 +151,8 @@ export const DECK_MANIFEST = defineToolManifest({
   'qa.resolve': {description: 'Markera en Q&A-fråga som besvarad/löst.', risk: 'write', params: {qaId: 'string', resolved: 'boolean?'}},
   'qa.delete': {description: 'Ta bort en Q&A-fråga.', risk: 'destructive', params: {qaId: 'string'}},
   'reaction.send': {description: 'Skicka reaktionsemoji eller reaktion under presentation.', risk: 'write', params: {emoji: 'string'}},
-  'widget.update': {description: 'Uppdatera inbäddad live-widget i Deck.', risk: 'write', params: {id: 'string', kind: 'string', action: 'string?'}}
+  'widget.update': {description: 'Uppdatera inbäddad live-widget i Deck.', risk: 'write', params: {id: 'string', kind: 'string', action: 'string?'}},
+  ...itemMetaManifestOps({slideId: 'string?', blockId: 'string?', targetId: 'string?'})
  },
  summarize(doc, {focusId = null} = {}) {
   const slides = Array.isArray(doc.slides) ? doc.slides : [];

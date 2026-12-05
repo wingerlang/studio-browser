@@ -71,6 +71,16 @@ export function partitionInboxActions(actions = [], {unlockedActionIds = [], now
 
 /**
  * Skapar en fristående controller för slide-over-inkorgen `Mitt`.
+ * @param {{
+ *  getServer?: () => string,
+ *  getHeaders?: () => Record<string, string>,
+ *  getHostEl?: () => HTMLElement | null,
+ *  getCoreActions?: (() => Promise<{ actions?: Array<Record<string, unknown>>, unlockedActionIds?: string[] } | null>) | null,
+ *  onOpenDoc?: ((docId: string | { id: string, tool?: string, adminKey?: string }, tool?: string) => unknown | Promise<unknown>) | null,
+ *  toolUrl?: ((id: string, targetTool?: string) => string) | null,
+ *  onCountsChanged?: ((counts: { openTodoCount: number, unreadCount: number }) => void) | null,
+ *  onToast?: ((msg: string) => void) | null
+ * }} [opts]
  */
 export function createMyInboxController({
  getServer = () => '',

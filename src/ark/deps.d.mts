@@ -102,6 +102,8 @@ export declare function projectArkSheetForPrincipal(doc: Record<string, any>, sh
     cellSecurity: {};
     declassifiedKeys: any;
     scenarios?: any;
+    cellMeta?: {} | undefined;
+    rowMeta?: {} | undefined;
 };
 /**
  * Beräknar riktade impuls-kanter nedströms när en eller flera celler ändras
@@ -155,8 +157,11 @@ export declare function inspectPatternFillAhead(sheet: any, evalCells: {} | unde
 /**
  * Avgör om piltangenter i en formeleditor just nu kan peka/välja en cellreferens
  * (t.ex. direkt efter `=`, operator, `;`, `,`, `(` eller medan en pilvald referens redan är aktiv).
+ * När `editMode` är aktivt eller markören står direkt före en befintlig identifierare/referens får piltangenterna flytta textmarkören fritt.
  */
-export declare function canArrowPickFormulaRef(value: any, cursorPos: any, hasActivePick?: boolean): boolean;
+export declare function canArrowPickFormulaRef(value: any, cursorPos: any, hasActivePick?: boolean, { editMode }?: {
+    editMode?: boolean | undefined;
+}): boolean;
 /**
  * Beräknar böjda Bézier-banor för spårpilar och impulser så att parallella/kollinjära
  * pilar längs samma rad eller kolumn böjer runt varandra med egna spår (lanes) utan att klippas under rubriken.

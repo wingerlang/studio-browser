@@ -47,11 +47,21 @@ export declare function inferChartFromRange(doc: any, sheetId?: null, rangeStr?:
 export declare function extractChartDataset(doc: any, sheetId: any, chart: any, { themeId }?: {
     themeId?: null | undefined;
 }): {
+    labels: never[];
+    series: never[];
+    min: number;
+    max: number;
+    sumFirst: number;
+    isEmpty: boolean;
+    sheetId?: undefined;
+} | {
+    sheetId: any;
     labels: string[];
     series: {
         name: any;
         color: string;
         values: never[];
+        cellKeys: never[];
     }[];
     min: number;
     max: number;
@@ -59,8 +69,9 @@ export declare function extractChartDataset(doc: any, sheetId: any, chart: any, 
     isEmpty: boolean;
 };
 /** Rendera ren, kontraststark SVG för 5 diagramtyper (`bar`, `hbar`, `line`, `area`, `donut`). */
-export declare function renderChartSvg(dataset: any, { type, width, height, showValues, themeMode, themeId }?: {
+export declare function renderChartSvg(dataset: any, { type, width, height, showValues, themeMode, themeId, interactive }?: {
     height?: number | undefined;
+    interactive?: boolean | undefined;
     showValues?: boolean | undefined;
     themeId?: null | undefined;
     themeMode?: string | undefined;

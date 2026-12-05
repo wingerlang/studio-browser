@@ -41,8 +41,8 @@ export declare function buildNotesSampleOps(doc?: {}, { schema, pageId, seed }?:
     headers?: undefined;
     rows?: undefined;
 } | {
-    level?: undefined;
     text?: undefined;
+    level?: undefined;
     type: string;
     pageId: any;
     kind: string;

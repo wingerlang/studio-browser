@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applyArkOp} from './model.mjs';
 
@@ -5,6 +6,7 @@ export const ARK_MANIFEST = defineToolManifest({
  tool: 'ark',
  label: 'Concept | Ark',
  summary: 'Realtidskalkylark med blad, formler (=SUMMA, =OM), kolumntyper, namngivna intervall och KPI:er.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'setCell', 'pingMention', 'rollDice', 'toast'],
  apply: (doc, op, actor) => applyArkOp(doc, op, actor),
  ops: {
   'ark:setTitle': {description: 'Byt titel på arbetsboken.', risk: 'write', params: {title: 'string'}},
@@ -37,13 +39,32 @@ export const ARK_MANIFEST = defineToolManifest({
    risk: 'destructive',
    params: {sheetId: 'string?', ruleId: 'string'}
   },
+  'ruleTemplate:save': {
+   description: 'Spara en återanvändbar regelmall i arbetsboken.',
+   risk: 'write',
+   params: {sheetId: 'string?', template: 'object?', name: 'string?', scope: 'string?', rules: 'array?'}
+  },
+  'ruleTemplate:delete': {
+   description: 'Ta bort en sparad regelmall.',
+   risk: 'destructive',
+   params: {id: 'string'}
+  },
+  'ruleTemplate:apply': {
+   description: 'Applicera en regelmall på en rad, kolumn, markering eller hela bladet.',
+   risk: 'write',
+   params: {sheetId: 'string?', templateId: 'string?', rules: 'array?', scope: 'string?', replaceScope: 'boolean?'}
+  },
   'cell:set': {
    description: 'Sätt råvärde eller =formel i en cell (key t.ex. A1).',
    risk: 'write',
    params: {sheetId: 'string?', key: 'string', raw: 'string'}
   },
   'cell:batch': {description: 'Uppdatera flera celler på samma blad samtidigt.', risk: 'write', params: {sheetId: 'string?', changes: 'array'}},
-  'cell:merge': {description: 'Slå ihop ett cellområde (t.ex. A1:C2) till en cell.', risk: 'write', params: {sheetId: 'string?', range: 'string'}},
+  'cell:merge': {
+   description: 'Slå ihop ett cellområde (t.ex. A1:C2) till en cell med kontextsmart strategi.',
+   risk: 'write',
+   params: {sheetId: 'string?', range: 'string', strategy: 'string?', separator: 'string?', joinValues: 'boolean?'}
+  },
   'cell:unmerge': {
    description: 'Dela upp sammanslagna celler i ett område eller en cell.',
    risk: 'write',
@@ -162,7 +183,38 @@ export const ARK_MANIFEST = defineToolManifest({
    description: 'Uppdatera inbäddad live-widget (timer, poll, etc.).',
    risk: 'write',
    params: {id: 'string', kind: 'string', action: 'string?'}
-  }
+  },
+  'proposal:create': {
+   description: 'Skapa en isolerad förslagsgren (sandlåda/AI) utan att skriva direkt i arket.',
+   risk: 'write',
+   params: {id: 'string?', title: 'string?', summary: 'string?', source: 'string?', ops: 'array'}
+  },
+  'proposal:accept': {
+   description: 'Verkställ ett godkänt förslag till aktiva arket.',
+   risk: 'write',
+   params: {id: 'string', remove: 'boolean?'}
+  },
+  'proposal:discard': {
+   description: 'Kasta ett väntande förslag.',
+   risk: 'destructive',
+   params: {id: 'string'}
+  },
+  'projection:bind': {
+   description: 'Koppla ett kalkylblad till ett Board-rum i 1:1-projektion.',
+   risk: 'write',
+   params: {sheetId: 'string?', binding: 'object'}
+  },
+  'projection:unbind': {
+   description: 'Koppla loss en aktiv 1:1-projektion från bladet.',
+   risk: 'destructive',
+   params: {sheetId: 'string?', id: 'string?', sourceRoomId: 'string?'}
+  },
+  'projection:syncSheet': {
+   description: 'Synka projicerade rader, celler och itemMeta atomiskt från liveProjection.',
+   risk: 'write',
+   params: {sheetId: 'string?', sheetPatch: 'object', binding: 'object?'}
+  },
+  ...itemMetaManifestOps({sheetId: 'string?', key: 'string?', row: 'number?'})
  },
  summarize(doc, {focusId = null} = {}) {
   const sheets = Object.values(doc.sheets || {});

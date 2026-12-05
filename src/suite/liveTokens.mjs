@@ -38,7 +38,7 @@ function queryOne(el, selector) {
  * Kopplar ett lättviktigt ticker-intervall till `rootEl` som uppdaterar `.c-chip-lbl` in-place
  * för live-klockor (`.c-chip[data-live-clock]`) och timer-/nedräkningstokens (`[data-live-timer]`, `[data-live-countdown]`).
  */
-export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetState = null, now = () => Date.now()} = {}) {
+export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetState = null, now = () => Date.now(), onTick = null} = {}) {
  let timerId = null;
  let activeIntervalMs = 0;
  let disconnected = false;
@@ -80,6 +80,7 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
 
  const updateElements = ({clocks, timers}) => {
   const currentNow = readNow();
+  let changedCount = 0;
 
   for (const chip of clocks) {
    const liveKey = readAttr(chip, 'data-live-key', 'liveKey') || readAttr(chip, 'data-chip-raw', 'chipRaw');
@@ -94,6 +95,7 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
    const lbl = queryOne(chip, '.c-chip-lbl');
    if (lbl && lbl.textContent !== nextText) {
     lbl.textContent = nextText;
+    changedCount += 1;
    }
    if (chip.dataset?.chipPlain !== undefined && chip.dataset.chipPlain !== nextText) {
     chip.dataset.chipPlain = nextText;
@@ -150,8 +152,11 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
      nextText = formatCountdownMs(state.remainingMs);
      isDone = Number(state.remainingMs) <= 0;
     } else if (state || specRaw) {
+     /** @type {{ label?: string, targetMs?: number, raw?: string }} */
      const parsedSpec = specRaw
-      ? (String(specRaw).trim().startsWith('[[') ? parseCountdownToken(specRaw, currentNow) : parseCountdownSpec(specRaw, currentNow)) || {}
+      ? /** @type {{ label?: string, targetMs?: number, raw?: string }} */ (
+         (String(specRaw).trim().startsWith('[[') ? parseCountdownToken(specRaw, currentNow) : parseCountdownSpec(specRaw, currentNow)) || {}
+        )
       : {};
      const targetInput =
       state && typeof state === 'object' ? {...parsedSpec, ...state, label: state?.label || parsedSpec.label} : parsedSpec.targetMs ? parsedSpec : specRaw;
@@ -165,13 +170,18 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
    const lbl = queryOne(el, '.c-chip-lbl');
    if (lbl && lbl.textContent !== nextText) {
     lbl.textContent = nextText;
+    changedCount += 1;
    }
    if (el.dataset?.chipPlain !== undefined && el.dataset.chipPlain !== nextText) {
     el.dataset.chipPlain = nextText;
    }
+   const wasDone = el.classList?.contains?.('is-done');
    el.classList?.toggle?.('is-done', Boolean(isDone));
+   if (Boolean(isDone) !== Boolean(wasDone)) changedCount += 1;
    if (isRunning !== null) {
+    const wasRunning = el.classList?.contains?.('is-running');
     el.classList?.toggle?.('is-running', Boolean(isRunning));
+    if (Boolean(isRunning) !== Boolean(wasRunning)) changedCount += 1;
    }
    if (timerKey && state && typeof state === 'object') {
     const durMs = Number(state.durationMs) || (Number(state.duration) ? Number(state.duration) * 1000 : 0);
@@ -190,6 +200,7 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
     }
    }
   }
+  return {now: currentNow, changedCount, clockCount: clocks.length, timerCount: timers.length};
  };
 
  const syncCadence = targetMs => {
@@ -208,9 +219,16 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
  function tick() {
   if (disconnected || !rootEl) return;
   const scanned = scanTargets();
-  updateElements(scanned);
+  const stats = updateElements(scanned);
   if (scanned.targetMs !== activeIntervalMs) {
    syncCadence(scanned.targetMs);
+  }
+  if (typeof onTick === 'function') {
+   try {
+    onTick(stats);
+   } catch {
+    // Isolera callback-fel från ticker-loopen
+   }
   }
  }
 

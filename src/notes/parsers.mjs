@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy parser module (typed incrementally in follow-up waves)
 // Parsers & 2-vägskonverterare för Studio | Notes:
 // CSV / JSON / Markdown-tabell <-> Tabellblock / Checklista / Studio-block
 
@@ -345,6 +344,16 @@ export function matchParagraphListShortcut(text, {suppressedTriggers = null, all
  * - På den enda raden (tom eller vid markörposition 0): växla tillbaka till vanligt textblock
  *   (behåller '+' eller '*' om blocket precis auto-konverterades och fältet är tomt).
  * - På tom rad bland flera rader: ta bort raden och flytta fokus till föregående rad.
+ * @param {{
+ *  items?: Array<{ id?: string }>,
+ *  itemId?: string | null,
+ *  value?: string,
+ *  selectionStart?: number,
+ *  selectionEnd?: number,
+ *  lastAutoConverted?: { pageId?: string, blockId?: string, itemId?: string, trigger?: string } | null,
+ *  pageId?: string,
+ *  blockId?: string
+ * }} [opts]
  */
 export function resolveListBackspaceAction({
  items = [],

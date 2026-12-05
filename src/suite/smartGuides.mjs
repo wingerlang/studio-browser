@@ -489,18 +489,13 @@ function collectSpacingGuideForAxis(snappedBox, items, axis) {
 /**
  * Beräknar hastighetsstyrda smarta hjälplinjer, snäpp och jämna avstånd för ett draget objekt.
  * Beräknas alltid mot rått osnäppt `dragRect` så att frigöring sker direkt utan gummibandshopp.
- * @param {{ id?: string, x: number, y: number, w: number, h: number }} dragRect
- * @param {Array<{ id: string, x: number, y: number, w: number, h: number, kind?: 'item'|'section'|'stage' }>} candidates
- * @param {{
- *  zoom?: number,
- *  velocityPxPerSec?: number,
- *  maxSnapVelocity?: number,
- *  screenThresholdPx?: number,
- *  altBypass?: boolean,
- *  prevSnap?: { xKey?: string | null, yKey?: string | null } | null,
- *  stageRect?: { id?: string, x?: number, y?: number, w: number, h: number } | null,
- *  checkEqualSpacing?: boolean
- * }} [opts]
+/**
+ * @param {{ id: string, left: number, right: number, top: number, bottom: number, w: number, h: number }} dragBox
+ * @param {Array<{ id: string, kind?: string, left: number, right: number, top: number, bottom: number, w: number, h: number }>} items
+ * @param {'x' | 'y'} axis
+ * @param {number} dockThreshold
+ * @param {number} dockGap
+ * @param {string | null | undefined} prevKey
  */
 function findDockMatch(dragBox, items, axis, dockThreshold, dockGap, prevKey) {
  const isX = axis === 'x';
@@ -592,6 +587,22 @@ function collectDockGuidesForAxis(snappedBox, items, axis, dockGap) {
 /**
  * Beräknar smarta hjälplinjer, jämna avstånd och valfri kant-till-kant-dockning vid förflyttning av ett canvas-objekt.
  * Returnerar snäppad position, delta och geometridata för SVG-rendering.
+ * @param {{ id?: string, x: number, y: number, w: number, h: number }} dragRect
+ * @param {Array<{ id: string, x: number, y: number, w: number, h: number, kind?: 'item'|'section'|'stage' }>} [candidates]
+ * @param {{
+ *  zoom?: number,
+ *  velocityPxPerSec?: number,
+ *  maxSnapVelocity?: number,
+ *  screenThresholdPx?: number,
+ *  altBypass?: boolean,
+ *  prevSnap?: { xKey?: string | null, yKey?: string | null } | null,
+ *  stageRect?: { id?: string, x?: number, y?: number, w?: number, h?: number } | null,
+ *  checkEqualSpacing?: boolean,
+ *  enableDock?: boolean,
+ *  dockGap?: number,
+ *  dockThresholdPx?: number,
+ *  checkDocking?: boolean
+ * }} [opts]
  */
 export function computeSmartGuides(dragRect, candidates = [], opts = {}) {
  const dragBox = normalizeBox(dragRect, 'drag');
@@ -734,7 +745,8 @@ export function computeSmartGuides(dragRect, candidates = [], opts = {}) {
  * @param {{
  *  vGuide?: { x: number, y1: number, y2: number, kind?: string, anchors?: Array<{ x: number, y: number }> } | null,
  *  hGuide?: { y: number, x1: number, x2: number, kind?: string, anchors?: Array<{ x: number, y: number }> } | null,
- *  spacingGuides?: Array<{ axis: 'x'|'y', gap: number, segments: Array<{ x1: number, y1: number, x2: number, y2: number }> }>
+ *  spacingGuides?: Array<{ axis: 'x'|'y', gap: number, segments: Array<{ x1: number, y1: number, x2: number, y2: number }> }>,
+ *  dockGuides?: Array<{ axis: 'x'|'y', x?: number, y?: number, gap: number, targetId?: string, seam?: { x1: number, y1: number, x2: number, y2: number } }>
  * } | null} result
  * @param {{ width?: number, height?: number, viewBox?: string | null, color?: string, zoom?: number }} [opts]
  * @returns {string}

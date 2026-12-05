@@ -31,13 +31,65 @@ export declare function createVelocityTracker({ windowMs }?: {
 /**
  * Beräknar smarta hjälplinjer, jämna avstånd och valfri kant-till-kant-dockning vid förflyttning av ett canvas-objekt.
  * Returnerar snäppad position, delta och geometridata för SVG-rendering.
+ * @param {{ id?: string, x: number, y: number, w: number, h: number }} dragRect
+ * @param {Array<{ id: string, x: number, y: number, w: number, h: number, kind?: 'item'|'section'|'stage' }>} [candidates]
+ * @param {{
+ *  zoom?: number,
+ *  velocityPxPerSec?: number,
+ *  maxSnapVelocity?: number,
+ *  screenThresholdPx?: number,
+ *  altBypass?: boolean,
+ *  prevSnap?: { xKey?: string | null, yKey?: string | null } | null,
+ *  stageRect?: { id?: string, x?: number, y?: number, w?: number, h?: number } | null,
+ *  checkEqualSpacing?: boolean,
+ *  enableDock?: boolean,
+ *  dockGap?: number,
+ *  dockThresholdPx?: number,
+ *  checkDocking?: boolean
+ * }} [opts]
  */
-export declare function computeSmartGuides(dragRect: any, candidates?: any[], opts?: {}): {
+export declare function computeSmartGuides(dragRect: {
+    id?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}, candidates?: Array<{
+    id: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    kind?: 'item' | 'section' | 'stage';
+}>, opts?: {
+    zoom?: number;
+    velocityPxPerSec?: number;
+    maxSnapVelocity?: number;
+    screenThresholdPx?: number;
+    altBypass?: boolean;
+    prevSnap?: {
+        xKey?: string | null;
+        yKey?: string | null;
+    } | null;
+    stageRect?: {
+        id?: string;
+        x?: number;
+        y?: number;
+        w?: number;
+        h?: number;
+    } | null;
+    checkEqualSpacing?: boolean;
+    enableDock?: boolean;
+    dockGap?: number;
+    dockThresholdPx?: number;
+    checkDocking?: boolean;
+}): {
     snappedX: number;
     snappedY: number;
     dx: number;
     dy: number;
     vGuide: {
+        y?: undefined;
         x: number;
         y1: number;
         y2: number;
@@ -46,7 +98,6 @@ export declare function computeSmartGuides(dragRect: any, candidates?: any[], op
             x: number;
             y: number;
         }[];
-        y?: undefined;
         x1?: undefined;
         x2?: undefined;
     } | {
@@ -63,6 +114,7 @@ export declare function computeSmartGuides(dragRect: any, candidates?: any[], op
         }[];
     } | null;
     hGuide: {
+        y?: undefined;
         x: number;
         y1: number;
         y2: number;
@@ -71,7 +123,6 @@ export declare function computeSmartGuides(dragRect: any, candidates?: any[], op
             x: number;
             y: number;
         }[];
-        y?: undefined;
         x1?: undefined;
         x2?: undefined;
     } | {
@@ -117,7 +168,8 @@ export declare function computeSmartGuides(dragRect: any, candidates?: any[], op
  * @param {{
  *  vGuide?: { x: number, y1: number, y2: number, kind?: string, anchors?: Array<{ x: number, y: number }> } | null,
  *  hGuide?: { y: number, x1: number, x2: number, kind?: string, anchors?: Array<{ x: number, y: number }> } | null,
- *  spacingGuides?: Array<{ axis: 'x'|'y', gap: number, segments: Array<{ x1: number, y1: number, x2: number, y2: number }> }>
+ *  spacingGuides?: Array<{ axis: 'x'|'y', gap: number, segments: Array<{ x1: number, y1: number, x2: number, y2: number }> }>,
+ *  dockGuides?: Array<{ axis: 'x'|'y', x?: number, y?: number, gap: number, targetId?: string, seam?: { x1: number, y1: number, x2: number, y2: number } }>
  * } | null} result
  * @param {{ width?: number, height?: number, viewBox?: string | null, color?: string, zoom?: number }} [opts]
  * @returns {string}
@@ -152,6 +204,19 @@ export declare function renderSmartGuidesSvg(result: {
             x2: number;
             y2: number;
         }>;
+    }>;
+    dockGuides?: Array<{
+        axis: 'x' | 'y';
+        x?: number;
+        y?: number;
+        gap: number;
+        targetId?: string;
+        seam?: {
+            x1: number;
+            y1: number;
+            x2: number;
+            y2: number;
+        };
     }>;
 } | null, { width, height, viewBox, color, zoom }?: {
     width?: number;

@@ -41,7 +41,6 @@ export declare function formatStableStreamRef({ id, slug, field, title }: {
 }): string;
 /** Tolkar en enskild stabil- eller mänsklig referenssträng till strukturerad referens. */
 export declare function parseGraphRefToken(raw: any): {
-    label?: undefined;
     kind: string;
     docId: string;
     rangeId: string;
@@ -50,26 +49,26 @@ export declare function parseGraphRefToken(raw: any): {
     raw: string;
     constId?: undefined;
     constKey?: undefined;
+    label?: undefined;
     streamId?: undefined;
     field?: undefined;
     slug?: undefined;
     addr?: undefined;
 } | {
-    docId?: undefined;
-    label?: undefined;
     rangeId?: undefined;
     rangeName?: undefined;
     kind: string;
     constId: string;
     constKey: string;
     raw: string;
+    label?: undefined;
     streamId?: undefined;
     field?: undefined;
     slug?: undefined;
+    docId?: undefined;
     docName?: undefined;
     addr?: undefined;
 } | {
-    docId?: undefined;
     rangeId?: undefined;
     rangeName?: undefined;
     constId?: undefined;
@@ -80,6 +79,7 @@ export declare function parseGraphRefToken(raw: any): {
     slug: string;
     label: string;
     raw: string;
+    docId?: undefined;
     docName?: undefined;
     addr?: undefined;
 } | {
@@ -89,25 +89,25 @@ export declare function parseGraphRefToken(raw: any): {
     handle: string;
     raw: string;
 } | {
-    docId?: undefined;
-    label?: undefined;
     rangeId?: undefined;
     rangeName?: undefined;
     constId?: undefined;
     constKey?: undefined;
+    label?: undefined;
     kind: string;
     streamId: string;
     field: string;
     slug: string;
     raw: string;
+    docId?: undefined;
     docName?: undefined;
     addr?: undefined;
 } | {
-    label?: undefined;
     rangeId?: undefined;
     rangeName?: undefined;
     constId?: undefined;
     constKey?: undefined;
+    label?: undefined;
     streamId?: undefined;
     field?: undefined;
     slug?: undefined;

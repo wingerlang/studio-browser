@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applyOp} from './model.mjs';
 
@@ -5,6 +6,7 @@ export const WHITEBOARD_MANIFEST = defineToolManifest({
  tool: 'whiteboard',
  label: 'Concept | Board',
  summary: 'Visuell whiteboard med lappar, sektioner, tabeller, checklistor, kopplingar, röstning och facilitering.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'toggleAnonymousVotes', 'advanceStagePhase', 'pingMention', 'rollDice', 'toast'],
  apply: (doc, op, actor) => applyOp(doc, op, actor),
  ops: {
   'note.create': {
@@ -73,7 +75,10 @@ export const WHITEBOARD_MANIFEST = defineToolManifest({
   'tab.clear': {description: 'Töm alla objekt på en flik.', risk: 'destructive', params: {tabId: 'string'}},
   'tab.delete': {description: 'Ta bort en arbetsyteflik.', risk: 'destructive', params: {tabId: 'string'}},
   'fx.trigger': {description: 'Utlös en kort visuell effekt på boardet.', risk: 'write', params: {kind: 'string'}},
-  'widget.update': {description: 'Uppdatera inbäddad live-widget på boardet.', risk: 'write', params: {id: 'string', kind: 'string', action: 'string?'}}
+  'widget.update': {description: 'Uppdatera inbäddad live-widget på boardet.', risk: 'write', params: {id: 'string', kind: 'string', action: 'string?'}},
+  'projection.bind': {description: 'Koppla boardet till ett live-Ark 1:1.', risk: 'write', params: {binding: 'object'}},
+  'projection.unbind': {description: 'Koppla loss en aktiv 1:1-projektion.', risk: 'destructive', params: {id: 'string?', targetRoomId: 'string?'}},
+  ...itemMetaManifestOps({id: 'string'})
  },
  summarize(doc, {focusId = null} = {}) {
   const sections = Object.values(doc.sections || {}).map(s => ({id: s.id, title: s.title, x: s.x, y: s.y}));

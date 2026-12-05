@@ -2835,3 +2835,29 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
  pointer-events: none;
  z-index: 9998;
 }
+
+.sec-limit-badge,
+.note-limit-badge {
+ display: inline-flex;
+ align-items: center;
+ gap: 4px;
+ padding: 2px 7px;
+ border-radius: 999px;
+ font-size: 11px;
+ font-weight: 700;
+ background: color-mix(in srgb, #ef4444 16%, transparent);
+ color: #b91c1c;
+ border: 1px solid color-mix(in srgb, #ef4444 38%, transparent);
+ white-space: nowrap;
+}
+
+.note-budget-chip {
+ display: inline-flex;
+ align-items: center;
+ padding: 1px 6px;
+ border-radius: 999px;
+ font-size: 11px;
+ font-weight: 600;
+ font-variant-numeric: tabular-nums;
+ background: color-mix(in srgb, currentColor 10%, transparent);
+}

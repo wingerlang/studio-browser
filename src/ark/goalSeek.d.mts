@@ -51,8 +51,8 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     closestTarget?: undefined;
     iterations?: undefined;
 } | {
-    errorCode?: undefined;
     error?: undefined;
+    errorCode?: undefined;
     ok: boolean;
     sheetId: any;
     targetKey: string;

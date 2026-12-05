@@ -68,15 +68,33 @@ export declare function matchParagraphListShortcut(text: any, { suppressedTrigge
  * - På den enda raden (tom eller vid markörposition 0): växla tillbaka till vanligt textblock
  *   (behåller '+' eller '*' om blocket precis auto-konverterades och fältet är tomt).
  * - På tom rad bland flera rader: ta bort raden och flytta fokus till föregående rad.
+ * @param {{
+ *  items?: Array<{ id?: string }>,
+ *  itemId?: string | null,
+ *  value?: string,
+ *  selectionStart?: number,
+ *  selectionEnd?: number,
+ *  lastAutoConverted?: { pageId?: string, blockId?: string, itemId?: string, trigger?: string } | null,
+ *  pageId?: string,
+ *  blockId?: string
+ * }} [opts]
  */
 export declare function resolveListBackspaceAction({ items, itemId, value, selectionStart, selectionEnd, lastAutoConverted, pageId, blockId }?: {
-    blockId?: string | undefined;
-    items?: never[] | undefined;
-    lastAutoConverted?: null | undefined;
-    pageId?: string | undefined;
-    selectionEnd?: number | undefined;
-    selectionStart?: number | undefined;
-    value?: string | undefined;
+    items?: Array<{
+        id?: string;
+    }>;
+    itemId?: string | null;
+    value?: string;
+    selectionStart?: number;
+    selectionEnd?: number;
+    lastAutoConverted?: {
+        pageId?: string;
+        blockId?: string;
+        itemId?: string;
+        trigger?: string;
+    } | null;
+    pageId?: string;
+    blockId?: string;
 }): {
     action: string;
     text: string;
@@ -84,15 +102,15 @@ export declare function resolveListBackspaceAction({ items, itemId, value, selec
     caretAtEnd: boolean;
     focusItemId?: undefined;
 } | {
+    text?: undefined;
     suppressTrigger?: undefined;
     caretAtEnd?: undefined;
     action: string;
-    focusItemId: any;
-    text?: undefined;
+    focusItemId: string | null;
 } | {
+    text?: undefined;
     suppressTrigger?: undefined;
     caretAtEnd?: undefined;
     focusItemId?: undefined;
     action: string;
-    text?: undefined;
 };

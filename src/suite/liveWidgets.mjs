@@ -297,6 +297,160 @@ export function computeTimerStateDisplay(timerState, specInfo, now = Date.now())
  };
 }
 
+/**
+ * Tolkar inline-tärning som `{{dice}}`, `{{tärning}}`, `{{d20}}`, `{{2d6}}`, `{{dice:2d6#roll1}}`.
+ * @param {string} rawToken
+ * @param {{scopeId?: string}} [opts]
+ */
+export function parseDiceToken(rawToken, {scopeId = ''} = {}) {
+ const str = String(rawToken ?? '').trim();
+ const m = str.match(/^\{\{\s*(dice|tärning|tarning|\d{0,2}d\d+)(?:\s*:\s*([^#}]+))?(?:\s*#\s*([A-Za-z0-9_-]+))?\s*\}\}$/i);
+ if (!m) return null;
+ const head = m[1].toLowerCase();
+ const arg = String(m[2] || '')
+  .trim()
+  .toLowerCase();
+ const tag = String(m[3] || '').trim();
+ let count = 1;
+ let sides = 6;
+ const specSrc = arg || (head.includes('d') && !head.startsWith('dice') ? head : '');
+ if (specSrc) {
+  const dm = specSrc.match(/^(\d{0,2})d(\d+)$/i);
+  const numM = specSrc.match(/^(\d+)$/);
+  if (dm) {
+   count = dm[1] ? Number(dm[1]) : 1;
+   sides = Number(dm[2]);
+  } else if (numM) {
+   sides = Number(numM[1]);
+  } else {
+   return null;
+  }
+ }
+ count = Math.max(1, Math.min(12, Math.floor(count) || 1));
+ sides = Math.max(2, Math.min(1000, Math.floor(sides) || 6));
+ const spec = `${count > 1 ? count : ''}d${sides}`;
+ const cleanScope = String(scopeId || '').trim();
+ const id = tag ? (cleanScope ? `dice:${cleanScope}:${tag}` : `dice:${tag}`) : cleanScope ? `dice:${cleanScope}` : `dice:${spec}`;
+ return {id, count, sides, spec, tag, raw: str};
+}
+
+/**
+ * Slår `count` tärningar med `sides` sidor (stöder valfritt deterministiskt `seed`).
+ * @param {{count?: number, sides?: number, seed?: number | string}} [opts]
+ */
+export function rollDiceValues({count = 1, sides = 6, seed = undefined} = {}) {
+ const n = Math.max(1, Math.min(12, Math.floor(Number(count) || 1)));
+ const s = Math.max(2, Math.min(1000, Math.floor(Number(sides) || 6)));
+ let rng = null;
+ if (typeof seed === 'function') {
+  rng = seed;
+ } else if (seed !== undefined && seed !== null && seed !== '') {
+  let h = 2166136261;
+  const txt = String(seed);
+  for (let i = 0; i < txt.length; i++) {
+   h ^= txt.charCodeAt(i);
+   h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0 || 123456789;
+  rng = () => {
+   state = (Math.imul(state ^ (state >>> 15), 2246822507) + 3266489917) >>> 0;
+   return state / 4294967296;
+  };
+ } else {
+  rng = () => {
+   if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0] / 4294967296;
+   }
+   return Math.random();
+  };
+ }
+ const rolls = [];
+ for (let i = 0; i < n; i++) {
+  const u = Math.min(0.999999999, Math.max(0, Number(rng()) || 0));
+  rolls.push(1 + Math.floor(u * s));
+ }
+ return {count: n, sides: s, rolls, total: rolls.reduce((a, b) => a + b, 0)};
+}
+
+const D6_PIPS = {
+ 1: [[7, 7]],
+ 2: [
+  [4.2, 4.2],
+  [9.8, 9.8]
+ ],
+ 3: [
+  [4.2, 4.2],
+  [7, 7],
+  [9.8, 9.8]
+ ],
+ 4: [
+  [4.2, 4.2],
+  [9.8, 4.2],
+  [4.2, 9.8],
+  [9.8, 9.8]
+ ],
+ 5: [
+  [4.2, 4.2],
+  [9.8, 4.2],
+  [7, 7],
+  [4.2, 9.8],
+  [9.8, 9.8]
+ ],
+ 6: [
+  [4.4, 3.8],
+  [4.4, 7],
+  [4.4, 10.2],
+  [9.6, 3.8],
+  [9.6, 7],
+  [9.6, 10.2]
+ ]
+};
+
+/** Renderar en skarp liten SVG-tärningsikon för d6-prickar eller siffertärning. */
+export function renderDiceFaceSvg(value, sides = 6) {
+ const val = Number(value);
+ const hasVal = Number.isFinite(val) && val > 0;
+ const s = Math.max(2, Math.floor(Number(sides) || 6));
+ if (s === 6 && hasVal && val >= 1 && val <= 6) {
+  const pips = D6_PIPS[val].map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="1.25" fill="currentColor"/>`).join('');
+  return `<svg class="c-dice-svg" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.35"/>${pips}</svg>`;
+ }
+ const label = hasVal ? String(val) : '?';
+ const fontSize = label.length >= 3 ? '5.2' : label.length === 2 ? '6.4' : '7.4';
+ return `<svg class="c-dice-svg" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.35"/><text x="7" y="9.6" text-anchor="middle" font-size="${fontSize}" font-weight="700" fill="currentColor" font-family="inherit">${label}</text></svg>`;
+}
+
+/** Beräknar visning och SVG för `{{dice}}` utifrån `parsed` + sparat `widgetState`. */
+export function computeDiceDisplay(parsed, widgetState) {
+ const count = parsed?.count || 1;
+ const sides = parsed?.sides || 6;
+ const spec = parsed?.spec || `${count > 1 ? count : ''}d${sides}`;
+ const rolls = Array.isArray(widgetState?.rolls) && widgetState.rolls.length ? widgetState.rolls.map(Number).filter(Number.isFinite) : null;
+ const total = rolls ? rolls.reduce((a, b) => a + b, 0) : Number.isFinite(Number(widgetState?.total)) ? Number(widgetState.total) : null;
+ const rolled = total !== null;
+ const display = !rolled ? `Slå ${spec}` : rolls && rolls.length > 1 ? `${total} (${rolls.join('+')})` : String(total);
+ const plain = rolled ? String(total) : spec;
+ const faceValue = rolled && rolls?.length === 1 ? rolls[0] : total;
+ const faceSvg = renderDiceFaceSvg(faceValue, sides);
+ const faceKey = `${rolled ? faceValue : 'q'}:${sides}`;
+ return {
+  rolled,
+  rolls,
+  total,
+  count,
+  sides,
+  spec,
+  display,
+  plain,
+  faceSvg,
+  faceKey,
+  rollCount: Number(widgetState?.rollCount) || 0,
+  history: Array.isArray(widgetState?.history) ? widgetState.history : []
+ };
+}
+
 /** Cyklar status i ordningen Pågår -> Blockerad -> Klar -> Beslutad -> Pågår. */
 export function nextStatusState(cur) {
  const low = String(cur || '')
@@ -679,8 +833,31 @@ export function buildWidgetUpdateOp(act = {}, roomCtx = {}) {
  const ctx = /** @type {Record<string, any>} */ (roomCtx && typeof roomCtx === 'object' ? roomCtx : {});
  const id = a.widgetId || a.id;
  const extra = {};
- for (const k of ['optionIdx', 'optionCount', 'state', 'deltaMs', 'durationMs', 'spec', 'label', 'mode', 'seed', 'targetMs', 'keepRunning', 'autoStart']) {
+ for (const k of [
+  'optionIdx',
+  'optionCount',
+  'state',
+  'deltaMs',
+  'durationMs',
+  'spec',
+  'label',
+  'mode',
+  'seed',
+  'targetMs',
+  'keepRunning',
+  'autoStart',
+  'count',
+  'sides',
+  'rolls',
+  'now'
+ ]) {
   if (a[k] !== undefined) extra[k] = a[k];
+ }
+ const payloadObj = a.payload && typeof a.payload === 'object' ? a.payload : null;
+ if (a.kind === 'dice' && !Array.isArray(extra.rolls) && !Array.isArray(payloadObj?.rolls) && extra.seed === undefined && payloadObj?.seed === undefined) {
+  extra.seed = createWidgetId('roll');
+ } else if (a.kind === 'pick' && extra.seed === undefined && payloadObj?.seed === undefined) {
+  extra.seed = createWidgetId('pick');
  }
  return {
   type: 'widget.update',
@@ -721,8 +898,8 @@ export function applyLiveWidgetUpdate(prevMap, op, actor, at = Date.now(), {canE
  const actorId = actor?.id || actor?.userId || actor?.cid || (trimmedActorName ? `name:${trimmedActorName}` : '');
  const updatedBy = String(actorId || 'anon').trim() || 'anon';
 
- // Behörighetskontroll: gäster får rösta i polls om allowGuestPoll, övriga ändringar kräver canEdit === true
- if (kind === 'poll' && action === 'vote') {
+ // Behörighetskontroll: gäster får rösta i polls / slå tärning om allowGuestPoll, övriga ändringar kräver canEdit === true
+ if ((kind === 'poll' && action === 'vote') || (kind === 'dice' && action === 'roll')) {
   if (!canEdit && !allowGuestPoll) {
    return {ok: false, error: 'Behörighet saknas.'};
   }
@@ -933,11 +1110,36 @@ export function applyLiveWidgetUpdate(prevMap, op, actor, at = Date.now(), {canE
   return {ok: true, state: {...prev, [id]: nextWidget}, widget: nextWidget};
  }
 
+ if (kind === 'dice') {
+  const count = Math.max(1, Math.min(12, Math.floor(Number(p.count ?? cur.count ?? 1)) || 1));
+  const sides = Math.max(2, Math.min(1000, Math.floor(Number(p.sides ?? cur.sides ?? 6)) || 6));
+  let rolls = Array.isArray(p.rolls) ? p.rolls.map(n => Math.max(1, Math.min(sides, Math.floor(Number(n)) || 1))).slice(0, count) : null;
+  if (!rolls || rolls.length !== count) {
+   rolls = rollDiceValues({count, sides, seed: p.seed}).rolls;
+  }
+  const total = rolls.reduce((a, b) => a + b, 0);
+  const prevHistory = Array.isArray(cur.history) ? cur.history : [];
+  const nextWidget = {
+   ...cur,
+   kind: 'dice',
+   id,
+   count,
+   sides,
+   rolls,
+   total,
+   rollCount: (Number(cur.rollCount) || 0) + 1,
+   history: [...prevHistory, {rolls, total, at: nowMs}].slice(-10),
+   updatedAt: nowMs,
+   updatedBy
+  };
+  return {ok: true, state: {...prev, [id]: nextWidget}, widget: nextWidget};
+ }
+
  return {ok: false, error: `Okänd widget-typ: ${kind}`};
 }
 
 const LIVE_WIDGET_PLAIN_RE =
- /\[\[(?:timer|status|poll|countdown|pick|progress|qr):[^\]]+\]\]|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:timer|online)(?![A-Za-z0-9ÅÄÖåäö_:-])/gi;
+ /\[\[(?:timer|status|poll|countdown|pick|progress|qr):[^\]]+\]\]|\{\{(?:dice|tärning|tarning|\d{0,2}d\d+)[^}]*\}\}|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:timer|online)(?![A-Za-z0-9ÅÄÖåäö_:-])/gi;
 
 /** Läser ett widget-tillstånd från ett kontextobjekt (`widgets`, `liveWidgets` eller `doc.liveWidgets`). */
 export function readWidgetFromCtx(ctx, id, nowMs = Date.now()) {
@@ -1014,6 +1216,13 @@ export function renderLiveWidgetsToPlainText(rawText, ctx = {}) {
   }
   if (low.startsWith('[[progress:')) {
    return computeProgressDisplay(full, ctx).label;
+  }
+  if (low.startsWith('{{')) {
+   const parsed = parseDiceToken(full, {scopeId: ctx?.widgetScope || ''});
+   if (!parsed) return full;
+   const st = getWidget(parsed.id);
+   const disp = computeDiceDisplay(parsed, st);
+   return disp.rolled ? `🎲 ${disp.display} (${parsed.spec})` : `🎲 ${disp.display}`;
   }
   if (low.startsWith('[[qr:')) {
    const parsed = parseQrToken(full);

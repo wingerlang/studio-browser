@@ -1,5 +1,6 @@
 // Datamodell för Studio | Deck: interaktiv presentation i realtid med instant-redigering, stegvis avslöjande, live-förflyttningar och granulär behörighetsstyrning.
 
+import {ITEM_META_OP_TYPES, applyMetaOpToEntity, pruneItemMeta, stripItemMetaForRedacted} from '../core/itemMeta.mjs';
 import {sanitizeImageUrl} from '../core/sanitize.mjs';
 import {createSourceBinding, freezeSourceBinding, unfreezeSourceBinding} from '../protocol/contract.mjs';
 import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
@@ -840,6 +841,7 @@ function sanitizeFreeBlock(raw = {}, fallbackId = 'fb_1') {
  const h = hNum !== null && Number.isFinite(hNum) ? Math.max(60, Math.min(760, Math.round(hNum))) : null;
  const zIndex = clampFreeBlockZIndex(raw?.zIndex);
  const bg = sanitizeBlockColor(raw?.bg);
+ const cleanMeta = pruneItemMeta(raw?.meta);
  return {
   id: isId(raw?.id) ? raw.id : fallbackId,
   kind: DECK_FREE_BLOCK_KINDS.includes(raw?.kind) ? raw.kind : 'text',
@@ -855,7 +857,8 @@ function sanitizeFreeBlock(raw = {}, fallbackId = 'fb_1') {
   ...(bg ? {bg} : {}),
   rotation: clampRotation(raw?.rotation, 0),
   ...(raw?.updatedById ? {updatedById: clampText(raw.updatedById, 80)} : {}),
-  ...(raw?.updatedByName ? {updatedByName: clampText(raw.updatedByName, 120)} : {})
+  ...(raw?.updatedByName ? {updatedByName: clampText(raw.updatedByName, 120)} : {}),
+  ...(cleanMeta ? {meta: cleanMeta} : {})
  };
 }
 
@@ -914,7 +917,8 @@ export function makeSlide(raw = {}, fallbackId = 's_1') {
   ...(raw.interactionMode ? {interactionMode: clampText(raw.interactionMode, 24)} : {}),
   ...(raw.createdBy ? {createdBy: clampText(raw.createdBy, 80)} : {}),
   ...(raw.updatedById ? {updatedById: clampText(raw.updatedById, 80)} : {}),
-  ...(raw.updatedByName ? {updatedByName: clampText(raw.updatedByName, 120)} : {})
+  ...(raw.updatedByName ? {updatedByName: clampText(raw.updatedByName, 120)} : {}),
+  ...(pruneItemMeta(raw.meta) ? {meta: pruneItemMeta(raw.meta)} : {})
  };
 }
 
@@ -1699,6 +1703,45 @@ export const DECK_OPS = {
  }
 };
 
+function handleDeckMetaOp(state, op, actor, at) {
+ if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte ändra metadata.');
+ const rawTid = String(op.targetId ?? '');
+ let slideId = op.slideId || state.activeSlideId;
+ let blockId = op.blockId || null;
+ if (rawTid.startsWith('block:')) {
+  const parts = rawTid.split(':');
+  if (parts[1]) slideId = parts[1];
+  if (parts[2]) blockId = parts[2];
+ } else if (rawTid.startsWith('slide:')) {
+  slideId = rawTid.slice(6) || slideId;
+ }
+ const slides = Array.isArray(state.slides) ? state.slides : [];
+ const idx = slides.findIndex(s => s.id === slideId);
+ if (idx < 0) return fail('Sliden finns inte.');
+ const slide = slides[idx];
+ if (op.type === 'meta:setIcon' && !canEditSlides(state, actor)) {
+  return fail('Behörighet saknas för att ändra ikon.');
+ }
+ if (blockId) {
+  const curBlocks = Array.isArray(slide.freeBlocks) ? slide.freeBlocks : [];
+  const bIdx = curBlocks.findIndex(b => b.id === blockId);
+  if (bIdx < 0) return fail('Textblocket finns inte.');
+  const res = applyMetaOpToEntity(curBlocks[bIdx], op, actor, at);
+  if (!res.changed) return {ok: true, state, touched: {}};
+  const nextBlocks = curBlocks.map((b, i) => (i === bIdx ? res.entity : b));
+  const nextSlides = slides.map((s, i) => (i === idx ? {...s, freeBlocks: nextBlocks} : s));
+  return {ok: true, state: {...state, slides: nextSlides}, touched: {slides: true}};
+ }
+ const res = applyMetaOpToEntity(slide, op, actor, at);
+ if (!res.changed) return {ok: true, state, touched: {}};
+ const nextSlides = slides.map((s, i) => (i === idx ? res.entity : s));
+ return {ok: true, state: {...state, slides: nextSlides}, touched: {slides: true}};
+}
+
+for (const metaOpType of ITEM_META_OP_TYPES) {
+ DECK_OPS[metaOpType] = handleDeckMetaOp;
+}
+
 const normalizeEmbedTool = val => {
  const s = String(val ?? '')
   .trim()
@@ -1844,7 +1887,16 @@ export function projectDeck(state, actor) {
  return {
   ...state,
   liveWidgets,
-  slides: (Array.isArray(state.slides) ? state.slides : []).map(s => (isAdmin ? s : {...s, notes: ''})),
+  slides: (Array.isArray(state.slides) ? state.slides : []).map(s => {
+   if (isAdmin) return s;
+   const out = {...s, notes: ''};
+   if (s.hidden && out.meta) {
+    const stripped = stripItemMetaForRedacted(out.meta);
+    if (stripped === undefined) delete out.meta;
+    else out.meta = stripped;
+   }
+   return out;
+  }),
   qa: Array.isArray(state.qa) ? state.qa : [],
   reactions: Array.isArray(state.reactions) ? state.reactions : []
  };

@@ -130,12 +130,12 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
     sheetId?: null | undefined;
     today?: null | undefined;
 }): {
+    sheetId?: undefined;
     ops?: undefined;
-    key?: undefined;
     ok: boolean;
     error: any;
     command?: undefined;
-    sheetId?: undefined;
+    key?: undefined;
     uiAction?: undefined;
     uiPayload?: undefined;
     insertText?: undefined;
@@ -149,35 +149,68 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
     ops: any[];
     uiAction: string | null;
     uiPayload: {
-        title?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         name?: undefined;
         targetValue: string;
+        lens?: undefined;
+        active?: undefined;
         seed?: undefined;
     } | {
-        title?: undefined;
         count?: undefined;
+        mode?: undefined;
         targetValue?: undefined;
+        title?: undefined;
         name: string;
+        lens?: undefined;
+        active?: undefined;
         seed?: undefined;
     } | {
         count?: undefined;
-        name?: undefined;
+        mode?: undefined;
         targetValue?: undefined;
+        name?: undefined;
         title: string;
+        lens?: undefined;
+        active?: undefined;
         seed?: undefined;
     } | {
+        mode?: undefined;
+        targetValue?: undefined;
         title?: undefined;
         name?: undefined;
-        targetValue?: undefined;
         count: number;
+        lens?: undefined;
+        active?: undefined;
         seed?: undefined;
     } | {
-        title?: undefined;
         count?: undefined;
-        name?: undefined;
+        mode?: undefined;
         targetValue?: undefined;
+        title?: undefined;
+        name?: undefined;
+        lens: string | null;
+        active: boolean;
+        seed?: undefined;
+    } | {
+        count?: undefined;
+        mode?: undefined;
+        targetValue?: undefined;
+        title?: undefined;
+        name?: undefined;
+        lens?: undefined;
+        active?: undefined;
         seed: string;
+    } | {
+        count?: undefined;
+        targetValue?: undefined;
+        title?: undefined;
+        name?: undefined;
+        lens?: undefined;
+        active?: undefined;
+        seed?: undefined;
+        mode: string;
     } | null;
     insertText: string | null;
     toast: string;

@@ -5,6 +5,7 @@ export const SOURCE_MANIFEST = defineToolManifest({
  tool: 'source',
  label: 'Concept | Source',
  summary: 'Kurateringsbart källflöde med inkorg, regler, vyer, godkännande (Org / Publikt) och content-addressed Blob Store.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'toast'],
  apply: (doc, op, actor) => applySourceOp(doc, op, actor),
  ops: {
   'source.title': {

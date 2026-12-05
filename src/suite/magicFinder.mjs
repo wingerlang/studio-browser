@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy DOM finder module (typed incrementally in follow-up waves)
 // Concept Magic Finder (T-1508 / T-1512): Universell Infoga-brygga med drill-down, kopia/live/genväg, filer, bilder och externa källor.
 
 import {extractArkKpis, extractArkRangeTable} from '../ark/model.mjs';
@@ -653,7 +652,7 @@ async function fetchHostBuiltinItems(apiBase) {
   }
  };
 
- const results = await Promise.all(sources.map(ds => safeFetchJson(ds.endpoint || `/api/data-sources/${encodeURIComponent(ds.id)}`)));
+ const results = await Promise.all(sources.map(ds => safeFetchJson(String(ds.endpoint || `/api/data-sources/${encodeURIComponent(String(ds.id))}`))));
  sources.forEach((ds, idx) => {
   const data = results[idx];
   if (!data?.rows?.length) return;

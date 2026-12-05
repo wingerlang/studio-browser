@@ -1,0 +1,493 @@
+// Checklistor, punktlistor, block-åtgärder, drag/drop och bildhantering för Concept | Notes.
+
+import {flashCopiedElement, pushClipboardEntry} from '../../suite/clipboardHistory.mjs';
+import {openMediaViewer} from '../../suite/mediaViewer.mjs';
+import {startCornerResize} from '../../suite/resize.mjs';
+import {toggleSelection} from '../../suite/tokens.mjs';
+import {canAddNotes, canEditNotes} from '../model.mjs';
+import {looksLikeChecklist, parseChecklistText, resolveListBackspaceAction} from '../parsers.mjs';
+
+const TRANSFER_MIME = 'application/x-emergens-studio';
+const safeCell = v => (v === null || v === undefined ? '' : String(v));
+
+export function bindNotesListAndBlockActions(el, s, pageToTransferItems) {
+ s.querySelectorAll('[data-chk-id]').forEach(cb => {
+  cb.addEventListener('change', () => {
+   el.sendOp({type: 'block:toggleCheck', pageId: cb.dataset.chkPage, blockId: cb.dataset.chkBlock, itemId: cb.dataset.chkId});
+  });
+ });
+ s.querySelectorAll('[data-chk-edit-id]').forEach(inp => {
+  const key = `chk:${inp.dataset.chkEditId}`;
+  inp.addEventListener('input', () => {
+   if (el._lastAutoConverted?.blockId === inp.dataset.chkEditBlock) el._lastAutoConverted = null;
+   el.scheduleTextOp(key, {
+    type: 'block:updateCheckItem',
+    pageId: inp.dataset.chkEditPage,
+    blockId: inp.dataset.chkEditBlock,
+    itemId: inp.dataset.chkEditId,
+    text: inp.value
+   });
+  });
+  inp.addEventListener('keydown', e => {
+   if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (el._lastAutoConverted?.blockId === inp.dataset.chkEditBlock) el._lastAutoConverted = null;
+    el.flushTextOps(key);
+    const newItemId = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    el.sendOp({
+     type: 'block:addCheckItem',
+     pageId: inp.dataset.chkEditPage,
+     blockId: inp.dataset.chkEditBlock,
+     itemId: newItemId,
+     afterItemId: inp.dataset.chkEditId,
+     text: ''
+    });
+    requestAnimationFrame(() => el.root.querySelector(`[data-chk-edit-id="${newItemId}"]`)?.focus());
+    return;
+   }
+   if (e.key === 'Backspace') {
+    const pageId = inp.dataset.chkEditPage;
+    const blockId = inp.dataset.chkEditBlock;
+    const itemId = inp.dataset.chkEditId;
+    const blk = el.doc.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+    const act = resolveListBackspaceAction({
+     items: blk?.items || [],
+     itemId,
+     value: inp.value,
+     selectionStart: inp.selectionStart ?? inp.value.length,
+     selectionEnd: inp.selectionEnd ?? inp.value.length,
+     lastAutoConverted: el._lastAutoConverted,
+     pageId,
+     blockId
+    });
+    if (act.action === 'revert-to-paragraph') {
+     e.preventDefault();
+     e.stopPropagation();
+     el.flushTextOps(key);
+     el.revertListBlockToParagraph({pageId, blockId, itemId, currentValue: inp.value, act});
+     return;
+    }
+    if (act.action === 'delete-item') {
+     e.preventDefault();
+     e.stopPropagation();
+     el.flushTextOps(key);
+     el.sendOp({type: 'block:deleteCheckItem', pageId, blockId, itemId});
+     requestAnimationFrame(() => {
+      const prevEl = act.focusItemId ? el.root.querySelector(`[data-chk-edit-id="${act.focusItemId}"]`) : null;
+      prevEl?.focus();
+      if (prevEl && typeof prevEl.setSelectionRange === 'function') prevEl.setSelectionRange(prevEl.value.length, prevEl.value.length);
+     });
+    }
+   }
+  });
+  inp.addEventListener('paste', e => {
+   const raw = e.clipboardData?.getData('text/plain') || '';
+   if (!raw.includes('\n') && !looksLikeChecklist(raw)) return;
+   e.preventDefault();
+   e.stopPropagation();
+   const parsed = parseChecklistText(raw);
+   if (!parsed.length) return;
+   el.flushTextOps(key);
+   let afterId = inp.dataset.chkEditId;
+   if (!inp.value.trim()) {
+    const first = parsed.shift();
+    el.sendOp({type: 'block:updateCheckItem', pageId: inp.dataset.chkEditPage, blockId: inp.dataset.chkEditBlock, itemId: afterId, text: first.text});
+   }
+   for (const item of parsed) {
+    const nextId = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    el.sendOp({
+     type: 'block:addCheckItem',
+     pageId: inp.dataset.chkEditPage,
+     blockId: inp.dataset.chkEditBlock,
+     itemId: nextId,
+     afterItemId: afterId,
+     text: item.text
+    });
+    afterId = nextId;
+   }
+  });
+  inp.addEventListener('blur', () => el.flushTextOps(key));
+ });
+ s.querySelectorAll('[data-del-chk]').forEach(btn => {
+  btn.addEventListener('click', () =>
+   el.sendOp({type: 'block:deleteCheckItem', pageId: btn.dataset.pageId, blockId: btn.dataset.delChk, itemId: btn.dataset.itemId})
+  );
+ });
+ s.querySelectorAll('[data-chk-owner-id]').forEach(inp => {
+  const key = `chkOwner:${inp.dataset.chkOwnerId}`;
+  inp.addEventListener('input', () => {
+   el.scheduleTextOp(key, {
+    type: 'block:updateCheckItem',
+    pageId: inp.dataset.chkOwnerPage,
+    blockId: inp.dataset.chkOwnerBlock,
+    itemId: inp.dataset.chkOwnerId,
+    owner: inp.value
+   });
+  });
+  inp.addEventListener('blur', () => el.flushTextOps(key));
+ });
+
+ s.querySelectorAll('[data-slash-convert]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   el.slashBlockId = null;
+   el.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.blkId, kind: btn.dataset.slashConvert, text: ''});
+   el.render();
+  });
+ });
+ s.querySelectorAll('[data-slash-finder]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   el.slashBlockId = null;
+   el.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.blkId, text: ''});
+   el.render();
+   el.openFinder();
+  });
+ });
+ s.querySelectorAll('[data-add-blk]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   const id = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+   el.sendOp({type: 'block:add', pageId: btn.dataset.pageId, id, kind: btn.dataset.addBlk});
+  });
+ });
+ s.querySelectorAll('[data-del-blk]').forEach(btn => {
+  btn.addEventListener('click', () => el.sendOp({type: 'block:delete', pageId: btn.dataset.pageId, blockId: btn.dataset.delBlk}));
+ });
+ s.querySelectorAll('[data-move-blk]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const pageId = btn.dataset.pageId;
+   const blockId = btn.dataset.moveBlk;
+   const dir = Number(btn.dataset.dir) || 0;
+   const blocks = el.doc?.pages?.[pageId]?.blocks || [];
+   const curIdx = blocks.findIndex(b => b.id === blockId);
+   if (curIdx < 0 || !dir) return;
+   const targetIdx = Math.max(0, Math.min(blocks.length - 1, curIdx + dir));
+   if (targetIdx !== curIdx) el.sendOp({type: 'block:move', pageId, blockId, targetIndex: targetIdx});
+  });
+ });
+ s.querySelectorAll('[data-copy-card]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const page = el.doc?.pages?.[btn.dataset.copyCard];
+   if (page) void el.copyNotesObject({page});
+  });
+ });
+ s.querySelectorAll('[data-copy-block]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const page = el.doc?.pages?.[btn.dataset.pageId];
+   const blk = page?.blocks?.find(b => b.id === btn.dataset.copyBlock);
+   if (page && blk) void el.copyNotesObject({page, block: blk});
+  });
+ });
+ s.querySelectorAll('[data-copy-img]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const page = el.doc?.pages?.[btn.dataset.pageId];
+   const blk = page?.blocks?.find(b => b.id === btn.dataset.copyImg);
+   if (blk?.imageUrl) void el.copyNotesObject({page, block: blk, imageOnly: true});
+  });
+ });
+ s.querySelectorAll('[data-copy-img-url]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const url = btn.dataset.copyImgUrl;
+   const title = btn.dataset.copyImgTitle || 'Bild';
+   if (!url) return;
+   void navigator.clipboard?.writeText?.(url);
+   pushClipboardEntry({
+    kind: 'image',
+    sourceTool: 'notes',
+    sourceTitle: title,
+    preview: title,
+    plainText: url,
+    imageUrl: url,
+    payload: {kind: 'image', imageUrl: url, text: title}
+   });
+   el.showToast(`Kopierade bild "${title}" ✓`);
+  });
+ });
+ s.querySelectorAll('[data-n-img-enlarge]').forEach(node => {
+  node.addEventListener('click', e => {
+   e.stopPropagation();
+   const page = el.doc?.pages?.[node.dataset.pageId];
+   const blk = page?.blocks?.find(b => b.id === node.dataset.nImgEnlarge);
+   if (blk?.imageUrl) openMediaViewer(el.root, {src: blk.imageUrl, title: blk.text || page?.title || 'Bild', caption: blk.text || ''});
+  });
+ });
+ s.querySelectorAll('[data-n-img-align]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.nImgAlign, align: btn.dataset.align});
+  });
+ });
+ s.querySelectorAll('[data-n-img-step]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const pageId = btn.dataset.pageId;
+   const blockId = btn.dataset.nImgStep;
+   const delta = Number(btn.dataset.delta) || 0;
+   const blk = el.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+   const frame = btn.closest('.n-img-frame');
+   const curW = Math.round(blk?.w || frame?.getBoundingClientRect?.().width || 360);
+   const curH = Math.round(blk?.h || frame?.querySelector('.n-img-el')?.getBoundingClientRect?.().height || 240);
+   const nextW = Math.max(120, Math.min(1200, curW + delta));
+   const nextH = blk?.h ? Math.max(80, Math.min(900, Math.round(curH * (nextW / Math.max(1, curW))))) : undefined;
+   el.sendOp({type: 'block:update', pageId, blockId, w: nextW, ...(nextH !== undefined ? {h: nextH} : {})});
+  });
+ });
+ s.querySelectorAll('[data-n-img-resize]').forEach(handle => {
+  const blockId = handle.dataset.nImgResize;
+  const pageId = handle.dataset.pageId;
+  const frame = handle.closest('.n-img-frame');
+  const blkEl = handle.closest('[data-blk-id]');
+  if (!frame) return;
+  handle.addEventListener('dblclick', e => {
+   e.preventDefault();
+   e.stopPropagation();
+   el.sendOp({type: 'block:update', pageId, blockId, w: null, h: null});
+  });
+  handle.addEventListener('pointerdown', e => {
+   if (e.button !== 0) return;
+   const imgEl = frame.querySelector('.n-img-el');
+   const startW = Math.round(frame.getBoundingClientRect().width || 320);
+   const startH = Math.round(imgEl?.getBoundingClientRect?.().height || frame.getBoundingClientRect().height || 200);
+   const wasDraggable = blkEl?.getAttribute?.('draggable');
+   if (blkEl) blkEl.draggable = false;
+   frame.classList.add('is-resizing', 'has-custom-h');
+   startCornerResize({
+    event: e,
+    startW,
+    startH,
+    minW: 120,
+    maxW: 1200,
+    minH: 80,
+    maxH: 900,
+    lockAspect: true,
+    onPreview: ({w, h}) => {
+     frame.style.width = `${w}px`;
+     if (imgEl) imgEl.style.height = `${h}px`;
+    },
+    onCommit: ({w, h, changed}) => {
+     frame.classList.remove('is-resizing');
+     if (blkEl && wasDraggable !== null && wasDraggable !== undefined) blkEl.setAttribute('draggable', wasDraggable);
+     if (changed) el.sendOp({type: 'block:update', pageId, blockId, w, h});
+    }
+   });
+  });
+ });
+
+ s.querySelectorAll('.n-block[data-blk-id]').forEach(blkEl => {
+  blkEl.addEventListener('click', e => {
+   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+    if (e.target.closest('button, a[href], input[type="checkbox"], select')) return;
+    const inpEl = e.target.closest('input, textarea');
+    if (inpEl && inpEl.selectionStart !== inpEl.selectionEnd) return;
+    const selText = el.root?.getSelection?.()?.toString?.() || globalThis.getSelection?.()?.toString?.() || '';
+    if (selText.trim()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const page = el.doc?.pages?.[blkEl.dataset.pageId];
+    const blkId = blkEl.dataset.blkId;
+    const targetBlocks =
+     el.selectedBlockIds.has(blkId) && el.selectedBlockIds.size > 1
+      ? (page?.blocks || []).filter(b => el.selectedBlockIds.has(b.id))
+      : [page?.blocks?.find(b => b.id === blkId)].filter(Boolean);
+    if (page && targetBlocks.length) {
+     void el.copyNotesObject({page, blocks: targetBlocks});
+     flashCopiedElement(blkEl);
+    }
+    return;
+   }
+   if (e.shiftKey && !e.target.closest('input, textarea, select, [contenteditable]')) {
+    e.preventDefault();
+    e.stopPropagation();
+    el.selectedBlockIds = toggleSelection(el.selectedBlockIds, blkEl.dataset.blkId, {additive: true});
+    el.render();
+   }
+  });
+  blkEl.addEventListener('dragstart', e => {
+   el.dragBlockId = blkEl.dataset.blkId;
+   const page = el.doc.pages?.[blkEl.dataset.pageId];
+   const blk = page?.blocks?.find(x => x.id === el.dragBlockId);
+   if (blk && e.dataTransfer) {
+    const items = pageToTransferItems({...page, blocks: [blk]}, el.roomId);
+    e.dataTransfer.setData(TRANSFER_MIME, JSON.stringify({sourceTool: 'notes', sourceRoomId: el.roomId, items}));
+    e.dataTransfer.effectAllowed = 'copyMove';
+   }
+  });
+  blkEl.addEventListener('dragover', e => {
+   if (el.dragBlockId && el.dragBlockId !== blkEl.dataset.blkId) e.preventDefault();
+  });
+  blkEl.addEventListener('drop', e => {
+   if (!el.dragBlockId || el.dragBlockId === blkEl.dataset.blkId) return;
+   e.preventDefault();
+   e.stopPropagation();
+   const page = el.doc.pages?.[blkEl.dataset.pageId];
+   const targetIdx = page?.blocks?.findIndex(x => x.id === blkEl.dataset.blkId) ?? 0;
+   const fromId = el.dragBlockId;
+   el.dragBlockId = null;
+   el.sendOp({type: 'block:move', pageId: blkEl.dataset.pageId, blockId: fromId, targetIndex: targetIdx});
+  });
+  blkEl.addEventListener('contextmenu', e => {
+   if (e.target.closest('input, textarea, select')) return;
+   e.preventDefault();
+   e.stopPropagation();
+   const page = el.doc.pages?.[blkEl.dataset.pageId];
+   const blk = page?.blocks?.find(x => x.id === blkEl.dataset.blkId);
+   if (page) el.openSendContextMenu(e.clientX, e.clientY, {page, block: blk});
+  });
+ });
+
+ s.querySelector('.n-main')?.addEventListener('dblclick', e => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target || !el.doc) return;
+  if (
+   target.closest(
+    'button, input, textarea, select, label, a, [contenteditable], .n-block, .n-card, [data-quick-form], .n-page-header, .n-add-block-bar, .n-compact-nav, .n-sidebar, .n-keep-sec-bar, .n-keep-section-label, .n-modal-backdrop, .n-modal'
+   )
+  ) {
+   return;
+  }
+  if ((el.doc.viewMode || 'keep') === 'notebook') {
+   const page = el.doc.pages?.[el.doc.activePageId];
+   if (!page || !canEditNotes(el.doc, el.me, page)) return;
+   const newId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+   el.sendOp({type: 'block:add', pageId: page.id, id: newId, kind: 'paragraph', text: ''});
+   requestAnimationFrame(() => el.root.querySelector(`[data-ce-blk="${newId}"]`)?.focus());
+   return;
+  }
+  if (canAddNotes(el.doc, el.me)) el.createQuickNewPage();
+ });
+}
+
+export function bindNotesBlockLiveAndListEvents(el, container) {
+ if (!container) return;
+ container.querySelectorAll('[data-live-jump-blk]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el.openLiveSourceForBlock(btn.dataset.pageId, btn.dataset.liveJumpBlk);
+  });
+ });
+ container.querySelectorAll('[data-live-unlink-blk]').forEach(btn => {
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el.unlinkLiveBlock(btn.dataset.pageId, btn.dataset.liveUnlinkBlk);
+  });
+ });
+ container.querySelectorAll('[data-bul-edit-id]').forEach(inp => {
+  const key = `bul:${inp.dataset.bulEditId}`;
+  const pageId = inp.dataset.bulEditPage;
+  const blockId = inp.dataset.bulEditBlock;
+  const itemId = inp.dataset.bulEditId;
+  inp.addEventListener('input', () => {
+   if (el._lastAutoConverted?.blockId === blockId) el._lastAutoConverted = null;
+   el.scheduleTextOp(key, {type: 'block:updateBulletItem', pageId, blockId, itemId, text: inp.value});
+  });
+  inp.addEventListener('keydown', e => {
+   if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (el._lastAutoConverted?.blockId === blockId) el._lastAutoConverted = null;
+    el.flushTextOps(key);
+    const page = el.doc.pages?.[pageId];
+    const blk = page?.blocks?.find(b => b.id === blockId);
+    const list = blk?.items || [];
+    const idx = list.findIndex(it => it.id === itemId);
+    if (inp.value === '' && list.length > 1 && idx === list.length - 1) {
+     el.sendOp({type: 'block:deleteBulletItem', pageId, blockId, itemId});
+     const blkIdx = (page?.blocks || []).findIndex(b => b.id === blockId);
+     const newParaId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     el.sendOp({type: 'block:add', pageId, id: newParaId, kind: 'paragraph', text: '', index: blkIdx >= 0 ? blkIdx + 1 : undefined});
+     requestAnimationFrame(() => el.root.querySelector(`[data-ce-blk="${newParaId}"]`)?.focus());
+     return;
+    }
+    const newItemId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    el.sendOp({type: 'block:addBulletItem', pageId, blockId, itemId: newItemId, afterItemId: itemId, text: ''});
+    requestAnimationFrame(() => el.root.querySelector(`[data-bul-edit-id="${newItemId}"]`)?.focus());
+    return;
+   }
+   if (e.key === 'Backspace') {
+    const blk = el.doc.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+    const act = resolveListBackspaceAction({
+     items: blk?.items || [],
+     itemId,
+     value: inp.value,
+     selectionStart: inp.selectionStart ?? inp.value.length,
+     selectionEnd: inp.selectionEnd ?? inp.value.length,
+     lastAutoConverted: el._lastAutoConverted,
+     pageId,
+     blockId
+    });
+    if (act.action === 'revert-to-paragraph') {
+     e.preventDefault();
+     e.stopPropagation();
+     el.flushTextOps(key);
+     el.revertListBlockToParagraph({pageId, blockId, itemId, currentValue: inp.value, act});
+     return;
+    }
+    if (act.action === 'delete-item') {
+     e.preventDefault();
+     e.stopPropagation();
+     el.flushTextOps(key);
+     el.sendOp({type: 'block:deleteBulletItem', pageId, blockId, itemId});
+     requestAnimationFrame(() => {
+      const prevEl = act.focusItemId ? el.root.querySelector(`[data-bul-edit-id="${act.focusItemId}"]`) : null;
+      prevEl?.focus();
+      if (prevEl && typeof prevEl.setSelectionRange === 'function') prevEl.setSelectionRange(prevEl.value.length, prevEl.value.length);
+     });
+    }
+   }
+  });
+  inp.addEventListener('paste', e => {
+   const raw = e.clipboardData?.getData('text/plain') || '';
+   if (!raw.includes('\n')) return;
+   const lines = raw
+    .split(/\r?\n/)
+    .map(l => l.trim().replace(/^[-*•]\s+/, ''))
+    .filter(Boolean);
+   if (!lines.length) return;
+   e.preventDefault();
+   e.stopPropagation();
+   el.flushTextOps(key);
+   let afterId = itemId;
+   if (!inp.value.trim()) {
+    const first = lines.shift();
+    el.sendOp({type: 'block:updateBulletItem', pageId, blockId, itemId: afterId, text: first});
+   }
+   for (const lineText of lines) {
+    const nextId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    el.sendOp({type: 'block:addBulletItem', pageId, blockId, itemId: nextId, afterItemId: afterId, text: lineText});
+    afterId = nextId;
+   }
+  });
+  inp.addEventListener('blur', () => el.flushTextOps(key));
+ });
+ container.querySelectorAll('[data-del-bul]').forEach(btn => {
+  btn.addEventListener('click', () =>
+   el.sendOp({type: 'block:deleteBulletItem', pageId: btn.dataset.pageId, blockId: btn.dataset.delBul, itemId: btn.dataset.itemId})
+  );
+ });
+ container.querySelectorAll('[data-add-bul]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   const itemId = `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+   el.sendOp({type: 'block:addBulletItem', pageId: btn.dataset.pageId, blockId: btn.dataset.addBul, itemId, text: ''});
+   requestAnimationFrame(() => el.root.querySelector(`[data-bul-edit-id="${itemId}"]`)?.focus());
+  });
+ });
+ container.querySelectorAll('[data-bul-to-chk]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.bulToChk);
+   if (!blk) return;
+   const items = (blk.items || []).map(it => ({
+    id: it.id || `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    text: safeCell(it.text),
+    done: false,
+    owner: '',
+    deadline: ''
+   }));
+   el.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: blk.id, kind: 'checklist', items});
+   el.render();
+  });
+ });
+}

@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy model typedefs (typed incrementally in follow-up waves)
 // Ren, delad modell för live-whiteboarden. Körs både i servern (auktoritativ)
 // och i webbläsaren (optimistisk förhandsvisning). Inga sidoeffekter, ingen I/O.
 //
@@ -6,28 +5,38 @@
 // projectState / projectNote ger varje mottagare sin vy (dold text i tyst runda,
 // dolda picks i blindläge).
 
+import {ITEM_META_OP_TYPES, applyMetaOpToEntity, mergeItemMetaList, projectItemMeta, pruneItemMeta} from '../core/itemMeta.mjs';
 import {sanitizeImageUrl} from '../core/sanitize.mjs';
 import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
 import {clusterNotes, layoutClusters} from './cluster.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 
-/** @typedef {{id: string, name: string, role: 'admin' | 'member', color?: string}} Actor */
+/** @typedef {{id: string, name: string, role: 'admin' | 'member' | 'guest' | 'viewer' | string, color?: string, isGuest?: boolean, via?: string}} Actor */
 /** @typedef {{id: string, name: string, at: number}} Claim */
 /** @typedef {{id: string, authorId: string, authorName: string, text: string, visibility: 'all' | 'author' | 'private', createdAt: number}} Comment */
 /**
  * @typedef {{
- *  id: string, kind: 'note' | 'ticket' | 'heading' | 'text', title: string, text: string, color: string, x: number, y: number, w: number, h: number,
+ *  id: string, kind: 'note' | 'ticket' | 'heading' | 'text' | 'table' | 'checklist' | 'shortcut' | 'image' | 'person' | 'qr',
+ *  title: string, text: string, color: string, x: number, y: number, w: number, h: number,
  *  sectionId: string | null, authorId: string, authorName: string, coAuthors: string[], createdAt: number, updatedAt: number,
  *  claimedBy: Claim | null, picks: string[], points: Record<string, number>, reactions: Record<string, string[]>, comments: Comment[], pinned: boolean,
- *  hidden: boolean, masked?: boolean, cluster: string | null, tags: string[]
+ *  hidden: boolean, masked?: boolean, cluster: string | null, tags: string[],
+ *  font?: string | null, cardStyle?: string, shape?: string, collapsed?: boolean, anonymous?: boolean, pulseVotes?: number,
+ *  screenPin?: {x: number, y: number, w: number, h: number} | null, contributorIds?: string[], tabId?: string,
+ *  headers?: string[], rows?: string[][], items?: Array<{id?: string, text: string, done?: boolean}>,
+ *  mergedFromTab?: string | null, mergedAt?: number, imageUrl?: string, shortcut?: Record<string, unknown> | null,
+ *  personName?: string, personRole?: string, personEmail?: string, qrValue?: string,
+ *  budget?: number, effort?: number, overLimit?: boolean, limitBadge?: string,
+ *  meta?: import('../types/core.d.mts').ItemMeta
  * }} Note
  */
-/** @typedef {{id: string, title: string, hint: string, x: number, y: number, w: number, h: number, color: string, pickLimit: number | null, locked: boolean, layout: 'free' | 'grid' | 'compact', autoGrow: boolean}} Section */
+/** @typedef {{id: string, title: string, hint: string, x: number, y: number, w: number, h: number, color: string, pickLimit: number | null, locked: boolean, layout: 'free' | 'grid' | 'compact', autoGrow: boolean, tabId?: string, mergedFromTab?: string | null, mergedAt?: number, budgetLimit?: number, overLimit?: boolean, limitBadge?: string}} Section */
 /** @typedef {{id: string, fromId: string, toId: string, routing: 'straight' | 'step', directed: boolean, label: string, color: string}} Connector */
 /** @typedef {{id: string, label: string, x: number, y: number, noteIds: string[], keywords: string[]}} Cluster */
-/** @typedef {{id: string, kind: 'scale' | 'matrix', title: string, leftLabel: string, rightLabel: string, topLabel: string, bottomLabel: string, x: number, y: number, w: number, h: number, marks: Record<string, {nx: number, ny: number, name: string, color: string, at: number}>}} Checkin */
+/** @typedef {{id: string, kind: 'scale' | 'matrix', title: string, leftLabel: string, rightLabel: string, topLabel: string, bottomLabel: string, x: number, y: number, w: number, h: number, marks: Record<string, {nx: number, ny: number, name: string, color: string, at: number}>, tabId?: string, mergedFromTab?: string | null, mergedAt?: number}} Checkin */
 /** @typedef {{seq: number, type: string, actorName: string, at: number, summary: string}} HistoryEvent */
 /** @typedef {{id: string, sourceTitle: string, createdAt: number, opened: boolean, items: Array<{id: string, text: string, ownerName: string, status: 'open' | 'done' | 'moved', movedNoteId?: string}>}} TimeCapsule */
+/** @typedef {{id: string, kind?: 'entity' | 'tool' | string, title?: string, x: number, y: number, w?: number, h?: number, tabId?: string, visibility?: string, frameless?: boolean, snapshot?: unknown, authorId?: string, authorName?: string, createdAt?: number, frozenAt?: number | null, mergedFromTab?: string | null, mergedAt?: number, tool?: string | null, roomId?: string | null, entityType?: string | null, entityId?: string | null}} BoardEmbed */
 /**
  * @typedef {{
  *  pickMode: 'off' | 'board' | 'section' | 'points', pickLimit: number, pointBudget: number, picksHidden: boolean, allowMemberCreate: boolean,
@@ -38,7 +47,10 @@ import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
  *  phase: null | {index: number, steps: string[]},
  *  spotlight: null | {noteId: string, startedAt: number},
  *  timePoll: null | {startedAt: number, endsAt: number, votes: Record<string, 'more' | 'next'>},
- *  frozen: boolean, maxNotesPerUser: number
+ *  lastFx?: Record<string, unknown> | null,
+ *  frozen: boolean, maxNotesPerUser: number,
+ *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean,
+ *  tabs?: Array<{id: string, title: string, hidden?: boolean, members?: string[]}>
  * }} Settings
  */
 /**
@@ -46,6 +58,10 @@ import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
  *  id: string, title: string, createdAt: number, seq: number, settings: Settings,
  *  sections: Record<string, Section>, notes: Record<string, Note>, connectors: Record<string, Connector>, clusters: Cluster[],
  *  checkins: Record<string, Checkin>, history: HistoryEvent[], capsule: TimeCapsule | null,
+ *  embeds?: Record<string, BoardEmbed>,
+ *  liveWidgets?: Record<string, Record<string, unknown>>,
+ *  projections?: import('../types/core.d.mts').LiveProjectionBinding[],
+ *  locked?: boolean, frozen?: boolean,
  *  people: Record<string, {id: string, name: string, color: string, role: string, firstSeen: number}>,
  *  closedAt: number | null
  * }} BoardState
@@ -142,6 +158,7 @@ export function clampText(value, max) {
   .slice(0, max);
 }
 
+/** @param {unknown} value @param {number} fallback @param {number} [min] @param {number} [max] */
 function num(value, fallback, min = -LIMITS.coord, max = LIMITS.coord) {
  const n = Number(value);
  if (!Number.isFinite(n)) return fallback;
@@ -415,8 +432,16 @@ function noteFromInput(state, input, actor, at) {
   collapsed: Boolean(input.collapsed),
   anonymous: Boolean(input.anonymous),
   ...(Number(input.pulseVotes) > 0 ? {pulseVotes: Math.round(Number(input.pulseVotes))} : {}),
+  ...(input.budget !== undefined && input.budget !== null && input.budget !== '' && Number.isFinite(Number(input.budget))
+   ? {budget: Number(input.budget)}
+   : {}),
+  ...(input.effort !== undefined && input.effort !== null && input.effort !== '' && Number.isFinite(Number(input.effort))
+   ? {effort: Number(input.effort)}
+   : {}),
+  ...(input.overLimit ? {overLimit: true, limitBadge: clampText(safeStr(input.limitBadge || 'Över gräns'), 48)} : {}),
   ...(isId(input.tabId) && input.tabId !== 'tab_main' ? {tabId: input.tabId} : {}),
-  ...(input.liveRef ? {liveRef: sanitizeLiveRef(input.liveRef)} : {})
+  ...(input.liveRef ? {liveRef: sanitizeLiveRef(input.liveRef)} : {}),
+  ...(pruneItemMeta(input.meta) ? {meta: pruneItemMeta(input.meta)} : {})
  });
 }
 
@@ -449,6 +474,20 @@ function sectionFromInput(input, existing) {
   layout: SECTION_LAYOUTS.has(input.layout) ? input.layout : (base.layout ?? 'free'),
   autoGrow: input.autoGrow !== undefined ? Boolean(input.autoGrow) : Boolean(base.autoGrow),
   stacked: input.stacked !== undefined ? Boolean(input.stacked) : Boolean(base.stacked),
+  ...(input.budgetLimit !== undefined
+   ? input.budgetLimit !== null && input.budgetLimit !== '' && Number.isFinite(Number(input.budgetLimit))
+    ? {budgetLimit: Number(input.budgetLimit)}
+    : {}
+   : base.budgetLimit !== undefined
+     ? {budgetLimit: base.budgetLimit}
+     : {}),
+  ...(input.overLimit !== undefined
+   ? input.overLimit
+    ? {overLimit: true, limitBadge: clampText(safeStr(input.limitBadge || 'Över gräns'), 48)}
+    : {}
+   : base.overLimit
+     ? {overLimit: true, limitBadge: clampText(safeStr(base.limitBadge || 'Över gräns'), 48)}
+     : {}),
   ...(isId(input.tabId) && input.tabId !== 'tab_main' ? {tabId: input.tabId} : base.tabId ? {tabId: base.tabId} : {})
  };
 }
@@ -703,6 +742,38 @@ const OPS = {
   if (p.anonymous !== undefined) next.anonymous = Boolean(p.anonymous);
   if (p.pinned !== undefined && actor.role === 'admin') next.pinned = Boolean(p.pinned);
   if ('screenPin' in p) next.screenPin = sanitizeScreenPin(p.screenPin);
+  if ('budget' in p) {
+   if (p.budget === null || p.budget === '') delete next.budget;
+   else if (Number.isFinite(Number(p.budget))) next.budget = Number(p.budget);
+  }
+  if ('effort' in p) {
+   if (p.effort === null || p.effort === '') delete next.effort;
+   else if (Number.isFinite(Number(p.effort))) next.effort = Number(p.effort);
+  }
+  if ('claimedBy' in p) {
+   next.claimedBy =
+    p.claimedBy && typeof p.claimedBy === 'object' && safeStr(p.claimedBy.name).trim()
+     ? {
+        id: clampText(safeStr(p.claimedBy.id || p.claimedBy.name), 80),
+        name: clampText(safeStr(p.claimedBy.name).trim(), 60),
+        at: Number(p.claimedBy.at) || at
+       }
+     : null;
+  }
+  if ('overLimit' in p) {
+   if (p.overLimit) {
+    next.overLimit = true;
+    next.limitBadge = clampText(safeStr(p.limitBadge || 'Över gräns'), 48);
+   } else {
+    delete next.overLimit;
+    delete next.limitBadge;
+   }
+  }
+  if ('meta' in p) {
+   const pm = pruneItemMeta(p.meta);
+   if (pm) next.meta = pm;
+   else delete next.meta;
+  }
   const contentTouched =
    p.title !== undefined ||
    p.text !== undefined ||
@@ -874,6 +945,7 @@ const OPS = {
    reactions[em] = [...new Set([...(reactions[em] ?? []), ...users])];
   }
   const comments = [...(keep.comments ?? []), ...(drop.comments ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+  const mergedMeta = mergeItemMetaList([keep.meta, drop.meta]);
   const notes = {...state.notes};
   delete notes[drop.id];
   notes[keep.id] = {
@@ -884,6 +956,7 @@ const OPS = {
    points,
    reactions,
    comments,
+   ...(mergedMeta ? {meta: mergedMeta} : {}),
    claimedBy: keep.claimedBy ?? drop.claimedBy ?? null,
    updatedAt: at
   };
@@ -1776,11 +1849,12 @@ const OPS = {
 
   // Om allt ligger utspritt (ingen tydlig kärna): packa i ordnat rutnät i läsordning utan att byta plats.
   if (nearAll.length <= 1) {
+   /** @type {Array<{kind: 'section', item: Section} | {kind: 'note', item: Note} | {kind: 'embed', item: BoardEmbed} | {kind: 'checkin', item: Checkin}>} */
    const ordered = [
-    ...tabSections.map(item => ({kind: 'section', item})),
-    ...looseNotes.map(item => ({kind: 'note', item})),
-    ...tabEmbeds.map(item => ({kind: 'embed', item})),
-    ...tabCheckins.map(item => ({kind: 'checkin', item}))
+    ...tabSections.map(item => /** @type {const} */ ({kind: 'section', item})),
+    ...looseNotes.map(item => /** @type {const} */ ({kind: 'note', item})),
+    ...tabEmbeds.map(item => /** @type {const} */ ({kind: 'embed', item})),
+    ...tabCheckins.map(item => /** @type {const} */ ({kind: 'checkin', item}))
    ].sort((a, b) => readingOrder(a.item, b.item));
    const cols = Math.max(1, Math.min(ordered.length, Math.ceil(Math.sqrt(ordered.length))));
    const rows = Math.ceil(ordered.length / cols);
@@ -1870,11 +1944,12 @@ const OPS = {
    return {x: best.x, y: best.y};
   };
 
+  /** @type {Array<{kind: 'section', item: Section} | {kind: 'note', item: Note} | {kind: 'embed', item: BoardEmbed} | {kind: 'checkin', item: Checkin}>} */
   const taggedFar = [
-   ...farSections.map(item => ({kind: 'section', item})),
-   ...farNotes.map(item => ({kind: 'note', item})),
-   ...farEmbeds.map(item => ({kind: 'embed', item})),
-   ...farCheckins.map(item => ({kind: 'checkin', item}))
+   ...farSections.map(item => /** @type {const} */ ({kind: 'section', item})),
+   ...farNotes.map(item => /** @type {const} */ ({kind: 'note', item})),
+   ...farEmbeds.map(item => /** @type {const} */ ({kind: 'embed', item})),
+   ...farCheckins.map(item => /** @type {const} */ ({kind: 'checkin', item}))
   ].sort((a, b) => distCenter(a.item) - distCenter(b.item) || readingOrder(a.item, b.item));
 
   for (const entry of taggedFar) {
@@ -1931,8 +2006,66 @@ const OPS = {
   const res = applyLiveWidgetUpdate(prevWidgets, op, actor, at, {canEdit, allowGuestPoll, participants});
   if (!res.ok) return fail(res.error);
   return {ok: true, state: {...state, liveWidgets: res.state}, touched: {widgets: true}};
+ },
+
+ 'projection.bind'(state, op, actor, at) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Boardet är stängt.');
+  if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte koppla live-projektion.');
+  const b = op.binding;
+  if (!b || typeof b !== 'object' || !b.id || !b.targetRoomId) return fail('Ogiltig projektionsbindning.');
+  const clean = {
+   id: clampText(safeStr(b.id), 80),
+   sourceTool: 'whiteboard',
+   sourceRoomId: clampText(safeStr(b.sourceRoomId || state.id), 80),
+   ...(b.sourceSubId ? {sourceSubId: clampText(safeStr(b.sourceSubId), 64)} : {}),
+   targetTool: clampText(safeStr(b.targetTool || 'ark'), 32),
+   targetRoomId: clampText(safeStr(b.targetRoomId), 80),
+   ...(b.targetSubId ? {targetSubId: clampText(safeStr(b.targetSubId), 64)} : {}),
+   direction: b.direction === 'one-way' ? 'one-way' : 'two-way',
+   ...(b.entityMap && typeof b.entityMap === 'object' ? {entityMap: {...b.entityMap}} : {}),
+   ...(b.lastSourceOpId ? {lastSourceOpId: safeStr(b.lastSourceOpId)} : {}),
+   ...(b.lastTargetOpId ? {lastTargetOpId: safeStr(b.lastTargetOpId)} : {}),
+   ...(b.paused ? {paused: true} : {}),
+   createdAt: Number(b.createdAt) || at,
+   updatedAt: at
+  };
+  const existing = Array.isArray(state.projections) ? state.projections : [];
+  const idx = existing.findIndex(item => item?.id === clean.id);
+  const nextList = idx >= 0 ? existing.map((item, i) => (i === idx ? clean : item)) : [...existing, clean];
+  return {ok: true, state: {...state, projections: nextList}, touched: {all: true}};
+ },
+
+ 'projection.unbind'(state, op, actor) {
+  if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte koppla loss live-projektion.');
+  const existing = Array.isArray(state.projections) ? state.projections : [];
+  const nextList = existing.filter(item => item?.id !== op.id && item?.targetRoomId !== op.targetRoomId);
+  if (nextList.length === existing.length) return {ok: true, state, touched: {}};
+  const next = {...state};
+  if (nextList.length) next.projections = nextList;
+  else delete next.projections;
+  return {ok: true, state: next, touched: {all: true}};
  }
 };
+
+function handleBoardNoteMetaOp(state, op, actor, at) {
+ const noteId = op.noteId || op.id || op.targetId;
+ const note = state.notes?.[noteId];
+ if (!note) return fail('Lappen finns inte.');
+ if (state.closedAt && actor?.role !== 'admin') return fail('Boardet är stängt.');
+ if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte ändra metadata.');
+ if (note.hidden && note.authorId !== actor?.id) return fail('Vänta tills lappen är avslöjad.');
+ if (op.type === 'meta:setIcon') {
+  const allowed = canEdit(state, note, actor);
+  if (!allowed.ok) return allowed;
+ }
+ const res = applyMetaOpToEntity(note, op, actor, at);
+ if (!res.changed) return {ok: true, state, touched: {}};
+ return {ok: true, state: withNote(state, res.entity), touched: {notes: [note.id]}};
+}
+
+for (const metaOpType of ITEM_META_OP_TYPES) {
+ OPS[metaOpType] = handleBoardNoteMetaOp;
+}
 
 function changedNotes(before, after) {
  const ids = [];
@@ -2058,11 +2191,27 @@ export function projectNote(note, viewerId, settings) {
    comments: [],
    tags: []
   };
- } else if (out.comments?.some(c => c.visibility !== 'all')) {
-  out = {
-   ...out,
-   comments: out.comments.filter(c => c.visibility === 'all' || c.authorId === viewerId || (c.visibility === 'author' && note.authorId === viewerId))
-  };
+  if ('meta' in out) delete out.meta;
+  if ('budget' in out) delete out.budget;
+  if ('effort' in out) delete out.effort;
+  if ('overLimit' in out) delete out.overLimit;
+  if ('limitBadge' in out) delete out.limitBadge;
+ } else {
+  if (out.comments?.some(c => c.visibility !== 'all')) {
+   out = {
+    ...out,
+    comments: out.comments.filter(c => c.visibility === 'all' || c.authorId === viewerId || (c.visibility === 'author' && note.authorId === viewerId))
+   };
+  }
+  if (out.meta) {
+   const projectedMeta = projectItemMeta(out.meta, viewerId, {
+    itemAuthorId: note.authorId,
+    anonymous: Boolean(settings.anonymous || note.anonymous)
+   });
+   out = {...out};
+   if (projectedMeta) out.meta = projectedMeta;
+   else delete out.meta;
+  }
  }
  if (settings.picksHidden && (note.picks.length || Object.keys(note.points ?? {}).length)) {
   const ownPts = note.points?.[viewerId];
@@ -2109,6 +2258,7 @@ export function needsProjection(state) {
  for (const n of Object.values(state.notes)) {
   if (n.hidden || n.anonymous) return true;
   if (n.comments?.some(c => c.visibility !== 'all')) return true;
+  if (n.meta?.comments?.some(c => c.visibility && c.visibility !== 'all')) return true;
  }
  return false;
 }

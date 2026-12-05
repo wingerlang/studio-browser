@@ -3,6 +3,7 @@ export declare const SOURCE_MANIFEST: {
     version: number;
     label: any;
     summary: string;
+    facilitateCapabilities: readonly string[];
     ops: {};
     maxRisk: (opsList?: any[]) => string;
     validate: (doc: any, op: any, actor?: {
@@ -10,9 +11,9 @@ export declare const SOURCE_MANIFEST: {
         name: string;
         role: string;
     }) => {
-        state?: undefined;
         ok: boolean;
         error: any;
+        state?: undefined;
     } | {
         error?: undefined;
         ok: boolean;
@@ -24,19 +25,19 @@ export declare const SOURCE_MANIFEST: {
         role: string;
     }) => {
         state?: undefined;
-        count?: undefined;
         ok: boolean;
         error: string;
         failedIndex: number;
         failedOp?: undefined;
+        count?: undefined;
         maxRisk?: undefined;
     } | {
         state?: undefined;
-        count?: undefined;
         ok: boolean;
         error: any;
         failedIndex: number;
         failedOp: any;
+        count?: undefined;
         maxRisk?: undefined;
     } | {
         error?: undefined;
@@ -61,6 +62,7 @@ export declare const SOURCE_MANIFEST: {
         version: number;
         label: any;
         summary: string;
+        facilitateCapabilities: readonly string[];
         ops: {};
     };
 };

@@ -12,18 +12,30 @@ export declare function matchesSearchFilter(entry: {
 }, filter?: {}): boolean;
 /**
  * Monterar och styr den delade Ctrl/Cmd+F sök- och filterlisten i ett Studio-verktyg.
+ * @param {{
+ *  mountEl?: HTMLElement | ShadowRoot | null,
+ *  placeholder?: string,
+ *  types?: Array<{ id: string, label: string }>,
+ *  getPeople?: () => Array<{ id: string, name: string }>,
+ *  onChange?: (state: Record<string, unknown>) => void,
+ *  onStepMatch?: (idx: number, state: Record<string, unknown>) => void,
+ *  onClose?: () => void
+ * }} opts
  */
 export declare function createSuiteSearchController({ mountEl, placeholder, types, getPeople, onChange, onStepMatch, onClose }: {
-    getPeople?: (() => never[]) | undefined;
-    mountEl: any;
-    onChange?: (() => void) | undefined;
-    onClose?: (() => void) | undefined;
-    onStepMatch?: (() => void) | undefined;
-    placeholder?: string | undefined;
-    types?: {
+    mountEl?: HTMLElement | ShadowRoot | null;
+    placeholder?: string;
+    types?: Array<{
         id: string;
         label: string;
-    }[] | undefined;
+    }>;
+    getPeople?: () => Array<{
+        id: string;
+        name: string;
+    }>;
+    onChange?: (state: Record<string, unknown>) => void;
+    onStepMatch?: (idx: number, state: Record<string, unknown>) => void;
+    onClose?: () => void;
 }): {
     el: HTMLDivElement;
     getState: () => {

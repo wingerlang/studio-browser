@@ -98,6 +98,52 @@ export declare function computeTimerStateDisplay(timerState: any, specInfo: any,
     running: boolean;
     done: boolean;
 };
+/**
+ * Tolkar inline-tärning som `{{dice}}`, `{{tärning}}`, `{{d20}}`, `{{2d6}}`, `{{dice:2d6#roll1}}`.
+ * @param {string} rawToken
+ * @param {{scopeId?: string}} [opts]
+ */
+export declare function parseDiceToken(rawToken: string, { scopeId }?: {
+    scopeId?: string;
+}): {
+    id: string;
+    count: number;
+    sides: number;
+    spec: string;
+    tag: string;
+    raw: string;
+} | null;
+/**
+ * Slår `count` tärningar med `sides` sidor (stöder valfritt deterministiskt `seed`).
+ * @param {{count?: number, sides?: number, seed?: number | string}} [opts]
+ */
+export declare function rollDiceValues({ count, sides, seed }?: {
+    count?: number;
+    sides?: number;
+    seed?: number | string;
+}): {
+    count: number;
+    sides: number;
+    rolls: number[];
+    total: number;
+};
+/** Renderar en skarp liten SVG-tärningsikon för d6-prickar eller siffertärning. */
+export declare function renderDiceFaceSvg(value: any, sides?: number): string;
+/** Beräknar visning och SVG för `{{dice}}` utifrån `parsed` + sparat `widgetState`. */
+export declare function computeDiceDisplay(parsed: any, widgetState: any): {
+    rolled: boolean;
+    rolls: any;
+    total: any;
+    count: any;
+    sides: any;
+    spec: any;
+    display: string;
+    plain: any;
+    faceSvg: string;
+    faceKey: string;
+    rollCount: number;
+    history: any;
+};
 /** Cyklar status i ordningen Pågår -> Blockerad -> Klar -> Beslutad -> Pågår. */
 export declare function nextStatusState(cur: any): string;
 /** Tolkar `[[status:<id>|<state>|<label>]]`. */

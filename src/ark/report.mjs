@@ -1,21 +1,11 @@
 // Rapport och säker export (CSV med formelskydd, TSV, Markdown och HTML) för Concept | Ark.
 
 import {escHtml} from '../suite/tokens.mjs';
-import {cellKey, parseRangeRef} from './formula.mjs';
+import {sanitizeCsvCell, serializeSheetToJson} from './dataFiles.mjs';
+import {cellKey, evaluateWorkbook, parseRangeRef} from './formula.mjs';
 import {extractArkKpis, extractArkRangeTable, getSheetUsedBounds} from './model.mjs';
-import {evaluateWorkbook} from './formula.mjs';
 
-/**
- * Skydda CSV mot Excel-formelinjektion (=, +, -, @, tab, cr).
- * Rena tal (t.ex. "-42.5" eller "-1200") bevaras oförändrade.
- */
-export function sanitizeCsvCell(value) {
- const s = String(value ?? '');
- if (!s) return '';
- if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s.trim())) return s;
- if (/^[=+\-@\t\r]/.test(s)) return `'${s}`;
- return s;
-}
+export {sanitizeCsvCell};
 
 function escapeCsvField(value) {
  const safe = sanitizeCsvCell(value);
@@ -170,4 +160,9 @@ export function buildArkReport(doc) {
   markdown: arkToMarkdown(doc),
   itemCount: totalRows
  };
+}
+
+/** Exportera ett blad (eller aktivt blad) som snygg tabulär JSON. */
+export function arkToJson(doc, sheetId = null) {
+ return serializeSheetToJson(doc, sheetId);
 }

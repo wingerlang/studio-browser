@@ -1,7 +1,7 @@
 export declare function normalizeReducerResult(prevDoc: any, rawResult: any): {
-    state?: undefined;
     ok: boolean;
     error: any;
+    state?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
@@ -12,8 +12,9 @@ export declare function truncateSummaryText(text: any, maxTokens?: number): stri
  * Definierar ett självbeskrivande manifest för ett Concept-verktyg.
  * Samma validering driver UI, CLI (`concept`), MCP (`concept mcp`) och AI (`Ctrl+J`).
  */
-export declare function defineToolManifest({ tool, version, label, summary, ops, apply, summarize }: {
+export declare function defineToolManifest({ tool, version, label, summary, facilitateCapabilities, ops, apply, summarize }: {
     apply: any;
+    facilitateCapabilities?: never[] | undefined;
     label?: any;
     ops?: {} | undefined;
     summarize: any;
@@ -25,6 +26,7 @@ export declare function defineToolManifest({ tool, version, label, summary, ops,
     version: number;
     label: any;
     summary: string;
+    facilitateCapabilities: readonly string[];
     ops: {};
     maxRisk: (opsList?: any[]) => string;
     validate: (doc: any, op: any, actor?: {
@@ -32,9 +34,9 @@ export declare function defineToolManifest({ tool, version, label, summary, ops,
         name: string;
         role: string;
     }) => {
-        state?: undefined;
         ok: boolean;
         error: any;
+        state?: undefined;
     } | {
         error?: undefined;
         ok: boolean;
@@ -83,6 +85,7 @@ export declare function defineToolManifest({ tool, version, label, summary, ops,
         version: number;
         label: any;
         summary: string;
+        facilitateCapabilities: readonly string[];
         ops: {};
     };
 };

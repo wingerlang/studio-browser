@@ -1,8 +1,5 @@
-/**
- * Skydda CSV mot Excel-formelinjektion (=, +, -, @, tab, cr).
- * Rena tal (t.ex. "-42.5" eller "-1200") bevaras oförändrade.
- */
-export declare function sanitizeCsvCell(value: any): string;
+import { sanitizeCsvCell } from './dataFiles.mjs';
+export { sanitizeCsvCell };
 /** Exportera ett blad (eller aktivt blad) som säker RFC 4180 CSV med beräknade visningsvärden. */
 export declare function arkToCsv(doc: any, sheetId?: null): string;
 /** Exportera ett blad eller cellintervall som TSV för smidig inklistring i Excel / Google Sheets. */
@@ -32,3 +29,5 @@ export declare function buildArkReport(doc: any): {
     markdown: string;
     itemCount: any;
 };
+/** Exportera ett blad (eller aktivt blad) som snygg tabulär JSON. */
+export declare function arkToJson(doc: any, sheetId?: null): string;

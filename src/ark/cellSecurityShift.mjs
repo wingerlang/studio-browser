@@ -1,6 +1,7 @@
 // Hjälpfunktioner för att flytta/remappa cellSecurity, declassifiedKeys och cellHistory vid Ark-strukturop.
 // Ren ESM utan Node-beroenden.
 
+import {mergeItemMetaList, stripItemMetaForRedacted} from '../core/itemMeta.mjs';
 import {cellKey, parseCellKey} from './formula.mjs';
 
 function splitSheetPrefix(rawKey) {
@@ -218,4 +219,97 @@ export function remapSheetCellMetadata(sheet, resolveMovedCoord) {
   }
   sheet.cellHistory = nextHist;
  }
+
+ if (sheet.cellMeta && typeof sheet.cellMeta === 'object') {
+  const nextCellMeta = {};
+  for (const [rawK, meta] of Object.entries(sheet.cellMeta)) {
+   const mapped = remapRawKey(rawK);
+   nextCellMeta[mapped] = meta;
+  }
+  sheet.cellMeta = nextCellMeta;
+ }
+
+ if (sheet.rowMeta && typeof sheet.rowMeta === 'object') {
+  const maxCol = Math.max(1, (sheet.colCount || 10) - 1);
+  const nextRowMeta = {};
+  for (const [rStr, meta] of Object.entries(sheet.rowMeta)) {
+   const r = Number(rStr);
+   if (!Number.isInteger(r)) continue;
+   const m0 = resolveMovedCoord(0, r);
+   const mLast = resolveMovedCoord(maxCol, r);
+   const targetRow = m0 && mLast && m0.row === mLast.row ? m0.row : r;
+   nextRowMeta[String(targetRow)] = meta;
+  }
+  sheet.rowMeta = nextRowMeta;
+ }
+}
+
+/**
+ * Slår ihop `cellMeta` från alla celler i ett sammanslaget område in i `originKey`.
+ */
+export function mergeCellMetaIntoOrigin(sheet, c1, r1, c2, r2) {
+ if (!sheet?.cellMeta || typeof sheet.cellMeta !== 'object') return;
+ const originKey = cellKey(c1, r1);
+ const collected = [];
+ if (sheet.cellMeta[originKey]) collected.push(sheet.cellMeta[originKey]);
+ for (let r = r1; r <= r2; r++) {
+  for (let c = c1; c <= c2; c++) {
+   const k = cellKey(c, r);
+   if (k !== originKey && sheet.cellMeta[k]) collected.push(sheet.cellMeta[k]);
+   delete sheet.cellMeta[k];
+  }
+ }
+ const merged = mergeItemMetaList(collected);
+ if (merged) sheet.cellMeta[originKey] = merged;
+}
+
+/**
+ * Zero-Leak-projicering av `cellMeta` och `rowMeta` i `projectArkSheetForPrincipal`.
+ * @param {Record<string, any> | null | undefined} rawSheet
+ * @param {Record<string, any>} taintByKey
+ * @param {(key: string) => boolean} isKeyAllowed
+ * @param {boolean} sheetAccessAllowed
+ */
+export function projectSheetItemMetaForPrincipal(rawSheet, taintByKey, isKeyAllowed, sheetAccessAllowed) {
+ let cellMeta;
+ if (rawSheet?.cellMeta && typeof rawSheet.cellMeta === 'object') {
+  cellMeta = {};
+  for (const [k, meta] of Object.entries(rawSheet.cellMeta)) {
+   const canon = parseCellKey(k)?.key || k.toUpperCase();
+   if (isKeyAllowed(canon)) {
+    cellMeta[canon] = structuredClone(meta);
+   } else {
+    const stripped = stripItemMetaForRedacted(meta);
+    if (stripped !== undefined) cellMeta[canon] = stripped;
+   }
+  }
+ }
+
+ let rowMeta;
+ if (rawSheet?.rowMeta && typeof rawSheet.rowMeta === 'object') {
+  rowMeta = {};
+  const blockedRows = new Set();
+  const checkKeys = new Set([
+   ...Object.keys(rawSheet.cells || {}),
+   ...Object.keys(rawSheet.cellSecurity || {}),
+   ...Object.keys(rawSheet.cellMeta || {}),
+   ...Object.keys(taintByKey || {})
+  ]);
+  for (const rawK of checkKeys) {
+   const parsed = parseCellKey(rawK);
+   if (!parsed) continue;
+   if (!isKeyAllowed(parsed.key)) blockedRows.add(parsed.row);
+  }
+  for (const [rStr, meta] of Object.entries(rawSheet.rowMeta)) {
+   const r = Number(rStr);
+   if (!sheetAccessAllowed || !Number.isInteger(r) || blockedRows.has(r)) {
+    const stripped = stripItemMetaForRedacted(meta);
+    if (stripped !== undefined) rowMeta[rStr] = stripped;
+    continue;
+   }
+   rowMeta[rStr] = structuredClone(meta);
+  }
+ }
+
+ return {cellMeta, rowMeta};
 }

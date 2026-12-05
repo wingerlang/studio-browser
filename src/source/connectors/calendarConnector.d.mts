@@ -27,6 +27,7 @@ export declare function normalizeGraphCalendarEvent(raw: Record<string, any>, { 
     entraPeople?: Array<Record<string, any>>;
     now?: number | string;
 }): {
+    sensitivity?: undefined;
     externalId: string;
     iCalUId: string | null;
     removed: boolean;
@@ -38,7 +39,6 @@ export declare function normalizeGraphCalendarEvent(raw: Record<string, any>, { 
     attendeePrincipalIds?: undefined;
     responseStatus?: undefined;
     isPrivateInCalendar?: undefined;
-    sensitivity?: undefined;
 } | {
     externalId: string;
     iCalUId: string;

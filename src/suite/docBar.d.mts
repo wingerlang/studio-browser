@@ -30,23 +30,56 @@ export declare function describeAccessPill(access: any): {
 /**
  * Skapar en fristående controller för den gemensamma Dokument-baren.
  * Renderar in i valfritt mount-element (som döljs automatiskt av `:host([in-studio])`).
+ * @param {{
+ *  mountEl?: HTMLElement | null,
+ *  hostEl?: HTMLElement | null,
+ *  popoverHostEl?: HTMLElement | ShadowRoot | null,
+ *  tool?: string,
+ *  getRoomId?: () => string,
+ *  getServer?: () => string,
+ *  getAdminKey?: () => string,
+ *  getTicket?: () => string,
+ *  getTitle?: () => string,
+ *  getAccess?: () => Record<string, unknown> | null,
+ *  getSaveState?: () => 'saved' | 'dirty' | 'saving',
+ *  getShareUrl?: (() => string) | null,
+ *  isAdmin?: () => boolean,
+ *  onRename?: ((title: string) => void) | null,
+ *  onOpenDoc?: ((arg: string | { id: string, tool?: string, adminKey?: string }, tool?: string) => unknown | Promise<unknown>) | null,
+ *  onImport?: (() => void) | null,
+ *  onExport?: (() => void) | null,
+ *  onHistory?: (() => void) | null,
+ *  onAccessChanged?: ((next: unknown) => void) | null,
+ *  onToast?: ((msg: string) => void) | null,
+ *  canShowInbox?: (() => boolean) | null
+ * }} [opts]
  */
 export declare function createDocumentBarController({ mountEl, hostEl, popoverHostEl, tool, getRoomId, getServer, getAdminKey, getTicket, getTitle, getAccess, getSaveState, getShareUrl, isAdmin, onRename, onOpenDoc, onImport, onExport, onHistory, onAccessChanged, onToast, canShowInbox }?: {
-    canShowInbox?: null | undefined;
-    getSaveState?: (() => "saved") | undefined;
-    getShareUrl?: null | undefined;
-    hostEl?: null | undefined;
-    isAdmin?: (() => true) | undefined;
-    mountEl?: null | undefined;
-    onAccessChanged?: null | undefined;
-    onExport?: null | undefined;
-    onHistory?: null | undefined;
-    onImport?: null | undefined;
-    onOpenDoc?: null | undefined;
-    onRename?: null | undefined;
-    onToast?: null | undefined;
-    popoverHostEl?: null | undefined;
-    tool?: string | undefined;
+    mountEl?: HTMLElement | null;
+    hostEl?: HTMLElement | null;
+    popoverHostEl?: HTMLElement | ShadowRoot | null;
+    tool?: string;
+    getRoomId?: () => string;
+    getServer?: () => string;
+    getAdminKey?: () => string;
+    getTicket?: () => string;
+    getTitle?: () => string;
+    getAccess?: () => Record<string, unknown> | null;
+    getSaveState?: () => 'saved' | 'dirty' | 'saving';
+    getShareUrl?: (() => string) | null;
+    isAdmin?: () => boolean;
+    onRename?: ((title: string) => void) | null;
+    onOpenDoc?: ((arg: string | {
+        id: string;
+        tool?: string;
+        adminKey?: string;
+    }, tool?: string) => unknown | Promise<unknown>) | null;
+    onImport?: (() => void) | null;
+    onExport?: (() => void) | null;
+    onHistory?: (() => void) | null;
+    onAccessChanged?: ((next: unknown) => void) | null;
+    onToast?: ((msg: string) => void) | null;
+    canShowInbox?: (() => boolean) | null;
 }): {
     sync: () => void;
     closeMenu: () => void;

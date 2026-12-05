@@ -1,54 +1,14 @@
-export declare const EDITABLE_CE_SEL = "[contenteditable=\"true\"], [contenteditable=\"plaintext-only\"]";
-/**
- * Samlar och filtrerar inbäddningsbara rum från Graph-katalogen och öppna Space-flikar.
- */
-export declare function collectEmbedRoomCandidates({ catalogLinks, liveDocs, currentRoomId, query, toolFilter }?: {
-    catalogLinks?: never[] | undefined;
-    currentRoomId?: string | undefined;
-    liveDocs?: never[] | undefined;
-    query?: string | undefined;
-    toolFilter?: string | undefined;
-}): any[];
-/**
- * Beräknar atomär `slide.moveBlocks`-operation vid piltangents-nudge av markerade block.
- */
-export declare function computeNudgeMoveBlocksOp({ slide, selectedBlockIds, key, stepPx, slideRect }?: {
-    slideRect?: null | undefined;
-    stepPx?: number | undefined;
-}): {
-    type: string;
-    slideId: any;
-    freeBlockPatches: {
-        id: string;
-        x: number;
-        y: number;
-    }[];
-    offsetsPatch?: {} | undefined;
-} | null;
-/**
- * Avgör vilket steg i Esc-hierarkin som ska köras.
- */
-export declare function resolveDeckEscapeAction({ hasSuiteModal, hasRefPopover, modalKind, themePopOpen, embedPickerOpen, activeEditable, selectedBlockCount, hasActiveFreeBlock, selectedThumbCount, hasInsertTool, presenting }?: {
-    activeEditable?: boolean | undefined;
-    embedPickerOpen?: boolean | undefined;
-    hasActiveFreeBlock?: boolean | undefined;
-    hasInsertTool?: boolean | undefined;
-    hasRefPopover?: boolean | undefined;
-    hasSuiteModal?: boolean | undefined;
-    modalKind?: null | undefined;
-    presenting?: boolean | undefined;
-    selectedBlockCount?: number | undefined;
-    selectedThumbCount?: number | undefined;
-    themePopOpen?: boolean | undefined;
-}): "blur-editable" | "clear-selection" | "close-modal" | "exit-present" | "ignore" | "none" | "ref-popover";
-declare const BaseHtmlElement: {
-    new (): HTMLElement;
-    prototype: HTMLElement;
-};
-export declare class EmergensDeck extends BaseHtmlElement {
-    root: ShadowRoot;
+import { ConceptToolElement } from '../../suite/toolElementBase.mjs';
+import { collectEmbedRoomCandidates, computeNudgeMoveBlocksOp, EDITABLE_CE_SEL, resolveDeckEscapeAction } from './deckConstants.mjs';
+export { EDITABLE_CE_SEL, collectEmbedRoomCandidates, computeNudgeMoveBlocksOp, resolveDeckEscapeAction };
+export declare class EmergensDeck extends ConceptToolElement {
     doc: any;
-    me: any;
+    me: {
+        id: string;
+        name: any;
+        role: string;
+        color: string;
+    } | null;
     rt: any;
     localSlideId: any;
     presenting: boolean;
@@ -56,7 +16,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     masterTab: string;
     insertTool: any;
     pendingFocusFreeBlockId: any;
-    pendingFocusSelector: string | null;
+    pendingFocusSelector: any;
     _pendingFocusStageMain: boolean;
     activeFreeBlockId: any;
     selectedBlockIds: Set<any>;
@@ -71,7 +31,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     reportTab: string;
     slashQuery: string;
     upcomingSyncing: boolean;
-    upcomingStatus: string | null;
+    upcomingStatus: any;
     lastRxIds: Set<any>;
     lastAnimatedSlideId: any;
     _prevRevealSlideId: any;
@@ -102,7 +62,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     };
     _detachBatchUndo: any;
     saveState: string;
-    docAccess: any;
+    docAccess: unknown;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
@@ -150,18 +110,13 @@ export declare class EmergensDeck extends BaseHtmlElement {
     timerInterval: number | null;
     _clockInterval: any;
     _clockStepMs: number;
-    _liveTicker: {
-        refresh: () => void;
-        disconnect: () => void;
-        tick: () => void;
-        getIntervalMs: () => number;
-    } | null;
+    _liveTicker: any;
     localTheme: any;
     themePopOpen: boolean;
     connectTimedOut: boolean;
     connectError: string;
     rescueCreating: boolean;
-    _connectTimer: number | null;
+    _connectTimer: any;
     selectedIds: Set<any>;
     _searchCtrl: {
         el: HTMLDivElement;
@@ -186,92 +141,27 @@ export declare class EmergensDeck extends BaseHtmlElement {
     _searchCursor: number;
     sourceViewCache: Map<any, any>;
     sourceViewFetching: Set<any>;
-    availableSources: any[] | null;
+    availableSources: any;
     availableSourcesLoading: boolean;
     graphResolved: Map<any, any>;
     _graphPending: Set<any>;
-    _graphCatalog: {
-        constants: any;
-        ranges: any[];
-        entra: any;
-        streams: any;
-        links: any[];
-        media: any;
-        samples: any;
-    } | null;
+    _graphCatalog: any;
     _unbindChips: (() => void) | null;
     _crdtMap: Map<any, any>;
     _toastTimer: number | null;
-    _lastTidyMode: "column" | "grid" | "row" | null;
+    _lastTidyMode: any;
     _lastTidySelSig: string;
-    _layoutAnimTimer: number | null;
+    _layoutAnimTimer: any;
     _lastPasteKey: string;
     _pasteRepeatCount: number;
-    _lastCopyRecord: {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | null;
+    _lastCopyRecord: any;
     _onFocusIn: () => void;
     _onPointerDownMark: () => void;
     _isDraggingBlock: boolean;
-    _activeDragCleanup: (() => void) | null;
+    _activeDragCleanup: any;
     _deferredDocRender: boolean;
     _onKeyDown: (e: any) => void;
     _onPaste: (e: any) => void;
-    _catalogLoading: boolean | undefined;
     _initialized: boolean | undefined;
     shell: HTMLDivElement | undefined;
     _detachReviewToolbar: (() => void) | null | undefined;
@@ -279,16 +169,10 @@ export declare class EmergensDeck extends BaseHtmlElement {
     _onCopy: ((e: any) => void) | undefined;
     _detachTextFormat: (() => void) | null | undefined;
     _detachMotionGuard: (() => void) | null | undefined;
-    _pendingSelectNewClones: {
-        slideId: any;
-        beforeIds: Set<any>;
-    } | {
-        slideId: any;
-        beforeIds: Set<any>;
-    } | null | undefined;
     _embedCache: any;
-    editingQrBlockId: any;
     constructor();
+    _setNodeHtml(node: any, html: any): void;
+    _syncSmartGuides(hostEl: any, guideResult: any, renderOpts?: {}): void;
     graphHeaders(): {
         'content-type': string;
     };
@@ -296,31 +180,19 @@ export declare class EmergensDeck extends BaseHtmlElement {
         'X-CSRF-TOKEN': string;
         'X-XSRF-TOKEN': string;
     };
-    ensureGraphCatalog(force?: boolean): {
-        constants: any;
-        ranges: any[];
-        entra: any;
-        streams: any;
-        links: any[];
-        media: any;
-        samples: any;
-    } | null;
+    ensureGraphCatalog(force?: boolean): any;
     uploadWorkspaceImage(file: any): Promise<{
         url: any;
         title: any;
     } | null>;
     insertImageFreeBlock(slide: any, item: any): Promise<void>;
     resolveGraphTokensAsync(tokens?: any[]): Promise<void>;
-    fetchLiveSourceView(binding: any, { force }?: {
-        force?: boolean | undefined;
-    }): Promise<void>;
-    loadAvailableSources({ force }?: {
-        force?: boolean | undefined;
-    }): Promise<void>;
+    fetchLiveSourceView(binding: any, opts?: {}): Promise<void>;
+    loadAvailableSources(opts?: {}): Promise<void>;
     activeThemeId(): any;
     setThemeInstant(id: any): void;
     static get observedAttributes(): string[];
-    get server(): string;
+    get server(): any;
     get apiBase(): string;
     get roomId(): string;
     get isAdmin(): boolean;
@@ -391,22 +263,16 @@ export declare class EmergensDeck extends BaseHtmlElement {
         allowReactions: boolean;
     };
     connectedCallback(): void;
+    disconnectedCallback(): void;
     openSearch(): void;
     openFinder(): void;
     getDeckStageRect(): {
-        width: number;
-        height: number;
+        width: any;
+        height: any;
     };
-    copySelectedFreeBlocks(e?: null, { overrideBlockIds, silentToast }?: {
-        overrideBlockIds?: null | undefined;
-        silentToast?: boolean | undefined;
-    }): boolean;
-    copyLayoutBlock(key: any, blockEl?: null, e?: null, { silentToast }?: {
-        silentToast?: boolean | undefined;
-    }): boolean;
-    copyDeckSlides(slides: any, e?: null, { silentToast }?: {
-        silentToast?: boolean | undefined;
-    }): boolean;
+    copySelectedFreeBlocks(e?: null, opts?: {}): boolean;
+    copyLayoutBlock(key: any, blockEl?: null, e?: null, opts?: {}): boolean;
+    copyDeckSlides(slides: any, e?: null, opts?: {}): boolean;
     handleCopyEvent(e: any): void;
     pushDeckSnapshotUndo(label: any, beforeSnap: any): void;
     commitDeckBatchOps(ops: any, label?: string): Promise<boolean>;
@@ -421,13 +287,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     }[];
     applySearchState(): void;
     focusSearchMatch(idx: any): void;
-    applyChipTokenEdit({ parentEditable, chipEl, oldRaw, nextValue, occurrence }: {
-        chipEl: any;
-        nextValue: any;
-        occurrence?: number | undefined;
-        oldRaw: any;
-        parentEditable: any;
-    }): void;
+    applyChipTokenEdit(opts: any): void;
     slideHasPersonChips(slide: any): boolean;
     bulkRewritePersonViews(slides: any, viewMode: any): void;
     get currentSlide(): any;
@@ -439,12 +299,10 @@ export declare class EmergensDeck extends BaseHtmlElement {
         docId: any;
         doc: any;
         focusId: any;
-        catalog: {};
+        catalog: any;
         canEdit: boolean;
     };
-    applyAiBatch(ops: any, { label }?: {
-        label?: string | undefined;
-    }): Promise<{
+    applyAiBatch(ops: any, opts?: {}): Promise<{
         count?: undefined;
         ok: boolean;
         error: any;
@@ -462,9 +320,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     getSelectedLayoutBlockKeys(): any[];
     syncBlockSelectionClasses(): void;
     commitEditableAndKeepSelected(el: any): void;
-    focusEditableElement(el: any, { atEnd }?: {
-        atEnd?: boolean | undefined;
-    }): void;
+    focusEditableElement(el: any, opts?: {}): void;
     focusFirstSelectedEditable(): boolean;
     duplicateSelectedFreeBlocks(dx?: number, dy?: number): Promise<void>;
     deleteSelectedFreeBlocks(): Promise<void>;
@@ -475,7 +331,6 @@ export declare class EmergensDeck extends BaseHtmlElement {
     sendBlocksTo(targetTool: any, slide: any, freeBlocks: any, layoutKeys: any): void;
     runDeckSpatialLayout(action: any, blocks: any): Promise<boolean>;
     renderBulkBar(): void;
-    disconnectedCallback(): void;
     clearConnectTimer(): void;
     clearLiveClockTimer(): void;
     syncLiveClockTimer(slide: any): void;
@@ -484,7 +339,7 @@ export declare class EmergensDeck extends BaseHtmlElement {
     connect(): void;
     createNewDeckFromRescue(): Promise<void>;
     emitActivity(): void;
-    get officeFallback(): string;
+    get officeFallback(): any;
     get deckContext(): {
         organizationName: string;
         officeName: string;
@@ -509,7 +364,6 @@ export declare class EmergensDeck extends BaseHtmlElement {
     renderChromeTokens(val: any, slide?: null, idx?: number): string;
     getWidgetStateValue(id: any): any;
     getRoomTimerValue(id: any): any;
-    collectParticipants(): any[];
     getRoomContextValue(): {
         doc: any;
         actorId: any;
@@ -517,10 +371,10 @@ export declare class EmergensDeck extends BaseHtmlElement {
         onlineCount: number;
         onlineParticipants: any[];
         participants: any[];
-        roomUrl: string;
+        roomUrl: any;
     };
     updateOnlineChips(): void;
-    handleWidgetAction(act: any): Promise<any> | undefined;
+    handleWidgetAction(act: any): void;
     rich(val: any, slide?: null, idx?: number): string;
     resolveUpcomingDisplay(slide: any): any[];
     makeSnapshot(): {
@@ -559,42 +413,31 @@ export declare class EmergensDeck extends BaseHtmlElement {
         items: any[];
         color: any;
         sourceTool: string;
-        sourceRoomId: string;
+        sourceRoomId: any;
         sourceEntityId: any;
     } | null;
     sendSlidesTo(targetTool: any, targetSlides: any): void;
+    dispatchTransfer(targetTool: any, items: any, mode?: string): void;
     revealClass(slide: any, index: any, blockKey?: string): string;
     renderSlideBody(slide: any, curIdx?: number): string;
-    buildZoneMeta(zone?: {}, { isSide }?: {
-        isSide?: boolean | undefined;
-    }): {
-        cls: string;
-        style: string;
-    };
-    renderSlideNumberBadge(m: any, curIdx: any, total: any, position: any): string;
-    renderAutoBadgeHtml(slide: any): string;
     renderFreeBlocksHtml(slide: any, curIdx: any): string;
     addSmartSlidePreset(presetId: any, afterId: any): Promise<void>;
     insertFreeBlockAt(slide: any, kind: any, clientX: any, clientY: any): Promise<void>;
     getEmbedRoomCandidates(): any[];
-    renderEmbedPickerListHtml(rooms?: any[]): string;
-    renderEmbedPickerHtml(slide: any, { isOverlay }?: {
-        isOverlay?: boolean | undefined;
-    }): string;
+    renderEmbedPickerListHtml(rooms?: any[]): any;
+    renderEmbedPickerHtml(slide: any, opts?: {}): string;
     refreshEmbedPickerList(): void;
     showEmbedPickerError(message: any): void;
     createAndBindEmbedRoom(slide: any, rawTool: any): Promise<void>;
     bindEmbedFromInput(slide: any, rawValue: any): Promise<void>;
     bindEmbedPickerEvents(embedHost: any, slide: any): void;
     buildDeckInlinePickerOptions(slide: any, freeBlock?: null): {
-        server: string;
-        getHeaders: () => {
-            'content-type': string;
-        };
-        shadowRoot: ShadowRoot;
+        server: any;
+        getHeaders: () => any;
+        shadowRoot: any;
         enableSlash: boolean;
-        onOpenFinder: () => void;
-        onOpenView: (view: any) => void;
+        onOpenFinder: () => any;
+        onOpenView: (view: any) => any;
         onInsertImage: (item: any) => void;
         onUploadImage: (file: any) => Promise<void>;
         getExtraItems: (mode: any) => ({
@@ -604,11 +447,11 @@ export declare class EmergensDeck extends BaseHtmlElement {
             label: string;
             detail: string;
         } | {
+            actionId?: undefined;
             kind: string;
             label: string;
-            detail: string;
+            detail: any;
             insertText: string;
-            actionId?: undefined;
         } | {
             insertText?: undefined;
             kind: string;
@@ -616,14 +459,14 @@ export declare class EmergensDeck extends BaseHtmlElement {
             label: string;
             detail: string;
         })[];
-        onAction: (item: any, { el }: {
+        onAction: (item: any, { el: targetEl }: {
             el: any;
         }) => void;
     };
     renderMasterDrawer(slide: any, curIdx: any, total: any): string;
     renderModal(slide: any): string;
     render(): void;
+    mountEmbedHost(slide: any, theme: any): void;
     wireEvents(slide: any, revealTotal: any): void;
     applySuggestedEdit(review: any): boolean;
 }
-export {};

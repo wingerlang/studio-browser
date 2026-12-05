@@ -25,7 +25,10 @@ export function truncateSummaryText(text, maxTokens = 1500) {
  * Definierar ett självbeskrivande manifest för ett Concept-verktyg.
  * Samma validering driver UI, CLI (`concept`), MCP (`concept mcp`) och AI (`Ctrl+J`).
  */
-export function defineToolManifest({tool, version = 1, label = tool, summary = '', ops = {}, apply, summarize}) {
+export function defineToolManifest({tool, version = 1, label = tool, summary = '', facilitateCapabilities = [], ops = {}, apply, summarize}) {
+ const normalizedCapabilities = Object.freeze(
+  Array.isArray(facilitateCapabilities) ? [...new Set(facilitateCapabilities.map(c => String(c || '').trim()).filter(Boolean))] : []
+ );
  const normalizedOps = {};
  for (const [opType, spec] of Object.entries(ops || {})) {
   const risk = RISK_LEVELS[spec?.risk] !== undefined ? spec.risk : 'write';
@@ -117,6 +120,7 @@ export function defineToolManifest({tool, version = 1, label = tool, summary = '
   version,
   label,
   summary,
+  facilitateCapabilities: normalizedCapabilities,
   ops: normalizedOps,
   maxRisk,
   validate,
@@ -128,6 +132,7 @@ export function defineToolManifest({tool, version = 1, label = tool, summary = '
     version,
     label,
     summary,
+    facilitateCapabilities: normalizedCapabilities,
     ops: normalizedOps
    };
   }

@@ -87,15 +87,7 @@ export declare function compileFillDsl(input: any, { doc, sheetId, startCol, sta
     };
 } | {
     ok: boolean;
-    ops: {
-        type: string;
-        sheetId: any;
-        col: number;
-        patch: {
-            title: any;
-            type: any;
-        };
-    }[];
+    ops: Record<string, unknown>[];
     cellCount: number;
     summary: string;
     bounds: {

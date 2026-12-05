@@ -1,7 +1,11 @@
-export declare class EmergensPulse extends HTMLElement {
-    root: ShadowRoot;
+import { ConceptToolElement } from '../../suite/toolElementBase.mjs';
+export declare class EmergensPulse extends ConceptToolElement {
     doc: any;
-    me: any;
+    me: {
+        id: string;
+        name: string;
+        role: string;
+    } | null;
     rt: any;
     view: string;
     localViz: string;
@@ -60,7 +64,7 @@ export declare class EmergensPulse extends HTMLElement {
         clear(): void;
     };
     saveState: string;
-    docAccess: any;
+    docAccess: unknown;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
@@ -120,20 +124,16 @@ export declare class EmergensPulse extends HTMLElement {
     barEl: Element | null | undefined;
     bodyEl: Element | null | undefined;
     footEl: Element | null | undefined;
-    _onCommandCollect: ((e: any) => void) | undefined;
-    _detachTextFormat: (() => void) | null | undefined;
-    _unbindHistory: (() => void) | null | undefined;
     constructor();
     static get observedAttributes(): string[];
     attributeChangedCallback(name: any, _old: any, val: any): void;
-    get server(): string;
+    get server(): any;
     get roomId(): string;
-    get mode(): string;
+    get mode(): any;
     connectedCallback(): void;
     disconnectedCallback(): void;
     openSearch(): void;
     openFinder(): void;
-    handleCommandCollect(e: any): void;
     getSearchPeople(): {
         id: any;
         name: any;
@@ -147,12 +147,12 @@ export declare class EmergensPulse extends HTMLElement {
         role: string;
     }): void;
     spawnFloat(text: any): void;
-    connect(): Promise<void>;
+    connect(): void;
     updateSaveUi(): void;
     saveNow(): Promise<boolean>;
     buildUndoEntry(operation: any): {
-        undo: () => Promise<any>;
-        redo: () => Promise<any>;
+        undo: () => any;
+        redo: () => any;
     } | null;
     undo(): Promise<boolean>;
     redo(): Promise<boolean>;
@@ -175,15 +175,14 @@ export declare class EmergensPulse extends HTMLElement {
     openPulseFacilitator(): void;
     openPulseQrModal(): void;
     exportTop5(): void;
-    convertToBoard(): void;
+    convertToBoard(): undefined;
     duelCandidates(q: any): {
         id: string;
         label: any;
         meta: string;
     }[] | null;
     wordColor(word: any, idx: any): any;
-    renderWordStage(words: any, vizMode: any, compact: any): string;
-    openCrosswordChooser(cellBtn: any, questionId: any, rawList: any): void;
+    openCrosswordChooser(cellBtn: any, questionId: any, rawList: any): undefined;
     wireFreeCanvas(): void;
     render(): void;
 }

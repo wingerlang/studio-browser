@@ -1,6 +1,7 @@
 // Gemensam Web Component-bas för Concept-verktygen (`ConceptToolElement`), modalspårning och livscykelstädning.
 // Ren ESM utan Node-beroenden eller bundlade modulreferenser.
 
+import {createFacilitateBarController} from './facilitateBar.mjs';
 import {resolveToolApiBase} from './hostAdapter.mjs';
 
 export const SUITE_MODAL_CLIP_SEL =
@@ -129,5 +130,21 @@ export class ConceptToolElement extends BaseHtmlElement {
   const host = /** @type {{ getAttribute?: (name: string) => string | null }} */ (/** @type {unknown} */ (this));
   const explicit = host.getAttribute?.('api-base') || '';
   return resolveToolApiBase(server, explicit);
+ }
+
+ /**
+  * Monterar den slanka facilitator-pillret + popoveren i befintlig `.suite-docbar-right` (ingen extra verktygsrad)
+  * och kopplar cleanup automatiskt till elementets livscykel.
+  * @param {Parameters<typeof createFacilitateBarController>[0]} [opts]
+  */
+ attachFacilitateBar(opts = {}) {
+  const mountEl = opts.mountEl || this.root?.querySelector?.('.suite-docbar-right') || null;
+  const ctrl = createFacilitateBarController({
+   ...opts,
+   mountEl,
+   popoverHostEl: opts.popoverHostEl || this.root
+  });
+  this.trackCleanup(() => ctrl.destroy());
+  return ctrl;
  }
 }

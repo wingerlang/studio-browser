@@ -51,29 +51,32 @@ export function attachToolStyles(root, {hrefs = [], hostCss = '', revealEl = nul
   return {links, ready: Promise.resolve()};
  }
 
- const ready = new Promise(resolve => {
-  let remaining = pending.length;
-  let timer = null;
-  const finish = () => {
-   if (timer !== null) {
-    clearTimeout(timer);
-    timer = null;
+ /** @type {Promise<void>} */
+ const ready = new Promise(
+  /** @param {(value?: void) => void} resolve */ resolve => {
+   let remaining = pending.length;
+   let timer = null;
+   const finish = () => {
+    if (timer !== null) {
+     clearTimeout(timer);
+     timer = null;
+    }
+    reveal();
+    resolve();
+   };
+   const onDone = link => {
+    loadedHrefs.add(link.href);
+    remaining -= 1;
+    if (remaining <= 0) finish();
+   };
+   for (const link of pending) {
+    link.addEventListener('load', () => onDone(link), {once: true});
+    link.addEventListener('error', () => onDone(link), {once: true});
    }
-   reveal();
-   resolve();
-  };
-  const onDone = link => {
-   loadedHrefs.add(link.href);
-   remaining -= 1;
-   if (remaining <= 0) finish();
-  };
-  for (const link of pending) {
-   link.addEventListener('load', () => onDone(link), {once: true});
-   link.addEventListener('error', () => onDone(link), {once: true});
+   timer = setTimeout(finish, timeoutMs);
+   timer.unref?.();
   }
-  timer = setTimeout(finish, timeoutMs);
-  timer.unref?.();
- });
+ );
 
  return {links, ready};
 }

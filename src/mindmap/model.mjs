@@ -1,6 +1,7 @@
 // Datamodell för Studio | Mind: radiell/organisk/träd-tankekarta med live-förflyttningar, färgpalett, hopfällning, röster och behörighetsstyrning.
 // Ren ESM utan beroenden så samma kod körs i webbläsaren och servern.
 
+import {ITEM_META_OP_TYPES, applyMetaOpToEntity} from '../core/itemMeta.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 
 export const MINDMAP_COLORS = [
@@ -377,6 +378,27 @@ export const MINDMAP_OPS = {
   return {ok: true, state: {...state, liveWidgets: res.state}, touched: {widgets: true}};
  }
 };
+
+function handleMindmapNodeMetaOp(state, op, actor, at) {
+ if (state.closedAt && actor?.role !== 'admin') return fail('Tankekartan är avslutad.');
+ if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte ändra metadata.');
+ const nodeId = op.id || op.nodeId || op.targetId;
+ const n = state.nodes?.[nodeId];
+ if (!n) return fail('Noden finns inte.');
+ if (op.type === 'meta:setVote' && !getMindmapPermissions(state).allowVotes && actor?.role !== 'admin') {
+  return fail('Röstning är avstängd.');
+ }
+ if (op.type === 'meta:setIcon' && !canEditMindmap(state, actor)) {
+  return fail('Bara facilitatorn kan ändra ikon just nu.');
+ }
+ const res = applyMetaOpToEntity(n, op, actor, at);
+ if (!res.changed) return {ok: true, state, touched: {}};
+ return {ok: true, state: {...state, nodes: {...state.nodes, [n.id]: res.entity}}, touched: {nodes: [n.id]}};
+}
+
+for (const metaOpType of ITEM_META_OP_TYPES) {
+ MINDMAP_OPS[metaOpType] = handleMindmapNodeMetaOp;
+}
 
 export function applyMindmapOp(state, op, actor = {id: 'sys', name: 'Facilitator', role: 'admin'}, at = Date.now()) {
  if (!op || typeof op.type !== 'string') return fail('Saknar operation.');

@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applyMindmapOp} from './model.mjs';
 
@@ -5,6 +6,7 @@ export const MINDMAP_MANIFEST = defineToolManifest({
  tool: 'mindmap',
  label: 'Concept | Mind',
  summary: 'Tankekarta med radiell/organisk/träd-layout, riktade grenar, hopfällning, färger och röstning.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'toggleAnonymousVotes', 'pingMention', 'rollDice', 'toast'],
  apply: (doc, op, actor) => applyMindmapOp(doc, op, actor),
  ops: {
   'node.add': {
@@ -35,7 +37,8 @@ export const MINDMAP_MANIFEST = defineToolManifest({
    description: 'Uppdatera inbäddad live-widget (timer, poll, etc.).',
    risk: 'write',
    params: {id: 'string', kind: 'string', action: 'string?'}
-  }
+  },
+  ...itemMetaManifestOps({id: 'string'})
  },
  summarize(doc, {focusId = null} = {}) {
   const nodes = Object.values(doc.nodes || {});

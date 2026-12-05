@@ -14,9 +14,11 @@ export declare function buildAltTabGridModel(sessionView: any, { selectedIndex }
     selectedIndex?: number | undefined;
 }): any;
 /**
- * Mappar sessionens projicerade läge till ansluten deltagares automatiska mobilmorfning.
+ * Mappar sessionens projicerade läge och aktiva Facilitate-fas/synlighet till deltagarmobilens automatiska mobilmorfning.
  */
-export declare function buildMobileMorphModel(sessionView: any, { reducedMotion }?: {
+export declare function buildMobileMorphModel(sessionView: any, { reducedMotion, facilitate, now }?: {
+    facilitate?: null | undefined;
+    now?: number | undefined;
     reducedMotion?: boolean | undefined;
 }): {
     screen: any;
@@ -29,14 +31,25 @@ export declare function buildMobileMorphModel(sessionView: any, { reducedMotion 
     ctaLabel: any;
     transition: string;
     joinCode: any;
+    locked: boolean;
+    showVotes: boolean;
+    showAuthors: boolean;
+    showHidden: boolean;
+    anonymous: boolean;
+    phaseId: string | null;
+    phaseLabel: string | null;
+    remainingMs: number | null;
+    morphState: string;
 };
 /**
- * Bygger presenterarens/regissörens vy-modell inklusive Alt-Tab, körschema, Board-som-slide & Audience View-status.
+ * Bygger presenterarens/regissörens vy-modell inklusive Alt-Tab, körschema, Board-som-slide, Facilitate & Audience View-status.
  */
-export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTabIndex, reducedMotion, qrUrl, canControl }?: {
+export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTabIndex, reducedMotion, qrUrl, canControl, facilitate, now }?: {
     altTabIndex?: number | undefined;
     altTabOpen?: boolean | undefined;
     canControl?: boolean | undefined;
+    facilitate?: null | undefined;
+    now?: number | undefined;
     qrUrl?: string | undefined;
     reducedMotion?: boolean | undefined;
     sessionView?: null | undefined;
@@ -56,6 +69,13 @@ export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTab
     canReturnFromEmbed: boolean;
     altTabOpen: boolean;
     altTabGrid: any;
+    facilitate: {
+        active: boolean;
+        locked: boolean;
+        icon: string;
+        label: string;
+        title: string;
+    } | null;
     runOrder: {
         index: any;
         total: any;
@@ -69,7 +89,7 @@ export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTab
  */
 export declare function renderLiveDirectorMarkup(model: any): string;
 /**
- * Renderar deltagarmobilens minimalistiska realtidsmorfning vid Deck <-> Board-växlingar.
+ * Renderar deltagarmobilens minimalistiska realtidsmorfning vid Deck <-> Board-växlingar och Facilitate-faser.
  */
 export declare function renderMobileMorphMarkup(mobileModel: any): string;
 /**
@@ -87,6 +107,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -103,6 +132,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -122,6 +158,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -138,6 +183,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -157,6 +209,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -173,6 +234,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -181,6 +249,59 @@ export declare function createLiveStageController(options?: {}): {
         };
         qrSvgHtml: string;
     };
+    applyFacilitateState: (nextFac: any) => {
+        screen: any;
+        status: any;
+        nodeId: any;
+        nodeTitle: any;
+        title: any;
+        interactive: boolean;
+        canInteract: boolean;
+        ctaLabel: any;
+        transition: string;
+        joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
+    } | {
+        sessionId: any;
+        status: any;
+        joinCode: any;
+        activeNodeId: any;
+        activeTitle: any;
+        activeAppType: any;
+        interactionMode: string;
+        roomToggleLabel: string;
+        transition: string;
+        audienceViewActive: boolean;
+        audienceViewLabel: string;
+        canControl: boolean;
+        canReturnFromEmbed: boolean;
+        altTabOpen: boolean;
+        altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
+        runOrder: {
+            index: any;
+            total: any;
+            canPrev: boolean;
+            canNext: boolean;
+        };
+        qrSvgHtml: string;
+    };
+    getFacilitateController: () => any;
+    mountFacilitateBar(targetEl: any, popoverHostEl?: undefined): any;
     toggleAltTab: (force?: null) => {
         screen: any;
         status: any;
@@ -192,6 +313,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -208,6 +338,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -227,6 +364,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -243,6 +389,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -262,6 +415,15 @@ export declare function createLiveStageController(options?: {}): {
         ctaLabel: any;
         transition: string;
         joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
     } | {
         sessionId: any;
         status: any;
@@ -278,6 +440,13 @@ export declare function createLiveStageController(options?: {}): {
         canReturnFromEmbed: boolean;
         altTabOpen: boolean;
         altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
         runOrder: {
             index: any;
             total: any;
@@ -290,4 +459,5 @@ export declare function createLiveStageController(options?: {}): {
     render(): string;
     mount: (el: any) => void;
     subscribe(fn: any): () => boolean;
+    destroy(): void;
 };

@@ -61,12 +61,12 @@ export declare const PULSE_OPS: {
         ok: boolean;
         error: any;
     } | {
+        error?: undefined;
         ok: boolean;
         state: any;
         touched: {
             responses: boolean;
         };
-        error?: undefined;
         duplicateWord?: undefined;
     } | {
         state?: undefined;

@@ -1,6 +1,7 @@
 // Datamodell och reducer för Studio | Notes (<emergens-notes>):
 // Kombinerar Google Keep-snabbkort och OneNote-anteckningsbok (sektioner -> sidor -> block) + live datakällor.
 
+import {applyMetaOpToEntity, isItemMetaOpType, pruneItemMeta} from '../core/itemMeta.mjs';
 import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
 import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
 import {getHostAdapter} from '../suite/hostAdapter.mjs';
@@ -272,6 +273,9 @@ function normalizeTableData(headers, rows, defaultHeaders = ['Kolumn 1', 'Kolumn
 function normalizeBlockData(b) {
  const out = {...b, id: b.id || nextId('blk')};
  if (out.liveRef && typeof out.liveRef === 'object') out.liveRef = {...out.liveRef};
+ const cleanMeta = pruneItemMeta(out.meta);
+ if (cleanMeta) out.meta = cleanMeta;
+ else delete out.meta;
  if (out.kind === 'heading' || out.kind === 'paragraph') out.text = safeStr(out.text);
  else if (out.kind === 'image') {
   out.imageUrl = sanitizeNoteImageUrl(out.imageUrl);
@@ -312,6 +316,30 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
  const now = Number.isFinite(Number(at)) ? Number(at) : Date.now();
  const isAdmin = actor?.role === 'admin';
  const next = structuredClone(doc);
+
+ if (isItemMetaOpType(op.type)) {
+  if (actor?.role === 'viewer' || (next.closedAt && !isAdmin)) return doc;
+  const rawTid = safeStr(op.targetId);
+  const splitIdx = rawTid.indexOf('::');
+  const pageId = op.pageId || (splitIdx > 0 ? rawTid.slice(0, splitIdx) : null) || next.activePageId || Object.keys(next.pages || {})[0];
+  const blockId = op.blockId || (splitIdx > 0 ? rawTid.slice(splitIdx + 2) : null);
+  const page = pageId ? next.pages?.[pageId] : null;
+  if (!page) return doc;
+  if (op.type === 'meta:setIcon' && !canEditNotes(next, actor, page)) return doc;
+  if (blockId) {
+   const bIdx = Array.isArray(page.blocks) ? page.blocks.findIndex(b => b.id === blockId) : -1;
+   if (bIdx < 0) return doc;
+   const res = applyMetaOpToEntity(page.blocks[bIdx], op, actor, now);
+   if (!res.changed) return doc;
+   page.blocks[bIdx] = res.entity;
+   page.updatedAt = now;
+   return next;
+  }
+  const res = applyMetaOpToEntity(page, op, actor, now);
+  if (!res.changed) return doc;
+  next.pages[page.id] = {...res.entity, updatedAt: now};
+  return next;
+ }
 
  switch (op.type) {
   case 'note:setTitle': {

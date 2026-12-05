@@ -89,6 +89,7 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
  const isArkPayload = (node.appType === 'ark' || payload?.kind === 'ark') && payload?.sheets && typeof payload.sheets === 'object';
  if (isArkPayload) {
   const nextSheets = {};
+  let hasRestrictedCells = false;
   for (const [sheetId, sheet] of Object.entries(payload.sheets)) {
    const secMap = cellSecurityBySheet?.[sheetId] || sheet?.cellSecurity || {};
    const declassList = declassifiedKeysBySheet?.[sheetId] || sheet?.declassifiedKeys || [];
@@ -98,6 +99,13 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
     declassifiedKeys: new Set(declassList),
     sheetAccessAllowed: true
    });
+   if (
+    Object.keys(secMap).length > 0 ||
+    Object.keys(sheetProj.cells || {}).length !== Object.keys(sheet?.cells || {}).length ||
+    Object.values(sheetProj.cells || {}).some(c => Boolean(c?.redacted))
+   ) {
+    hasRestrictedCells = true;
+   }
    const nextSheet = {
     ...sheet,
     cells: sheetProj.cells,
@@ -107,9 +115,18 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
    if ('cellSecurity' in sheet) nextSheet.cellSecurity = sheetProj.cellSecurity;
    if ('declassifiedKeys' in sheet) nextSheet.declassifiedKeys = sheetProj.declassifiedKeys;
    if ('scenarios' in sheetProj) nextSheet.scenarios = sheetProj.scenarios;
+   if ('cellMeta' in sheet) nextSheet.cellMeta = sheetProj.cellMeta ?? {};
+   if ('rowMeta' in sheet) nextSheet.rowMeta = sheetProj.rowMeta ?? {};
    nextSheets[sheetId] = nextSheet;
   }
   payload = {...payload, sheets: nextSheets};
+  if (hasRestrictedCells || demoAnonymize) {
+   delete payload.editLog;
+   delete payload.proposals;
+  }
+  if (hasRestrictedCells) {
+   delete payload.ruleTemplates;
+  }
   if (demoAnonymize) {
    payload = anonymizeWorkbookInMemory(payload, {seed: demoSeed || `demo_${node.id}`});
   }

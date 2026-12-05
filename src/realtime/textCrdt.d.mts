@@ -51,12 +51,12 @@ export declare function createCrdtText({ clientId, initialText }?: {
     toString: () => string;
     getStateVector: () => {};
     getOpsSince: (remoteVector?: {}) => ({
+        target?: undefined;
         kind: string;
         id: any[];
         originLeft: any[] | null;
         originRight: any[] | null;
         char: any;
-        target?: undefined;
     } | {
         id?: undefined;
         originLeft?: undefined;

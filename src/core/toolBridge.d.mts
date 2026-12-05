@@ -188,24 +188,24 @@ export declare function syncToolActionsIntoStore(graph: any, actionStore: any, f
             resolved: boolean;
             actionId?: undefined;
         } | {
-            until?: undefined;
             kind: string;
             actionId: string;
             resolved: boolean;
-        } | {
             until?: undefined;
-            actionId?: undefined;
+        } | {
             kind: string;
             principalId: string;
             note?: string | undefined;
             resolved: boolean;
-        } | {
             until?: undefined;
             actionId?: undefined;
+        } | {
             kind: string;
             nodeId: string;
             condition?: string | undefined;
             resolved: boolean;
+            until?: undefined;
+            actionId?: undefined;
         } | null)[];
         isActionable: boolean;
         createdAt: string;

@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy converter module (typed incrementally in follow-up waves)
 // Konverterare mellan Concept-verktyg: Pulse -> Board, Mind -> Board samt Universal Block Bus.
 
 import {cellKey, evaluateWorkbook, parseCellKey} from '../ark/formula.mjs';
@@ -273,8 +272,43 @@ function formatTableRowLines(rows = []) {
   .filter(l => l.trim() !== '');
 }
 
+/**
+ * @typedef {{
+ *  kind?: string, title?: string, text?: string, items?: Array<unknown>, checklistItems?: Array<{id?: string, text?: string, done?: boolean, owner?: string, deadline?: string}>,
+ *  headers?: Array<unknown>, rows?: Array<unknown>, sourceTool?: string, sourceRoomId?: string, sourcePageId?: string,
+ *  sourceBlockId?: string, sourceEntityId?: string, sourceLabel?: string, sourceTitle?: string, viewId?: string,
+ *  imageUrl?: string, value?: unknown, unit?: string, trend?: string, target?: unknown, period?: string, color?: string,
+ *  personName?: string, personRole?: string, personEmail?: string, shortcut?: {targetTool?: string, targetRoomId?: string, label?: string},
+ *  rootId?: string, nodes?: Record<string, Record<string, unknown>>, blockKind?: string
+ * }} StudioTransferItem
+ */
+/**
+ * @typedef {{
+ *  sourceTool: string, sourceRoomId: string, sourcePageId: string, sourceBlockId: string, sourceEntityId: string,
+ *  sourceTitle?: string, field: string, itemIndex: number, rowIndex?: number, colIndex?: number, itemId?: string
+ * }} LiveRefRecord
+ */
+/**
+ * @typedef {{
+ *  activeTabId?: string, activeSheetId?: string, sheetOrder?: string[], rootId?: string,
+ *  nodes?: Record<string, {id: string, text: string, liveRef?: LiveRefRecord}>,
+ *  notes?: Record<string, {id: string, kind: string, title?: string, text?: string, headers?: unknown[], rows?: unknown[], items?: unknown[], liveRef?: LiveRefRecord}>,
+ *  slides?: Array<{id: string, title?: string, subtitle?: string, body?: string, layout?: string, liveRef?: LiveRefRecord, freeBlocks?: Array<{id: string, text?: string, liveRef?: LiveRefRecord}>}>,
+ *  pages?: Record<string, {id: string, blocks?: Array<{id: string, kind: string, text?: string, headers?: unknown[], rows?: unknown[], items?: Array<{id?: string, text?: string}>, liveRef?: LiveRefRecord}>}>,
+ *  sheets?: Record<string, {cells?: Record<string, {raw?: unknown, liveRef?: LiveRefRecord}>}>
+ * }} StudioTargetDoc
+ */
+
+/**
+ * @param {StudioTransferItem} item
+ * @param {string} field
+ * @param {number} [itemIndex]
+ * @param {{rowIndex?: number, colIndex?: number, itemId?: string}} [extra]
+ * @returns {LiveRefRecord | null}
+ */
 function makeLiveRef(item, field, itemIndex = 0, extra = {}) {
  if (!item?.sourceRoomId || (!item?.sourcePageId && !item?.sourceEntityId)) return null;
+ /** @type {LiveRefRecord} */
  const out = {
   sourceTool: String(item.sourceTool || 'notes'),
   sourceRoomId: String(item.sourceRoomId),
@@ -324,9 +358,9 @@ function nextBoardStartPos(targetDoc, tabId) {
 /**
  * Universal Block Bus: konvertera StudioTransferItem[] till konkreta realtime-operationer för målverktyget.
  * @param {'deck'|'whiteboard'|'mindmap'|'notes'|'pulse'|'ark'} targetTool
- * @param {Array<object>} items
- * @param {{targetDoc?: object, liveLink?: boolean, tabId?: string, targetPageId?: string, sheetId?: string|null, startCol?: number, startRow?: number|null}} opts
- * @returns {Array<object>}
+ * @param {Array<StudioTransferItem>} items
+ * @param {{targetDoc?: StudioTargetDoc | null, liveLink?: boolean, tabId?: string | null, targetPageId?: string | null, sheetId?: string|null, startCol?: number, startRow?: number|null}} [opts]
+ * @returns {Array<Record<string, unknown>>}
  */
 export function transferItemsToTargetOps(
  targetTool,
@@ -812,10 +846,13 @@ export function transferItemsToTargetOps(
     });
     rowCursor++;
    } else if (item.kind === 'checklist') {
+    /** @type {Array<{id?: string, text?: string, done?: boolean}>} */
     const rawChecklist = Array.isArray(item.checklistItems)
      ? item.checklistItems
      : Array.isArray(item.items)
-       ? item.items.map(it => (it && typeof it === 'object' ? it : {text: safeStr(it), done: /^✅/.test(safeStr(it))}))
+       ? item.items.map(it =>
+          it && typeof it === 'object' ? /** @type {{id?: string, text?: string, done?: boolean}} */ (it) : {text: safeStr(it), done: /^✅/.test(safeStr(it))}
+         )
        : [];
     const titleRef = liveLink ? makeLiveRef(item, item.sourcePageId ? 'title' : 'entityTitle', 0) : null;
     changes.push({
@@ -1301,10 +1338,11 @@ function resolveSourceEntity(sourceDoc, liveRef, visitedRefs = null) {
 /**
  * Beräkna minimala realtime-uppdateringar för live-länkade mål när valfri källflik ändras.
  * @param {'mindmap'|'whiteboard'|'deck'|'notes'|'ark'} targetTool
- * @param {object} targetDoc
+ * @param {StudioTargetDoc} targetDoc
  * @param {string} sourceRoomId
- * @param {object} sourceDoc
- * @returns {Array<object>}
+ * @param {Record<string, unknown>} sourceDoc
+ * @param {Set<string> | null} [visitedRefs]
+ * @returns {Array<Record<string, unknown>>}
  */
 export function computeLiveLinkUpdateOps(targetTool, targetDoc, sourceRoomId, sourceDoc, visitedRefs = null) {
  const ops = [];

@@ -3,6 +3,7 @@ export declare const ARK_MANIFEST: {
     version: number;
     label: any;
     summary: string;
+    facilitateCapabilities: readonly string[];
     ops: {};
     maxRisk: (opsList?: any[]) => string;
     validate: (doc: any, op: any, actor?: {
@@ -10,42 +11,42 @@ export declare const ARK_MANIFEST: {
         name: string;
         role: string;
     }) => {
-        state?: undefined;
         ok: boolean;
         error: any;
+        state?: undefined;
     } | {
-        error?: undefined;
         ok: boolean;
         state: any;
+        error?: undefined;
     };
     dryRunBatch: (doc: any, opsList?: any[], actor?: {
         id: string;
         name: string;
         role: string;
     }) => {
-        state?: undefined;
         ok: boolean;
         error: string;
         failedIndex: number;
         failedOp?: undefined;
         count?: undefined;
         maxRisk?: undefined;
-    } | {
         state?: undefined;
+    } | {
         ok: boolean;
         error: any;
         failedIndex: number;
         failedOp: any;
         count?: undefined;
         maxRisk?: undefined;
+        state?: undefined;
     } | {
-        error?: undefined;
         failedIndex?: undefined;
         failedOp?: undefined;
         ok: boolean;
         count: number;
         maxRisk: string;
         state: any;
+        error?: undefined;
     };
     summarize: (doc: any, opts?: {}) => {
         tool: any;
@@ -61,6 +62,7 @@ export declare const ARK_MANIFEST: {
         version: number;
         label: any;
         summary: string;
+        facilitateCapabilities: readonly string[];
         ops: {};
     };
 };

@@ -1,0 +1,10 @@
+export declare function renderBoardStatus(el: any): void;
+export declare function renderBoardTimerTick(el: any): void;
+export declare function renderBoardTopbar(el: any): void;
+export declare function runBoardTopbarAction(el: any, act: any): Promise<any>;
+export declare function handleBoardTopbarClick(el: any, e: any): any;
+export declare function startBoardTabEdit(el: any, id: any): void;
+export declare function hasMergeableBoardTabContent(el: any): boolean;
+export declare function renderBoardTabs(el: any): void;
+export declare function renderBoardDock(el: any): void;
+export declare function renderBoardQr(el: any): void;

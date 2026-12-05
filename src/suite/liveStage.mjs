@@ -3,8 +3,10 @@
 // GPU-snälla `twist`/`zoom`/`fade`-övergångar (med `prefers-reduced-motion`-stöd),
 // tydlig `Audience View`-spärr samt automatisk realtidsmorfning för anslutna QR-mobiler.
 
+import {getFacilitatePhase, getFacilitateVisibility, getRemainingTimerMs, normalizeFacilitateState} from '../core/facilitate.mjs';
 import {qrSvg} from '../qr/qr.mjs';
 import {toolShortName} from './brand.mjs';
+import {createFacilitateBarController, describeFacilitatePill} from './facilitateBar.mjs';
 import {escHtml} from './tokens.mjs';
 
 export const STAGE_TRANSITION_MODES = Object.freeze(['twist', 'zoom', 'fade', 'none']);
@@ -24,7 +26,31 @@ const MOBILE_SCREEN_META = Object.freeze({
  'notes-read': {title: 'Läser Notes', interactive: false, ctaLabel: ''},
  'notes-edit': {title: 'Redigera Notes', interactive: true, ctaLabel: 'Lägg till block'},
  'mindmap-watch': {title: 'Visar Tankekarta', interactive: false, ctaLabel: ''},
- 'mindmap-collaborate': {title: 'Bygg Tankekarta', interactive: true, ctaLabel: 'Lägg till gren'}
+ 'mindmap-collaborate': {title: 'Bygg Tankekarta', interactive: true, ctaLabel: 'Lägg till gren'},
+ 'locked-results': {title: 'Låst · Resultat visas', interactive: false, ctaLabel: 'Resultat live'},
+ 'vote-results': {title: 'Röstningsresultat', interactive: false, ctaLabel: 'Röster avslöjade'},
+ 'silent-vote': {title: 'Tyst röstning (anonym)', interactive: true, ctaLabel: 'Skicka anonym röst'},
+ collaborate: {title: 'Öppen redigering', interactive: true, ctaLabel: 'Delta live'}
+});
+
+const LOCKED_MOBILE_SCREEN_MAP = Object.freeze({
+ 'board-collaborate': 'board-watch',
+ 'ark-edit': 'ark-read',
+ 'notes-edit': 'notes-read',
+ 'mindmap-collaborate': 'mindmap-watch',
+ 'pulse-vote': 'pulse-watch',
+ 'deck-interact': 'deck-companion',
+ 'silent-vote': 'vote-results',
+ collaborate: 'locked-results'
+});
+
+const COLLAB_MOBILE_SCREEN_MAP = Object.freeze({
+ 'board-watch': 'board-collaborate',
+ 'ark-read': 'ark-edit',
+ 'notes-read': 'notes-edit',
+ 'mindmap-watch': 'mindmap-collaborate',
+ 'pulse-watch': 'pulse-vote',
+ 'deck-companion': 'deck-interact'
 });
 
 /**
@@ -59,43 +85,104 @@ export function buildAltTabGridModel(sessionView, {selectedIndex = 0} = {}) {
 }
 
 /**
- * Mappar sessionens projicerade läge till ansluten deltagares automatiska mobilmorfning.
+ * Mappar sessionens projicerade läge och aktiva Facilitate-fas/synlighet till deltagarmobilens automatiska mobilmorfning.
  */
-export function buildMobileMorphModel(sessionView, {reducedMotion = false} = {}) {
+export function buildMobileMorphModel(sessionView, {reducedMotion = false, facilitate = null, now = Date.now()} = {}) {
  const status = sessionView?.status || 'open';
- const screen = status !== 'open' ? 'session-closed' : sessionView?.mobileView || 'deck-companion';
+ const facSource = facilitate ?? sessionView?.facilitate ?? sessionView?.activeNode?.facilitate ?? null;
+ const fac = facSource && facSource.enabled !== false ? normalizeFacilitateState(facSource) : null;
+ let screen = status !== 'open' ? 'session-closed' : sessionView?.mobileView || 'deck-companion';
+
+ const vis = fac ? getFacilitateVisibility(fac) : {locked: false, showVotes: true, showAuthors: true, showHidden: true, anonymous: false};
+ const phase = fac ? getFacilitatePhase(fac) : null;
+ const remainingMs = fac ? getRemainingTimerMs(fac, now) : null;
+
+ if (status === 'open' && fac) {
+  if (vis.locked) {
+   screen = LOCKED_MOBILE_SCREEN_MAP[screen] || (phase?.mobileView && !MOBILE_SCREEN_META[phase.mobileView]?.interactive ? phase.mobileView : screen);
+  } else if (phase?.interactionMode === 'collaborate' && COLLAB_MOBILE_SCREEN_MAP[screen]) {
+   screen = COLLAB_MOBILE_SCREEN_MAP[screen];
+  } else if (!sessionView?.mobileView && phase?.mobileView && MOBILE_SCREEN_META[phase.mobileView]) {
+   screen = phase.mobileView;
+  }
+ }
+
  const meta = MOBILE_SCREEN_META[screen] || {
   title: sessionView?.activeNode?.title || 'Live',
   interactive: sessionView?.active?.interactionMode === 'collaborate',
   ctaLabel: sessionView?.active?.interactionMode === 'collaborate' ? 'Delta live' : 'Följer värd'
  };
- const interactive = status === 'open' && (Boolean(meta.interactive) || sessionView?.active?.interactionMode === 'collaborate');
- const transition = resolveEffectiveTransition(sessionView?.active?.transition || 'fade', {reducedMotion});
+ const interactive =
+  status === 'open' &&
+  !vis.locked &&
+  (Boolean(meta.interactive) || sessionView?.active?.interactionMode === 'collaborate' || phase?.interactionMode === 'collaborate');
+ const transition = resolveEffectiveTransition(phase?.transition || sessionView?.active?.transition || 'fade', {reducedMotion});
+ const morphState =
+  status !== 'open'
+   ? 'closed'
+   : vis.locked
+     ? vis.showVotes
+      ? 'locked-results'
+      : 'locked'
+     : vis.anonymous
+       ? 'silent-vote'
+       : interactive
+         ? 'collaborate'
+         : 'present';
+ const title =
+  status === 'open' && fac && vis.locked
+   ? vis.showVotes
+    ? `${meta.title} · Röstningsresultat`
+    : `${meta.title} · Låst`
+   : status === 'open' && fac && vis.anonymous
+     ? `${meta.title} · Anonym`
+     : meta.title;
+ const ctaLabel = status === 'open' && fac && vis.locked ? (vis.showVotes ? 'Visar resultat (låst)' : 'Redigering låst') : meta.ctaLabel;
 
  return {
   screen,
   status,
   nodeId: sessionView?.active?.nodeId ?? null,
   nodeTitle: sessionView?.activeNode && !sessionView.activeNode.redacted ? sessionView.activeNode.title : meta.title,
-  title: meta.title,
+  title,
   interactive,
   canInteract: interactive,
-  ctaLabel: meta.ctaLabel,
+  ctaLabel,
   transition,
-  joinCode: sessionView?.joinCode ?? null
+  joinCode: sessionView?.joinCode ?? null,
+  locked: Boolean(vis.locked),
+  showVotes: Boolean(vis.showVotes),
+  showAuthors: Boolean(vis.showAuthors),
+  showHidden: Boolean(vis.showHidden),
+  anonymous: Boolean(vis.anonymous),
+  phaseId: phase?.id ?? null,
+  phaseLabel: phase?.label ?? null,
+  remainingMs,
+  morphState
  };
 }
 
 /**
- * Bygger presenterarens/regissörens vy-modell inklusive Alt-Tab, körschema, Board-som-slide & Audience View-status.
+ * Bygger presenterarens/regissörens vy-modell inklusive Alt-Tab, körschema, Board-som-slide, Facilitate & Audience View-status.
  */
-export function buildLiveDirectorModel({sessionView = null, altTabOpen = false, altTabIndex = 0, reducedMotion = false, qrUrl = '', canControl = false} = {}) {
+export function buildLiveDirectorModel({
+ sessionView = null,
+ altTabOpen = false,
+ altTabIndex = 0,
+ reducedMotion = false,
+ qrUrl = '',
+ canControl = false,
+ facilitate = null,
+ now = Date.now()
+} = {}) {
  const grid = buildAltTabGridModel(sessionView, {selectedIndex: altTabIndex});
  const activeId = sessionView?.active?.nodeId ?? null;
  const runIdx = grid.findIndex(c => c.id === activeId);
  const interactionMode = sessionView?.active?.interactionMode === 'collaborate' ? 'collaborate' : 'present';
  const transition = resolveEffectiveTransition(sessionView?.active?.transition || 'twist', {reducedMotion});
  const audienceViewActive = Boolean(sessionView?.audienceViewActive || sessionView?.presentWithAudienceView);
+ const facSource = facilitate ?? sessionView?.facilitate ?? null;
+ const fac = facSource ? normalizeFacilitateState(facSource) : null;
 
  return {
   sessionId: sessionView?.sessionId ?? sessionView?.id ?? null,
@@ -113,6 +200,7 @@ export function buildLiveDirectorModel({sessionView = null, altTabOpen = false, 
   canReturnFromEmbed: Boolean(sessionView?.canReturnFromEmbed),
   altTabOpen: Boolean(altTabOpen),
   altTabGrid: grid,
+  facilitate: fac ? describeFacilitatePill(fac, now) : null,
   runOrder: {
    index: runIdx,
    total: grid.length,
@@ -144,6 +232,7 @@ export function renderLiveDirectorMarkup(model) {
    <button type="button" class="cs-btn" data-live-action="next-stage" ${model.runOrder.canNext ? '' : 'disabled'}>Nästa</button>
    <button type="button" class="cs-btn" data-live-action="toggle-room">${escHtml(model.roomToggleLabel)}</button>
    ${model.canReturnFromEmbed ? '<button type="button" class="cs-btn" data-live-action="exit-embed">Tillbaka till Deck</button>' : ''}
+   <span class="cs-live-fac-slot" data-fac-slot="1"></span>
    <button type="button" class="cs-btn" data-live-action="toggle-alt-tab" aria-expanded="${model.altTabOpen ? 'true' : 'false'}">Scener (Tab)</button>
   </div>
  </div>
@@ -158,12 +247,13 @@ export function renderLiveDirectorMarkup(model) {
 }
 
 /**
- * Renderar deltagarmobilens minimalistiska realtidsmorfning vid Deck <-> Board-växlingar.
+ * Renderar deltagarmobilens minimalistiska realtidsmorfning vid Deck <-> Board-växlingar och Facilitate-faser.
  */
 export function renderMobileMorphMarkup(mobileModel) {
- return `<div class="cs-mobile-morph cs-stage-${escHtml(mobileModel.transition)}" data-screen="${escHtml(mobileModel.screen)}" data-transition="${escHtml(mobileModel.transition)}" data-interactive="${mobileModel.interactive ? 'true' : 'false'}" data-status="${escHtml(mobileModel.status)}">
+ return `<div class="cs-mobile-morph cs-stage-${escHtml(mobileModel.transition)}" data-screen="${escHtml(mobileModel.screen)}" data-transition="${escHtml(mobileModel.transition)}" data-interactive="${mobileModel.interactive ? 'true' : 'false'}" data-locked="${mobileModel.locked ? 'true' : 'false'}" data-show-votes="${mobileModel.showVotes ? 'true' : 'false'}" data-morph-state="${escHtml(mobileModel.morphState || 'present')}" data-status="${escHtml(mobileModel.status)}">
  <div class="cs-mobile-head">
-  <span class="cs-badge">${mobileModel.interactive ? 'Aktiv interaktion' : 'Följer presentation'}</span>
+  <span class="cs-badge">${mobileModel.interactive ? 'Aktiv interaktion' : mobileModel.locked ? 'Låst vy' : 'Följer presentation'}</span>
+  ${mobileModel.phaseLabel ? `<span class="cs-badge cs-mobile-phase">${escHtml(mobileModel.phaseLabel)}</span>` : ''}
   ${mobileModel.joinCode ? `<span class="cs-muted">Kod ${escHtml(mobileModel.joinCode)}</span>` : ''}
  </div>
  <div class="cs-mobile-body" aria-live="polite">
@@ -181,6 +271,7 @@ export function createLiveStageController(options = {}) {
  let state = {
   mode: options.mode === 'mobile' ? 'mobile' : 'director',
   sessionView: options.sessionView || null,
+  facilitate: normalizeFacilitateState(options.facilitate ?? options.sessionView?.facilitate ?? null),
   altTabOpen: Boolean(options.altTabOpen),
   altTabIndex: Number(options.altTabIndex ?? 0) || 0,
   reducedMotion: Boolean(options.reducedMotion),
@@ -189,11 +280,35 @@ export function createLiveStageController(options = {}) {
  };
 
  let mountEl = options.mountEl || null;
+ let facBar = null;
  const subscribers = new Set();
+ const readNow = typeof options.now === 'function' ? options.now : () => Date.now();
+
+ function ensureFacilitateBar() {
+  if (facBar) return facBar;
+  facBar = createFacilitateBarController({
+   tool: state.sessionView?.activeNode?.appType || options.tool,
+   capabilities: options.facilitateCapabilities,
+   getState: () => state.facilitate,
+   getContext: options.getFacilitateContext,
+   now: readNow,
+   onChange: (nextFac, meta) => {
+    state = {...state, facilitate: nextFac};
+    options.onFacilitateChange?.(nextFac, meta);
+    notify();
+   },
+   onActions: options.onFacilitateActions
+  });
+  return facBar;
+ }
 
  function getModel() {
   if (state.mode === 'mobile') {
-   return buildMobileMorphModel(state.sessionView, {reducedMotion: state.reducedMotion});
+   return buildMobileMorphModel(state.sessionView, {
+    reducedMotion: state.reducedMotion,
+    facilitate: state.facilitate,
+    now: readNow()
+   });
   }
   return buildLiveDirectorModel({
    sessionView: state.sessionView,
@@ -201,7 +316,9 @@ export function createLiveStageController(options = {}) {
    altTabIndex: state.altTabIndex,
    reducedMotion: state.reducedMotion,
    qrUrl: state.qrUrl,
-   canControl: state.canControl
+   canControl: state.canControl,
+   facilitate: state.facilitate,
+   now: readNow()
   });
  }
 
@@ -209,13 +326,25 @@ export function createLiveStageController(options = {}) {
   const m = getModel();
   if (mountEl) {
    mountEl.innerHTML = state.mode === 'mobile' ? renderMobileMorphMarkup(m) : renderLiveDirectorMarkup(m);
+   if (state.mode === 'director' && (state.facilitate || options.enableFacilitateBar !== false)) {
+    const slot = mountEl.querySelector?.('[data-fac-slot]');
+    if (slot) ensureFacilitateBar().mount(slot, options.popoverHostEl || mountEl);
+   }
   }
   for (const fn of subscribers) fn(m);
   return m;
  }
 
+ function applyFacilitateState(nextFac) {
+  state = {...state, facilitate: normalizeFacilitateState(nextFac)};
+  facBar?.sync?.();
+  return notify();
+ }
+
  function applySessionView(nextView) {
-  state = {...state, sessionView: nextView};
+  const nextFac = nextView?.facilitate !== undefined ? normalizeFacilitateState(nextView.facilitate) : state.facilitate;
+  state = {...state, sessionView: nextView, facilitate: nextFac};
+  facBar?.sync?.();
   return notify();
  }
 
@@ -226,6 +355,9 @@ export function createLiveStageController(options = {}) {
   }
   if (wsMsg.t === 'session' && wsMsg.view) {
    return applySessionView(wsMsg.view);
+  }
+  if (wsMsg.t === 'facilitate' && 'facilitate' in wsMsg) {
+   return applyFacilitateState(wsMsg.facilitate);
   }
   return getModel();
  }
@@ -349,6 +481,12 @@ export function createLiveStageController(options = {}) {
   getModel,
   applySessionView,
   applySessionEvent,
+  applyFacilitateState,
+  getFacilitateController: () => ensureFacilitateBar(),
+  mountFacilitateBar(targetEl, popoverHostEl = undefined) {
+   ensureFacilitateBar().mount(targetEl, popoverHostEl);
+   return facBar;
+  },
   toggleAltTab,
   setReducedMotion(val) {
    state = {...state, reducedMotion: Boolean(val)};
@@ -364,6 +502,11 @@ export function createLiveStageController(options = {}) {
   subscribe(fn) {
    subscribers.add(fn);
    return () => subscribers.delete(fn);
+  },
+  destroy() {
+   facBar?.destroy?.();
+   facBar = null;
+   subscribers.clear();
   }
  };
 }

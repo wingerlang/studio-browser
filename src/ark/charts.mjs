@@ -256,7 +256,8 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
  const series = valueCols.map((vc, idx) => ({
   name: vc.name,
   color: paletteColors[idx % paletteColors.length],
-  values: []
+  values: [],
+  cellKeys: []
  }));
 
  const toNum = (col, row) => {
@@ -282,6 +283,7 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
   labels.push(lbl);
   valueCols.forEach((vc, idx) => {
    series[idx].values.push(toNum(vc.col, r));
+   series[idx].cellKeys.push(cellKey(vc.col, r));
   });
  }
 
@@ -291,6 +293,7 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
  const sumFirst = series[0]?.values?.reduce((a, b) => a + b, 0) ?? 0;
 
  return {
+  sheetId: sid,
   labels,
   series,
   min,
@@ -301,7 +304,10 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
 }
 
 /** Rendera ren, kontraststark SVG för 5 diagramtyper (`bar`, `hbar`, `line`, `area`, `donut`). */
-export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220, showValues = true, themeMode = 'dark', themeId = null} = {}) {
+export function renderChartSvg(
+ dataset,
+ {type = 'bar', width = 520, height = 220, showValues = true, themeMode = 'dark', themeId = null, interactive = false} = {}
+) {
  if (!dataset || dataset.isEmpty) {
   return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Tomt diagram"><text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="currentColor" opacity="0.55" font-size="12">Markera rader med siffror för att rita diagram</text></svg>`;
  }
@@ -376,12 +382,17 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
   const rowStep = plotH / Math.max(1, labels.length);
   const items = labels.map((lbl, i) => {
    const val = s0.values[i] || 0;
+   const ck = s0.cellKeys?.[i] || '';
    const y = padT + i * rowStep + (rowStep - barH) / 2;
    const w = Math.max(2, (Math.max(0, val) / span) * plotW);
    const shortLbl = lbl.length > 14 ? `${lbl.slice(0, 13)}…` : lbl;
-   return `<text x="${padL - 8}" y="${(y + barH * 0.72).toFixed(1)}" text-anchor="end" fill="${mutedColor}" font-size="11">${escSvg(shortLbl)}</text><rect x="${padL}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${s0.color}"><title>${escSvg(lbl)}: ${escSvg(fmtSvNum(val))}</title></rect>${showValues ? `<text x="${(padL + w + 5).toFixed(1)}" y="${(y + barH * 0.72).toFixed(1)}" fill="${inkColor}" font-size="10.5">${escSvg(fmtSvNum(val))}</text>` : ''}`;
+   const dragAttrs =
+    interactive && ck
+     ? ` class="a-chart-drag-pt" data-pt-key="${escSvg(ck)}" data-pt-series="0" data-pt-index="${i}" data-pt-label="${escSvg(lbl)}" data-pt-series-name="${escSvg(s0.name || '')}" data-pt-val="${val}"`
+     : '';
+   return `<text x="${padL - 8}" y="${(y + barH * 0.72).toFixed(1)}" text-anchor="end" fill="${mutedColor}" font-size="11">${escSvg(shortLbl)}</text><rect${dragAttrs} x="${padL}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${s0.color}"><title>${escSvg(lbl)}: ${escSvg(fmtSvNum(val))}</title></rect>${showValues ? `<text x="${(padL + w + 5).toFixed(1)}" y="${(y + barH * 0.72).toFixed(1)}" fill="${inkColor}" font-size="10.5">${escSvg(fmtSvNum(val))}</text>` : ''}`;
   });
-  return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Liggande stapeldiagram">${items.join('')}</svg>`;
+  return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Liggande stapeldiagram" data-chart-type="hbar" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="0" data-plot-max="${span}" data-svg-w="${width}" data-svg-h="${height}">${items.join('')}</svg>`;
  }
 
  // Stapel, Linje & Yta
@@ -392,6 +403,8 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
  const plotW = Math.max(100, width - padL - padR);
  const plotH = Math.max(60, height - padT - padB);
  const rangeSpan = max === min ? Math.max(1, Math.abs(max) || 1) : max - min;
+ const plotMin = max - rangeSpan;
+ const plotMax = max;
  const yFor = v => padT + ((max - v) / rangeSpan) * plotH;
  const zeroY = yFor(0);
 
@@ -413,12 +426,17 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
   series.forEach((s, si) => {
    labels.forEach((lbl, li) => {
     const val = s.values[li] || 0;
+    const ck = s.cellKeys?.[li] || '';
     const x = padL + li * stepX + (stepX - groupW) / 2 + si * (bw + 2);
     const vy = yFor(val);
     const topY = Math.min(vy, zeroY);
     const h = Math.max(2, Math.abs(vy - zeroY));
+    const dragAttrs =
+     interactive && ck
+      ? ` class="a-chart-drag-pt" data-pt-key="${escSvg(ck)}" data-pt-series="${si}" data-pt-index="${li}" data-pt-label="${escSvg(lbl)}" data-pt-series-name="${escSvg(s.name || '')}" data-pt-val="${val}"`
+      : '';
     parts.push(
-     `<rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${s.color}"><title>${escSvg(lbl)} · ${escSvg(s.name)}: ${escSvg(fmtSvNum(val))}</title></rect>`
+     `<rect${dragAttrs} x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${s.color}"><title>${escSvg(lbl)} · ${escSvg(s.name)}: ${escSvg(fmtSvNum(val))}</title></rect>`
     );
     if (showValues && series.length <= 2 && labels.length <= 10) {
      parts.push(
@@ -428,11 +446,11 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
    });
   });
  } else {
-  series.forEach(s => {
+  series.forEach((s, si) => {
    const pts = labels.map((lbl, li) => {
     const x = count === 1 ? padL + plotW / 2 : padL + (li / (count - 1)) * plotW;
     const y = yFor(s.values[li] || 0);
-    return {x, y, val: s.values[li] || 0, lbl};
+    return {x, y, val: s.values[li] || 0, lbl, li, ck: s.cellKeys?.[li] || ''};
    });
    const polyPts = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
    if (type === 'area' && pts.length >= 2) {
@@ -446,6 +464,11 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
     parts.push(
      `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.6" fill="${s.color}"><title>${escSvg(p.lbl)} · ${escSvg(s.name)}: ${escSvg(fmtSvNum(p.val))}</title></circle>`
     );
+    if (interactive && p.ck) {
+     parts.push(
+      `<circle class="a-chart-drag-pt is-hit" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="11" fill="transparent" data-pt-key="${escSvg(p.ck)}" data-pt-series="${si}" data-pt-index="${p.li}" data-pt-label="${escSvg(p.lbl)}" data-pt-series-name="${escSvg(s.name || '')}" data-pt-val="${p.val}"><title>${escSvg(p.lbl)} · ${escSvg(s.name)}: ${escSvg(fmtSvNum(p.val))} (dra för att ändra)</title></circle>`
+     );
+    }
     if (showValues && series.length === 1 && labels.length <= 12) {
      parts.push(
       `<text x="${p.x.toFixed(1)}" y="${(p.y - 7).toFixed(1)}" text-anchor="middle" fill="${inkColor}" font-size="9.5">${escSvg(fmtSvNum(p.val))}</text>`
@@ -465,5 +488,5 @@ export function renderChartSvg(dataset, {type = 'bar', width = 520, height = 220
   parts.push(`<text x="${x.toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="${mutedColor}" font-size="10">${escSvg(shortLbl)}</text>`);
  });
 
- return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Diagram">${parts.join('')}</svg>`;
+ return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Diagram" data-chart-type="${escSvg(type)}" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="${plotMin}" data-plot-max="${plotMax}" data-svg-w="${width}" data-svg-h="${height}">${parts.join('')}</svg>`;
 }

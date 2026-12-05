@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy DOM palette module (typed incrementally in follow-up waves)
 // Gemensam Ctrl+K kommandopalett & Magic Finder för hela Concept-sviten.
 // Hybrid-läge: vanlig sök visar snabbkommandon + Magic Finder; inledande `/` växlar till rena masterkommandon.
 
@@ -618,6 +617,30 @@ export function collectCommandContext(hostEl, overrides = {}) {
 
 /**
  * Öppnar den gemensamma Ctrl+K-kommandopaletten & Magic Finder i angiven container.
+ * @param {{
+ *  mountEl?: HTMLElement | ShadowRoot | null,
+ *  hostEl?: HTMLElement | null,
+ *  targetTool?: string,
+ *  apiBase?: string,
+ *  unlockedTools?: Set<string> | null,
+ *  getSourceDocs?: () => Array<{ tool: string, doc?: { title?: string }, roomId: string, title?: string }>,
+ *  onInsert?: (items: unknown[], mode: string) => void | Promise<void>,
+ *  onCreateTool?: ((spec: Record<string, unknown>) => void | Promise<void>) | null,
+ *  initialMode?: 'hybrid' | 'insert',
+ *  initialQuery?: string,
+ *  contextOverrides?: Record<string, unknown> | null,
+ *  finderHelpers?: {
+ *   CATEGORIES?: Array<{ id: string, label: string }>,
+ *   INSERT_MODES?: Array<{ id: string, label: string, hint: string }>,
+ *   extractRoomSlices?: (tool: string, doc: unknown, roomId: string, title?: string) => Array<Record<string, unknown>>,
+ *   extractFileSlices?: (file?: { name?: string, mimeType?: string, textContent?: string, dataUrl?: string }) => Array<Record<string, unknown>>,
+ *   prepareFinderInsertItems?: (items: unknown[], mode: string) => unknown[],
+ *   readLocalFile?: (file: File) => Promise<Array<Record<string, unknown>>>,
+ *   listFinderProviders?: () => Array<{ search: (query: string, ctx: Record<string, unknown>) => unknown }>,
+ *   fetchC3BuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>,
+ *   fetchHostBuiltinItems?: (apiBase: string) => Promise<Array<Record<string, unknown>>>
+ *  } | null
+ * }} [opts]
  */
 export function openCommandPalette({
  mountEl = null,
@@ -640,7 +663,8 @@ export function openCommandPalette({
  }
  mountEl.querySelector?.('.mf-backdrop')?.remove();
 
- const resolvedHost = hostEl || mountEl?.getRootNode?.()?.host || null;
+ const rootNode = /** @type {ShadowRoot | Document | null} */ (mountEl?.getRootNode?.() ?? null);
+ const resolvedHost = hostEl || (rootNode && 'host' in rootNode ? rootNode.host : null);
  const hasFinder = Boolean(finderHelpers);
  const cmdCtx = collectCommandContext(resolvedHost, {
   tool: targetTool,
@@ -716,17 +740,17 @@ export function openCommandPalette({
  </div>`;
 
  mountEl.append(backdrop);
- const modal = backdrop.querySelector('.mf-modal');
- const badgeEl = backdrop.querySelector('[data-mf-badge]');
- const qInput = backdrop.querySelector('[data-mf-q]');
- const quickEl = backdrop.querySelector('[data-mf-quick-cmds]');
- const listEl = backdrop.querySelector('[data-mf-list]');
- const crumbEl = backdrop.querySelector('[data-mf-crumb]');
- const countEl = backdrop.querySelector('[data-mf-count]');
- const insertBtn = backdrop.querySelector('[data-mf-insert]');
- const hintsEl = backdrop.querySelector('[data-mf-hints]');
- const fileInp = backdrop.querySelector('[data-mf-file-inp]');
- const dropZone = backdrop.querySelector('[data-mf-drop]');
+ const modal = /** @type {HTMLElement} */ (backdrop.querySelector('.mf-modal'));
+ const badgeEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-badge]'));
+ const qInput = /** @type {HTMLInputElement} */ (backdrop.querySelector('[data-mf-q]'));
+ const quickEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-quick-cmds]'));
+ const listEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-list]'));
+ const crumbEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-crumb]'));
+ const countEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-count]'));
+ const insertBtn = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-insert]'));
+ const hintsEl = /** @type {HTMLElement} */ (backdrop.querySelector('[data-mf-hints]'));
+ const fileInp = /** @type {HTMLInputElement | null} */ (backdrop.querySelector('[data-mf-file-inp]'));
+ const dropZone = /** @type {HTMLElement | null} */ (backdrop.querySelector('[data-mf-drop]'));
 
  const quickCreateTools =
   finderHelpers && onCreateTool
@@ -1019,8 +1043,12 @@ export function openCommandPalette({
    quickEl.innerHTML = '';
   }
 
-  backdrop.querySelectorAll('[data-mf-mode]').forEach(b => b.classList.toggle('on', b.dataset.mfMode === state.mode));
-  backdrop.querySelectorAll('[data-mf-cat]').forEach(b => {
+  backdrop.querySelectorAll('[data-mf-mode]').forEach(node => {
+   const b = /** @type {HTMLElement} */ (node);
+   b.classList.toggle('on', b.dataset.mfMode === state.mode);
+  });
+  backdrop.querySelectorAll('[data-mf-cat]').forEach(node => {
+   const b = /** @type {HTMLElement} */ (node);
    const on = b.dataset.mfCat === state.category;
    b.classList.toggle('on', on);
    b.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -1241,9 +1269,10 @@ export function openCommandPalette({
  };
 
  backdrop.addEventListener('click', e => {
-  if (e.target === backdrop || e.target.closest?.('[data-mf-close]')) return close();
+  const target = e.target instanceof Element ? e.target : null;
+  if (e.target === backdrop || target?.closest?.('[data-mf-close]')) return close();
 
-  const quickBtn = e.target.closest?.('[data-mf-quick]');
+  const quickBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-quick]'));
   if (quickBtn) {
    const qId = quickBtn.dataset.mfQuick;
    if (qId === '__all__') {
@@ -1256,15 +1285,15 @@ export function openCommandPalette({
    return;
   }
 
-  const modeBtn = e.target.closest?.('[data-mf-mode]');
+  const modeBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-mode]'));
   if (modeBtn) {
-   state.mode = modeBtn.dataset.mfMode;
+   state.mode = modeBtn.dataset.mfMode || 'copy';
    return render();
   }
 
-  const catBtn = e.target.closest?.('[data-mf-cat]');
+  const catBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-cat]'));
   if (catBtn) {
-   const cat = catBtn.dataset.mfCat;
+   const cat = catBtn.dataset.mfCat || 'all';
    if (cat === '__commands__') {
     setInputValue('/');
     handleQueryChanged('/');
@@ -1276,7 +1305,7 @@ export function openCommandPalette({
    return render();
   }
 
-  if (e.target.closest?.('[data-mf-back]')) {
+  if (target?.closest?.('[data-mf-back]')) {
    if (state.cmdSubStack.length) {
     state.cmdSubStack.pop();
     setInputValue('/');
@@ -1288,10 +1317,10 @@ export function openCommandPalette({
    return render();
   }
 
-  if (e.target.closest?.('[data-mf-pick]')) return fileInp?.click();
-  if (e.target.closest?.('[data-mf-insert]')) return void commitSelection();
+  if (target?.closest?.('[data-mf-pick]')) return fileInp?.click();
+  if (target?.closest?.('[data-mf-insert]')) return void commitSelection();
 
-  const drillBtn = e.target.closest?.('[data-mf-drill]');
+  const drillBtn = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-drill]'));
   if (drillBtn) {
    const {rows} = computeVisibleRows();
    const targetRow = rows[Number(drillBtn.dataset.mfDrill)];
@@ -1303,7 +1332,7 @@ export function openCommandPalette({
    return;
   }
 
-  const chk = e.target.closest?.('[data-mf-chk]');
+  const chk = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-chk]'));
   if (chk) {
    const items = visibleFinderItems();
    const item = items.find(it => it.id === chk.dataset.mfChk);
@@ -1315,7 +1344,7 @@ export function openCommandPalette({
    return;
   }
 
-  const rowEl = e.target.closest?.('[data-mf-idx]');
+  const rowEl = /** @type {HTMLElement | null} */ (target?.closest?.('[data-mf-idx]'));
   if (rowEl) {
    state.cursor = Number(rowEl.dataset.mfIdx);
    const {rows} = computeVisibleRows();
@@ -1325,7 +1354,7 @@ export function openCommandPalette({
     void commitSelection();
     return;
    }
-   if (e.detail >= 2) {
+   if (e instanceof MouseEvent && e.detail >= 2) {
     if (targetRow.item?.children?.length) {
      state.drillStack.push({title: targetRow.item.title, items: targetRow.item.children});
      state.cursor = 0;
@@ -1338,7 +1367,8 @@ export function openCommandPalette({
   }
  });
 
- modal.addEventListener('keydown', e => {
+ modal.addEventListener('keydown', rawEvent => {
+  const e = /** @type {KeyboardEvent} */ (rawEvent);
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || '').toLowerCase() === 'k') {
    e.preventDefault();
    e.stopPropagation();
@@ -1429,12 +1459,14 @@ export function openCommandPalette({
    dropZone.classList.add('dragover');
   });
   dropZone?.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-  dropZone?.addEventListener('drop', e => {
+  dropZone?.addEventListener('drop', rawEvent => {
+   const e = /** @type {DragEvent} */ (rawEvent);
    e.preventDefault();
    dropZone.classList.remove('dragover');
    void handleFiles(e.dataTransfer?.files);
   });
-  modal.addEventListener('paste', e => {
+  modal.addEventListener('paste', rawEvent => {
+   const e = /** @type {ClipboardEvent} */ (rawEvent);
    const files = [...(e.clipboardData?.files || [])];
    if (files.length) {
     e.preventDefault();
@@ -1477,6 +1509,8 @@ export function openCommandPalette({
 
 /**
  * Öppnar den enade kommandopaletten för ett registrerat Concept-verktyg (eller dess aktiva Studio-flik).
+ * @param {HTMLElement | null} hostEl
+ * @param {{ initialMode?: 'hybrid' | 'insert', initialQuery?: string, toggle?: boolean }} [opts]
  */
 export function openPaletteForHost(hostEl, {initialMode = 'hybrid', initialQuery = '', toggle = false} = {}) {
  if (toggle && activePalette && !activePalette.isClosed()) {

@@ -284,6 +284,14 @@ export function projectArkState(doc, actor = null, options = {}) {
    cells: nextCells,
    namedRanges: pubRanges
   };
+  if (sh.cellMeta && typeof sh.cellMeta === 'object') {
+   const nextCellMeta = {};
+   for (const [k, meta] of Object.entries(sh.cellMeta)) {
+    if (k in nextCells) nextCellMeta[k] = meta;
+   }
+   nextSheet.cellMeta = nextCellMeta;
+  }
+  delete nextSheet.rowMeta;
   delete nextSheet.cellHistory;
   projectedSheets[sid] = nextSheet;
  }
@@ -299,6 +307,9 @@ export function projectArkState(doc, actor = null, options = {}) {
   activeScenarioId: activeVis,
   baseScenarioId: baseVis
  };
+ delete projected.editLog;
+ delete projected.proposals;
+ if (hasScenarioModel) delete projected.ruleTemplates;
  return demoOn ? anonymizeWorkbookInMemory(projected, {seed: options?.demoSeed || `demo_live_${doc.id || 'ark'}`}) : projected;
 }
 

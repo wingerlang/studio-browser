@@ -1,7 +1,15 @@
-export declare class EmergensMindmap extends HTMLElement {
-    root: ShadowRoot;
+import { ConceptToolElement } from '../../suite/toolElementBase.mjs';
+export declare class EmergensMindmap extends ConceptToolElement {
     doc: any;
-    me: any;
+    me: {
+        id: string;
+        name: string;
+        role: string;
+    } | {
+        id: string;
+        name: string;
+        role: string;
+    } | null;
     selected: string;
     selectedIds: Set<any>;
     hoveredId: any;
@@ -64,7 +72,7 @@ export declare class EmergensMindmap extends HTMLElement {
         clear(): void;
     };
     saveState: string;
-    docAccess: any;
+    docAccess: unknown;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
@@ -111,8 +119,8 @@ export declare class EmergensMindmap extends HTMLElement {
     docBarEl: Element | null;
     _lastSurfaceTheme: any;
     _lastTidySig: string;
-    _lastTidyMode: "column" | "grid" | "row" | null;
-    _layoutAnimTimer: number | null;
+    _lastTidyMode: any;
+    _layoutAnimTimer: any;
     _graphCatalog: {
         constants: any;
         ranges: any[];
@@ -124,47 +132,17 @@ export declare class EmergensMindmap extends HTMLElement {
     } | null;
     _catalogLoading: boolean;
     graphResolved: Map<any, any>;
-    _unbindChips: (() => void) | null;
     _liveTicker: {
         refresh: () => void;
         disconnect: () => void;
         tick: () => void;
         getIntervalMs: () => number;
     } | null;
-    _detachRefPicker: (() => void) | null;
     _toastTimer: number | null;
-    _lastCopyRecord: {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | {
-        entry: {
-            id: any;
-            kind: string;
-            sourceTool: string;
-            sourceTitle: string;
-            preview: string;
-            plainText: string;
-            imageUrl: string;
-            payload: any;
-            pinned: boolean;
-            copiedAt: number;
-        };
-        at: number;
-    } | null;
+    _lastCopyRecord: any;
     _onFocusIn: () => void;
     _onPointerDownMark: () => void;
-    _onKeyDown: (e: any) => void;
+    _onKeyDown: (e: any) => undefined;
     _onGlobalPointerDown: (e: any) => void;
     wrapEl: Element | null | undefined;
     wmEl: Element | null | undefined;
@@ -176,20 +154,6 @@ export declare class EmergensMindmap extends HTMLElement {
     footEl: Element | null | undefined;
     palettePopEl: Element | null | undefined;
     modalHostEl: Element | null | undefined;
-    _onCommandCollect: ((e: any) => void) | undefined;
-    _onCommandAction: ((e: any) => void) | undefined;
-    _onCopy: ((e: any) => void) | undefined;
-    _onPaste: ((e: any) => void) | undefined;
-    _detachTextFormat: (() => void) | null | undefined;
-    _detachMotionGuard: (() => void) | null | undefined;
-    _unbindHistory: (() => void) | null | undefined;
-    _lastNodeClick: {
-        id: any;
-        at: number;
-    } | null | undefined;
-    _justDblClicked: boolean | undefined;
-    _dblResetTimer: number | undefined;
-    _clickEditTimer: number | undefined;
     _lastLayout: {
         positions: {};
         edges: any[];
@@ -201,9 +165,9 @@ export declare class EmergensMindmap extends HTMLElement {
     attributeChangedCallback(name: any, _oldVal: any, newVal: any): void;
     activeThemeId(): any;
     setThemeInstant(id: any): void;
-    get server(): string;
+    get server(): any;
     get roomId(): string;
-    get mode(): string;
+    get mode(): any;
     get isAdmin(): boolean;
     get canEdit(): boolean;
     get perms(): {
@@ -215,16 +179,7 @@ export declare class EmergensMindmap extends HTMLElement {
     openSearch(): void;
     openFinder(): void;
     showToast(msg: any): void;
-    buildMindmapSubtreeSnapshot(nodeId: any, visited?: Set<any>): any;
-    serializeMindmapOutline(tree: any, depth?: number): string;
-    copySelectedNodes(e?: null, { overrideIds, silentToast }?: {
-        overrideIds?: null | undefined;
-        silentToast?: boolean | undefined;
-    }): boolean;
-    handleCopyEvent(e: any): void;
-    pasteMindmapTreeRecursive(tree: any, parentId: any): Promise<string | null>;
-    pasteClipboardEntryToMindmap(entry: any): Promise<boolean>;
-    handlePasteEvent(e: any): void;
+    copySelectedNodes(e?: null, opts?: {}): boolean;
     openClipboardHistory(): void;
     openShortcutsModal(): {
         close: () => void;
@@ -240,7 +195,6 @@ export declare class EmergensMindmap extends HTMLElement {
         }[];
     } | null;
     handleCommandCollect(e: any): void;
-    handleKeyDown(e: any): void;
     graphHeaders(): {
         'content-type': string;
     };
@@ -265,7 +219,7 @@ export declare class EmergensMindmap extends HTMLElement {
         roomUrl: string;
     };
     updateOnlineChips(): void;
-    handleWidgetAction(act: any): Promise<any> | undefined;
+    handleWidgetAction(act: any): any;
     renderMindmapNodeText(text: any): string;
     getSearchPeople(): {
         id: any;
@@ -274,8 +228,6 @@ export declare class EmergensMindmap extends HTMLElement {
     applySearchState(): void;
     focusSearchMatch(idx: any): void;
     bulkDeleteSelected(): void;
-    animateLayoutNodes(movedIds: any, prevPositions?: {}): void;
-    applyBulkSpatialLayout(kind: any, ids: any): Promise<boolean>;
     renderBulkBar(): void;
     setState(doc: any, me?: {
         id: string;
@@ -286,32 +238,27 @@ export declare class EmergensMindmap extends HTMLElement {
     updateSaveUi(): void;
     saveNow(): Promise<boolean>;
     buildUndoEntry(operation: any): {
-        undo: () => Promise<any>;
-        redo: () => Promise<any>;
+        undo: () => any;
+        redo: () => any;
     } | null;
     undo(): Promise<boolean>;
     redo(): Promise<boolean>;
     op(operation: any, { skipHistory }?: {
         skipHistory?: boolean | undefined;
     }): Promise<any>;
-    collectSubtreeItems(nodeId?: null): any;
     sendToTarget(targetTool: any, mode?: string, nodeId?: null): void;
     openMindmapQrModal(): void;
     openNodeContextMenu(x: any, y: any, nodeId?: null): void;
-    addNode(anchorId: any, { dir }?: {
-        dir?: string | undefined;
-    }): void;
+    addNode(anchorId: any, opts: any): void;
     addNodeAtClientPoint(clientX: any, clientY: any): void;
     startEdit(id: any, initialChar?: null): void;
     navigateByArrow(key: any): void;
     exportToBoard(): void;
-    convertToBoard(): void;
+    convertToBoard(): undefined;
     fitStage(layout: any, animate?: boolean): void;
     centerStage(layout: any): void;
     centerOnNode(id: any): void;
     applyStageTransform(animate?: boolean): void;
-    wireCanvasPointer(): void;
-    updateSubtreeHoverHighlight(): void;
     updateTimerChip(): void;
     renderModal(): void;
     render(): void;

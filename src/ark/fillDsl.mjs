@@ -267,6 +267,7 @@ export function compileFillDsl(
   compiledCols.push(gen);
  }
 
+ /** @type {Array<Record<string, unknown>>} */
  const ops = compiledCols.map((g, c) => ({type: 'col:update', sheetId: sid, col: startCol + c, patch: {title: g.title, type: g.type}}));
  const changes = [];
  compiledCols.forEach((g, c) => changes.push({key: cellKey(startCol + c, startRow), raw: g.title, bold: true}));

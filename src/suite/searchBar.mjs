@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy DOM searchBar module (typed incrementally in follow-up waves)
 // Delad anpassad Ctrl/Cmd+F sök- och filterlist för alla Studio-verktyg.
 
 import {escHtml} from '../core/sanitize.mjs';
@@ -38,6 +37,15 @@ export function matchesSearchFilter(entry, filter = {}) {
 
 /**
  * Monterar och styr den delade Ctrl/Cmd+F sök- och filterlisten i ett Studio-verktyg.
+ * @param {{
+ *  mountEl?: HTMLElement | ShadowRoot | null,
+ *  placeholder?: string,
+ *  types?: Array<{ id: string, label: string }>,
+ *  getPeople?: () => Array<{ id: string, name: string }>,
+ *  onChange?: (state: Record<string, unknown>) => void,
+ *  onStepMatch?: (idx: number, state: Record<string, unknown>) => void,
+ *  onClose?: () => void
+ * }} opts
  */
 export function createSuiteSearchController({
  mountEl,
@@ -120,16 +128,18 @@ export function createSuiteSearchController({
  };
 
  bar.addEventListener('input', e => {
-  if (e.target.matches?.('[data-sf-query]')) {
-   state.query = e.target.value;
+  const target = e.target instanceof HTMLInputElement ? e.target : null;
+  if (target?.matches?.('[data-sf-query]')) {
+   state.query = target.value;
    state.activeIndex = 0;
    emitChange();
   }
  });
 
  bar.addEventListener('change', e => {
-  if (e.target.matches?.('[data-sf-person]')) {
-   state.person = e.target.value;
+  const target = e.target instanceof HTMLSelectElement ? e.target : null;
+  if (target?.matches?.('[data-sf-person]')) {
+   state.person = target.value;
    state.activeIndex = 0;
    emitChange();
   }
@@ -137,11 +147,13 @@ export function createSuiteSearchController({
 
  bar.addEventListener('click', e => {
   e.stopPropagation();
-  const typeBtn = e.target.closest('[data-sf-type]');
+  const target = e.target instanceof Element ? e.target : null;
+  const typeBtn = /** @type {HTMLElement | null} */ (target?.closest('[data-sf-type]'));
   if (typeBtn) {
-   state.type = typeBtn.dataset.sfType;
+   state.type = typeBtn.dataset.sfType || 'all';
    state.activeIndex = 0;
-   bar.querySelectorAll('[data-sf-type]').forEach(b => {
+   bar.querySelectorAll('[data-sf-type]').forEach(node => {
+    const b = /** @type {HTMLElement} */ (node);
     const on = b.dataset.sfType === state.type;
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -149,14 +161,17 @@ export function createSuiteSearchController({
    emitChange();
    return;
   }
-  const modeBtn = e.target.closest('[data-sf-mode]');
+  const modeBtn = /** @type {HTMLElement | null} */ (target?.closest('[data-sf-mode]'));
   if (modeBtn) {
-   state.mode = modeBtn.dataset.sfMode;
-   bar.querySelectorAll('[data-sf-mode]').forEach(b => b.classList.toggle('on', b.dataset.sfMode === state.mode));
+   state.mode = modeBtn.dataset.sfMode || 'dim';
+   bar.querySelectorAll('[data-sf-mode]').forEach(node => {
+    const b = /** @type {HTMLElement} */ (node);
+    b.classList.toggle('on', b.dataset.sfMode === state.mode);
+   });
    emitChange();
    return;
   }
-  const stepBtn = e.target.closest('[data-sf-step]');
+  const stepBtn = /** @type {HTMLElement | null} */ (target?.closest('[data-sf-step]'));
   if (stepBtn && state.matched > 0) {
    const delta = Number(stepBtn.dataset.sfStep) || 1;
    state.activeIndex = (state.activeIndex + delta + state.matched) % state.matched;
@@ -164,7 +179,7 @@ export function createSuiteSearchController({
    onStepMatch(state.activeIndex, {...state, active: isActive()});
    return;
   }
-  if (e.target.closest('[data-sf-close]')) {
+  if (target?.closest('[data-sf-close]')) {
    api.close();
   }
  });
@@ -189,7 +204,7 @@ export function createSuiteSearchController({
   isOpen: () => state.open,
   isActive,
   refreshPeople(list) {
-   const sel = bar.querySelector('[data-sf-person]');
+   const sel = /** @type {(HTMLSelectElement & { _sig?: string }) | null} */ (bar.querySelector('[data-sf-person]'));
    if (!sel) return;
    const items = Array.isArray(list) ? list : getPeople() || [];
    const sig = items.map(p => `${p.id}:${p.name}`).join('|');
@@ -210,7 +225,7 @@ export function createSuiteSearchController({
     api.refreshPeople();
    }
    emitChange();
-   const inp = bar.querySelector('[data-sf-query]');
+   const inp = /** @type {HTMLInputElement | null} */ (bar.querySelector('[data-sf-query]'));
    inp?.focus();
    inp?.select();
   },

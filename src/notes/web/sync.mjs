@@ -26,7 +26,12 @@ export function createKeyedThrottle({
  function schedule(key, payload) {
   let entry = entries.get(key);
   if (!entry) {
-   entry = {lastSentAt: -Infinity, hasPending: false, pending: undefined, timer: null};
+   entry = {
+    lastSentAt: -Infinity,
+    hasPending: false,
+    pending: undefined,
+    timer: null
+   };
    entries.set(key, entry);
   }
   entry.pending = payload;

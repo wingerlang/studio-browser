@@ -5,6 +5,7 @@ export const PULSE_MANIFEST = defineToolManifest({
  tool: 'pulse',
  label: 'Concept | Pulse',
  summary: 'Live-omröstning, ordmoln (korsord/klump/kaos/konstellation), skala, duell och tidtagning.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'toggleAnonymousVotes', 'advanceStagePhase', 'toast'],
  apply: (doc, op, actor) => applyPulseOp(doc, op, actor),
  ops: {
   'pulse.title': {description: 'Byt titel på pulsen.', risk: 'write', params: {title: 'string'}},

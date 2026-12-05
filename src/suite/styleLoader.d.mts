@@ -11,5 +11,5 @@ export declare function attachToolStyles(root: ShadowRoot, { hrefs, hostCss, rev
     timeoutMs?: number;
 }): {
     links: HTMLLinkElement[];
-    ready: Promise<any>;
+    ready: Promise<void>;
 };

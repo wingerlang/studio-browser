@@ -1,6 +1,7 @@
 // Delad ren geometrimotor för "Städa", "Fös ihop" & "Separera" (Board, Mindmap & Deck).
 // Helt beroendefri, deterministisk och stöder både pixelkoordinater och avgränsade scenkoordinater.
 
+/** @type {Array<'row' | 'column' | 'grid'>} */
 const TIDY_CYCLE = ['row', 'column', 'grid'];
 const DEFAULT_W = 200;
 const DEFAULT_H = 150;
@@ -259,7 +260,7 @@ export function detectLayoutIntent(items) {
  * @returns {'row'|'column'|'grid'}
  */
 export function nextTidyCycleMode(currentMode) {
- const idx = TIDY_CYCLE.indexOf(currentMode);
+ const idx = TIDY_CYCLE.indexOf(/** @type {'row' | 'column' | 'grid'} */ (currentMode));
  return idx >= 0 ? TIDY_CYCLE[(idx + 1) % TIDY_CYCLE.length] : 'row';
 }
 

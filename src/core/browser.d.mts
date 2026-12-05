@@ -5,6 +5,8 @@ export { DENY_MODES } from './node.mjs';
 export * from './security.mjs';
 export * from './projection.mjs';
 export * from './actions.mjs';
+export * from './facilitate.mjs';
+export * from './liveProjection.mjs';
 export * from './session.mjs';
 export { SUPPORTED_CONCEPT_TOOLS, createEmbeddedToolSlide, filterContributions as filterToolContributions, normalizeConceptTool, projectToolFacetForPrincipal, resolveToolContextProperties, syncToolActionsIntoStore, wrapToolDocumentAsFacet } from './toolBridge.mjs';
 export * from './metrics.mjs';

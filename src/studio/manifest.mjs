@@ -5,6 +5,7 @@ export const STUDIO_MANIFEST = defineToolManifest({
  tool: 'studio',
  label: 'Concept | Space',
  summary: 'Arbetsyta med flikar, split-screen, synkade teman och inbäddade verktyg.',
+ facilitateCapabilities: ['lockEditing', 'revealHidden', 'advanceStagePhase', 'toast'],
  apply: (doc, op) => applyStudioOp(doc, op),
  ops: {
   'studio:setTitle': {description: 'Byt titel på arbetsytan.', risk: 'write', params: {title: 'string'}},

@@ -1,4 +1,3 @@
-// @ts-nocheck — legacy DOM docBar module (typed incrementally in follow-up waves)
 // Gemensam DocumentHostAdapter & Apple-stilren Dokument-bar ("Allt är dokument") för alla 7 Concept-verktyg.
 
 import {qrSvg} from '../qr/qr.mjs';
@@ -47,7 +46,8 @@ export function createDocumentHostAdapter({server = '', roomId = '', tool = 'whi
  return {
   toolUrl(id, targetTool = tool) {
    const seg = TOOL_SEGMENTS[targetTool] || 'b';
-   const metaBase = globalThis.document?.querySelector?.('meta[name=emergens-base]')?.content ?? '';
+   const metaEl = /** @type {HTMLMetaElement | null} */ (globalThis.document?.querySelector?.('meta[name=emergens-base]'));
+   const metaBase = metaEl?.content ?? '';
    return `${metaBase}/${seg}/${encodeURIComponent(id)}`;
   },
   async listDocs() {
@@ -118,18 +118,41 @@ export function describeAccessPill(access) {
 /**
  * Skapar en fristående controller för den gemensamma Dokument-baren.
  * Renderar in i valfritt mount-element (som döljs automatiskt av `:host([in-studio])`).
+ * @param {{
+ *  mountEl?: HTMLElement | null,
+ *  hostEl?: HTMLElement | null,
+ *  popoverHostEl?: HTMLElement | ShadowRoot | null,
+ *  tool?: string,
+ *  getRoomId?: () => string,
+ *  getServer?: () => string,
+ *  getAdminKey?: () => string,
+ *  getTicket?: () => string,
+ *  getTitle?: () => string,
+ *  getAccess?: () => Record<string, unknown> | null,
+ *  getSaveState?: () => 'saved' | 'dirty' | 'saving',
+ *  getShareUrl?: (() => string) | null,
+ *  isAdmin?: () => boolean,
+ *  onRename?: ((title: string) => void) | null,
+ *  onOpenDoc?: ((arg: string | { id: string, tool?: string, adminKey?: string }, tool?: string) => unknown | Promise<unknown>) | null,
+ *  onImport?: (() => void) | null,
+ *  onExport?: (() => void) | null,
+ *  onHistory?: (() => void) | null,
+ *  onAccessChanged?: ((next: unknown) => void) | null,
+ *  onToast?: ((msg: string) => void) | null,
+ *  canShowInbox?: (() => boolean) | null
+ * }} [opts]
  */
 export function createDocumentBarController({
  mountEl = null,
  hostEl = null,
  popoverHostEl = null,
  tool = 'whiteboard',
- getRoomId,
- getServer,
- getAdminKey,
- getTicket,
- getTitle,
- getAccess,
+ getRoomId = () => '',
+ getServer = () => '',
+ getAdminKey = () => '',
+ getTicket = () => '',
+ getTitle = () => '',
+ getAccess = () => null,
  getSaveState = () => 'saved',
  getShareUrl = null,
  isAdmin = () => true,
@@ -168,7 +191,11 @@ export function createDocumentBarController({
   getTicket
  });
 
- const getHost = () => popoverHostEl || mountEl?.getRootNode?.()?.querySelector?.('div') || mountEl;
+ const getHost = () => {
+  const root = mountEl?.getRootNode?.();
+  const rootDiv = root && 'querySelector' in root ? /** @type {HTMLElement | null} */ (/** @type {ShadowRoot} */ (root).querySelector('div')) : null;
+  return /** @type {HTMLElement | null} */ (popoverHostEl || rootDiv || mountEl);
+ };
 
  const authHeaders = () => {
   const h = {};
@@ -179,30 +206,31 @@ export function createDocumentBarController({
   return h;
  };
 
- const rootNode = mountEl?.getRootNode?.();
+ const rootNode = /** @type {ShadowRoot | Document | null} */ (mountEl?.getRootNode?.() ?? null);
+ const rootHost = /** @type {(Element & { openFinder?: () => void }) | null} */ (rootNode && 'host' in rootNode ? rootNode.host : null);
  const detachRefPicker =
   tool !== 'studio' && tool !== 'pulse' && rootNode && rootNode !== globalThis.document
    ? attachRootRefPicker(rootNode, {
-      getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
+      getServer: () => String(typeof getServer === 'function' ? getServer() : getServer || ''),
       getHeaders: authHeaders,
       popoverHostEl: getHost(),
-      queryDocs: () => queryLiveSpaceDocs(rootNode?.host || mountEl),
-      onOpenFinder: () => rootNode?.host?.openFinder?.(),
+      queryDocs: () => queryLiveSpaceDocs(rootHost || mountEl),
+      onOpenFinder: () => rootHost?.openFinder?.(),
       humanMentions: tool === 'notes'
      })
    : () => {};
 
  const aiBar = createAiCommandBarController({
-  getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
-  getRoomId,
+  getServer: () => String(typeof getServer === 'function' ? getServer() : getServer || ''),
+  getRoomId: () => String(typeof getRoomId === 'function' ? getRoomId() : getRoomId || ''),
   getHeaders: authHeaders,
   getHostEl: getHost,
-  canUse: () => showInbox() && Boolean(getRoomId?.()),
+  canUse: () => Boolean(showInbox() && Boolean(getRoomId?.())),
   onToast: msg => onToast?.(msg)
  });
 
  const inbox = createMyInboxController({
-  getServer: () => (typeof getServer === 'function' ? getServer() : getServer || ''),
+  getServer: () => String(typeof getServer === 'function' ? getServer() : getServer || ''),
   getHeaders: authHeaders,
   getHostEl: getHost,
   onOpenDoc,
@@ -418,10 +446,11 @@ export function createDocumentBarController({
   positionPopover(pop, trigger);
 
   // Wire popover actions
-  pop.querySelectorAll('[data-pop-nav]').forEach(btn => {
+  pop.querySelectorAll('[data-pop-nav]').forEach(node => {
+   const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async e => {
     e.stopPropagation();
-    subView = btn.dataset.popNav;
+    subView = btn.dataset.popNav || 'menu';
     if (subView === 'open') {
      docsCache = await adapter.listDocs().catch(() => []);
     }
@@ -430,22 +459,26 @@ export function createDocumentBarController({
   });
 
   pop.querySelector('[data-pop-search]')?.addEventListener('input', e => {
-   docsQuery = e.target.value;
+   const inp = e.target instanceof HTMLInputElement ? e.target : null;
+   docsQuery = inp?.value ?? '';
    void renderPopover();
-   requestAnimationFrame(() => pop.querySelector('[data-pop-search]')?.focus());
+   requestAnimationFrame(() => /** @type {HTMLElement | null} */ (pop.querySelector('[data-pop-search]'))?.focus());
   });
 
-  pop.querySelectorAll('[data-open-id]').forEach(btn => {
+  pop.querySelectorAll('[data-open-id]').forEach(node => {
+   const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', () => {
     void navigateToDoc(btn.dataset.openId, btn.dataset.openTool);
    });
   });
 
   pop.querySelector('[data-new-tool]')?.addEventListener('change', e => {
-   newDocTool = e.target.value;
+   const sel = e.target instanceof HTMLSelectElement ? e.target : null;
+   newDocTool = sel?.value ?? tool;
   });
   pop.querySelector('[data-new-title]')?.addEventListener('input', e => {
-   newDocTitle = e.target.value;
+   const inp = e.target instanceof HTMLInputElement ? e.target : null;
+   newDocTitle = inp?.value ?? '';
   });
   pop.querySelector('[data-create-doc]')?.addEventListener('click', async () => {
    if (busy) return;
@@ -493,7 +526,8 @@ export function createDocumentBarController({
    onHistory?.();
   });
 
-  pop.querySelectorAll('[data-set-mode]').forEach(btn => {
+  pop.querySelectorAll('[data-set-mode]').forEach(node => {
+   const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
@@ -513,10 +547,12 @@ export function createDocumentBarController({
   });
 
   pop.querySelector('[data-inv-email]')?.addEventListener('input', e => {
-   inviteEmail = e.target.value;
+   const inp = e.target instanceof HTMLInputElement ? e.target : null;
+   inviteEmail = inp?.value ?? '';
   });
   pop.querySelector('[data-inv-role]')?.addEventListener('change', e => {
-   inviteRole = e.target.value;
+   const sel = e.target instanceof HTMLSelectElement ? e.target : null;
+   inviteRole = sel?.value ?? 'editor';
   });
   pop.querySelector('[data-add-invite]')?.addEventListener('click', async () => {
    const email = inviteEmail.trim().toLowerCase();
@@ -539,7 +575,8 @@ export function createDocumentBarController({
    }
   });
 
-  pop.querySelectorAll('[data-rm-invite]').forEach(btn => {
+  pop.querySelectorAll('[data-rm-invite]').forEach(node => {
+   const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
@@ -618,12 +655,13 @@ export function createDocumentBarController({
    </div>
   `;
 
-  const titleInp = mountEl.querySelector('.suite-doc-title-input');
+  const titleInp = /** @type {HTMLInputElement | null} */ (mountEl.querySelector('.suite-doc-title-input'));
   titleInp?.addEventListener('change', () => {
    const v = titleInp.value.trim();
    if (v && v !== title) onRename?.(v);
   });
-  titleInp?.addEventListener('keydown', e => {
+  titleInp?.addEventListener('keydown', rawEvent => {
+   const e = /** @type {KeyboardEvent} */ (rawEvent);
    if (e.key === 'Enter') {
     e.preventDefault();
     titleInp.blur();
@@ -656,12 +694,13 @@ export function createDocumentBarController({
    void inbox.toggle();
   });
 
-  mountEl.querySelectorAll('[data-doc-menu]').forEach(btn => {
+  mountEl.querySelectorAll('[data-doc-menu]').forEach(node => {
+   const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async e => {
     e.stopPropagation();
     inbox.close();
     aiBar.close();
-    const kind = btn.dataset.docMenu;
+    const kind = btn.dataset.docMenu || '';
     if (openMenu === kind) {
      closeMenu();
      return;
@@ -678,7 +717,9 @@ export function createDocumentBarController({
   });
  }
 
- const resolvedHost = hostEl || mountEl?.getRootNode?.()?.host || popoverHostEl?.getRootNode?.()?.host || null;
+ const popRoot = /** @type {ShadowRoot | Document | null} */ (popoverHostEl?.getRootNode?.() ?? null);
+ const popHost = popRoot && 'host' in popRoot ? popRoot.host : null;
+ const resolvedHost = /** @type {HTMLElement | null} */ (hostEl || rootHost || popHost || null);
  const unregisterCommandHost = resolvedHost
   ? registerCommandHost(resolvedHost, () => ({
      tool,

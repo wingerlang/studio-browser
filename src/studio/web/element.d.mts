@@ -152,10 +152,10 @@ export declare class EmergensStudio extends HTMLElement {
         tool: any;
         open: () => void;
     } | {
-        tool?: undefined;
-        roomId?: undefined;
         title?: undefined;
+        roomId?: undefined;
         tabId?: undefined;
+        tool?: undefined;
         open?: undefined;
         ok: boolean;
         error: string;

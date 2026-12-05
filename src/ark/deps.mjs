@@ -2,6 +2,7 @@
 
 import {cellKey, evaluateSheet, extractFormulaRefTokens, expandRange, parseCellKey, parseColumnRangeRef, parseRangeRef} from './formula.mjs';
 import {expandPrincipalIds} from '../core/security.mjs';
+import {projectSheetItemMetaForPrincipal} from './cellSecurityShift.mjs';
 
 function cleanSheetToken(sheetPrefix) {
  const raw = String(sheetPrefix || '').trim();
@@ -647,20 +648,13 @@ export function projectArkSheetForPrincipal(
  const projectedCellHistory = {};
  for (const [k, list] of Object.entries(rawSheet?.cellHistory || {})) {
   const canon = parseCellKey(k)?.key || k.toUpperCase();
-  if (isKeyAllowed(canon)) {
-   projectedCellHistory[canon] = Array.isArray(list) ? list.map(entry => ({...entry})) : list;
-  }
+  if (isKeyAllowed(canon)) projectedCellHistory[canon] = Array.isArray(list) ? list.map(entry => ({...entry})) : list;
  }
-
  const projectedCellSecurity = {};
  for (const [k, rec] of Object.entries(rawSheet?.cellSecurity || {})) {
-  if (isKeyAllowed(k)) {
-   projectedCellSecurity[k] = structuredClone(rec);
-  }
+  if (isKeyAllowed(k)) projectedCellSecurity[k] = structuredClone(rec);
  }
-
  const projectedDeclassifiedKeys = Array.isArray(rawSheet?.declassifiedKeys) ? rawSheet.declassifiedKeys.filter(k => isKeyAllowed(k)) : [];
-
  const projectedScenarios = Array.isArray(rawSheet?.scenarios)
   ? rawSheet.scenarios.map(sc => {
      if (!sc || typeof sc !== 'object' || !sc.overrides || typeof sc.overrides !== 'object') return sc;
@@ -671,7 +665,7 @@ export function projectArkSheetForPrincipal(
      return {...sc, overrides: nextOverrides};
     })
   : undefined;
-
+ const {cellMeta: projectedCellMeta, rowMeta: projectedRowMeta} = projectSheetItemMetaForPrincipal(rawSheet, taint.byKey, isKeyAllowed, sheetAccessAllowed);
  return {
   id: evaluated.id,
   name: evaluated.name,
@@ -680,7 +674,9 @@ export function projectArkSheetForPrincipal(
   cellHistory: projectedCellHistory,
   cellSecurity: projectedCellSecurity,
   declassifiedKeys: projectedDeclassifiedKeys,
-  ...(projectedScenarios !== undefined ? {scenarios: projectedScenarios} : {})
+  ...(projectedScenarios !== undefined ? {scenarios: projectedScenarios} : {}),
+  ...(projectedCellMeta !== undefined ? {cellMeta: projectedCellMeta} : {}),
+  ...(projectedRowMeta !== undefined ? {rowMeta: projectedRowMeta} : {})
  };
 }
 
@@ -831,13 +827,17 @@ export function inspectPatternFillAhead(sheet, evalCells = {}, bounds, pat, {def
 /**
  * Avgör om piltangenter i en formeleditor just nu kan peka/välja en cellreferens
  * (t.ex. direkt efter `=`, operator, `;`, `,`, `(` eller medan en pilvald referens redan är aktiv).
+ * När `editMode` är aktivt eller markören står direkt före en befintlig identifierare/referens får piltangenterna flytta textmarkören fritt.
  */
-export function canArrowPickFormulaRef(value, cursorPos, hasActivePick = false) {
+export function canArrowPickFormulaRef(value, cursorPos, hasActivePick = false, {editMode = false} = {}) {
  const raw = String(value ?? '');
  if (!raw.startsWith('=')) return false;
  if (hasActivePick) return true;
+ if (editMode) return false;
  const pos = Number.isInteger(cursorPos) ? Math.max(0, Math.min(raw.length, cursorPos)) : raw.length;
  const before = raw.slice(0, pos);
+ const afterTrim = raw.slice(pos).trimStart();
+ if (afterTrim && /^[A-Za-zÅÄÖåäö0-9_$("']/.test(afterTrim)) return false;
  return /[=(;,+\-*/^&<>:]\s*$/.test(before);
 }
 

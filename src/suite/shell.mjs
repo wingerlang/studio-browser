@@ -3,9 +3,11 @@
 // expanderbar vänsterpanel (Pinned, Koncept, Stabil + Adaptiv appzon), Facet-flikar inne i Koncept
 // samt valfri 4-tabbs höger-inspector (Actions, Delning & Lås, Tillägg & Historik, Live).
 
+import {normalizeFacilitateState} from '../core/facilitate.mjs';
 import {getSuiteBrand, normalizeBrandToolKey, toolShortName} from './brand.mjs';
 import {openCommandPalette} from './commandPalette.mjs';
 import {describeAccessPill} from './docBar.mjs';
+import {createFacilitateBarController, describeFacilitatePill} from './facilitateBar.mjs';
 import {escHtml} from './tokens.mjs';
 
 export const DEFAULT_PINNED_TOOLS = Object.freeze(['deck', 'whiteboard', 'ark', 'notes', 'pulse']);
@@ -154,6 +156,7 @@ export function buildShellHeaderModel({
  saveStatus = 'saved',
  accessSummary = null,
  liveSession = null,
+ facilitate = null,
  theme = 'space',
  inspectorOpen = false,
  leftNavMode = 'rail'
@@ -183,6 +186,7 @@ export function buildShellHeaderModel({
    audienceViewActive: Boolean(liveSession?.presentWithAudienceView || liveSession?.audienceViewActive),
    label: liveOpen ? `Live · ${participantCount} inne` : 'Starta Live'
   },
+  facilitateBadge: describeFacilitatePill(facilitate),
   theme: String(theme || 'space'),
   inspectorOpen: Boolean(inspectorOpen),
   leftNavMode: leftNavMode === 'expanded' ? 'expanded' : 'rail',
@@ -386,6 +390,7 @@ export function renderConceptShellMarkup(viewState) {
    <button type="button" class="cs-btn" data-shell-action="theme">${escHtml(header.theme)}</button>
    <span class="cs-save-pill" data-state="${escHtml(header.saveStatus)}">${escHtml(header.saveLabel)}</span>
    <button type="button" class="cs-btn cs-share-pill" data-shell-action="select-inspector-tab" data-tab="sharing">${escHtml(header.accessPill.icon)} ${escHtml(header.accessPill.label)}</button>
+   <span class="cs-fac-slot" data-shell-fac-slot="1"></span>
    <button type="button" class="cs-btn cs-live-pill" data-state="${header.liveBadge.active ? 'live' : 'idle'}" data-shell-action="select-inspector-tab" data-tab="live">${escHtml(header.liveBadge.label)}</button>
    <button type="button" class="cs-icon-btn" data-shell-action="toggle-inspector" aria-expanded="${inspectorOpen ? 'true' : 'false'}" aria-label="Växla inspector">◨</button>
   </div>
@@ -441,11 +446,30 @@ export function createConceptShellController(options = {}) {
   canUndo: Boolean(options.canUndo),
   canRedo: Boolean(options.canRedo),
   liveSession: options.liveSession || null,
+  facilitate: normalizeFacilitateState(options.facilitate || null),
   mainHtml: options.mainHtml || ''
  };
 
  let mountEl = options.mountEl || null;
+ let facBar = null;
  const subscribers = new Set();
+
+ function ensureFacilitateBar() {
+  if (facBar) return facBar;
+  facBar = createFacilitateBarController({
+   tool: state.activeFacet?.appType || options.tool,
+   capabilities: options.facilitateCapabilities,
+   getState: () => state.facilitate,
+   getContext: options.getFacilitateContext,
+   onChange: (nextFac, meta) => {
+    state = {...state, facilitate: nextFac};
+    options.onFacilitateChange?.(nextFac, meta);
+    notify();
+   },
+   onActions: options.onFacilitateActions
+  });
+  return facBar;
+ }
 
  function computeViewModel() {
   const activeConceptAppTypes = (state.facets || []).map(f => f?.appType).filter(Boolean);
@@ -460,6 +484,7 @@ export function createConceptShellController(options = {}) {
    saveStatus: state.saveStatus,
    accessSummary: state.accessSummary,
    liveSession: state.liveSession,
+   facilitate: state.facilitate,
    theme: state.theme,
    inspectorOpen: state.inspectorOpen,
    leftNavMode: state.leftNavMode
@@ -492,6 +517,10 @@ export function createConceptShellController(options = {}) {
   const vm = computeViewModel();
   if (mountEl) {
    mountEl.innerHTML = renderConceptShellMarkup(vm);
+   if (state.facilitate || options.facilitate !== undefined || options.onFacilitateChange) {
+    const slot = mountEl.querySelector?.('[data-shell-fac-slot]');
+    if (slot) ensureFacilitateBar().mount(slot, options.popoverHostEl || mountEl);
+   }
   }
   for (const fn of subscribers) fn(vm);
   return vm;
@@ -711,6 +740,12 @@ export function createConceptShellController(options = {}) {
    state = {...state, viewportWidth: Number(width) || 1280};
    return notify();
   },
+  setFacilitateState(nextFac) {
+   state = {...state, facilitate: normalizeFacilitateState(nextFac)};
+   facBar?.sync?.();
+   return notify();
+  },
+  getFacilitateController: () => ensureFacilitateBar(),
   handleAction,
   handleKeyDown,
   mount,
@@ -718,6 +753,11 @@ export function createConceptShellController(options = {}) {
   subscribe(fn) {
    subscribers.add(fn);
    return () => subscribers.delete(fn);
+  },
+  destroy() {
+   facBar?.destroy?.();
+   facBar = null;
+   subscribers.clear();
   }
  };
 }

@@ -291,12 +291,12 @@ export declare const DECK_TEMPLATES: {
             estimatedMinutes?: undefined;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
             body?: undefined;
-            notes?: undefined;
             layout: string;
             title: string;
             subtitle: string;
@@ -310,11 +310,11 @@ export declare const DECK_TEMPLATES: {
             estimatedMinutes?: undefined;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             layout: string;
             title: string;
@@ -334,13 +334,13 @@ export declare const DECK_TEMPLATES: {
             dataBinding?: undefined;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             subtitle?: undefined;
             revealMode?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             kpis?: undefined;
             layout: string;
@@ -353,13 +353,13 @@ export declare const DECK_TEMPLATES: {
             dataBinding?: undefined;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             subtitle?: undefined;
             revealMode?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             kpis?: undefined;
             sectionGroup?: undefined;
@@ -372,12 +372,12 @@ export declare const DECK_TEMPLATES: {
             dataBinding?: undefined;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
             body?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             kpis?: undefined;
             sectionGroup?: undefined;
@@ -404,10 +404,10 @@ export declare const DECK_TEMPLATES: {
             revealMode: string;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             subtitle?: undefined;
             revealMode?: undefined;
             body?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             kpis?: undefined;
             sectionGroup?: undefined;
@@ -423,13 +423,13 @@ export declare const DECK_TEMPLATES: {
             accent: string;
             qaConfig?: undefined;
         } | {
+            notes?: undefined;
             revealMode?: undefined;
             leftTitle?: undefined;
             leftBody?: undefined;
             rightTitle?: undefined;
             rightBody?: undefined;
             body?: undefined;
-            notes?: undefined;
             showTocProgress?: undefined;
             kpis?: undefined;
             sectionGroup?: undefined;
@@ -497,6 +497,7 @@ export declare function makeSlide(raw?: {}, fallbackId?: string): {
         rotation: number;
         updatedById?: string | undefined;
         updatedByName?: string | undefined;
+        meta?: import("../types/core.mjs").ItemMeta | undefined;
     }[];
     dataBinding?: {
         source: string;
@@ -556,6 +557,7 @@ export declare function makeSlide(raw?: {}, fallbackId?: string): {
     createdBy?: string | undefined;
     updatedById?: string | undefined;
     updatedByName?: string | undefined;
+    meta?: import("../types/core.mjs").ItemMeta | undefined;
 };
 export declare function getDeckPermissions(state: any): {
     editMode: any;

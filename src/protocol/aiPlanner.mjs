@@ -3,6 +3,8 @@
 // Ren ESM utan Node-beroenden.
 
 import {solveGoalSeek} from '../ark/goalSeek.mjs';
+import {buildProposalRecord, computeProposalSemanticDiff} from '../ark/assertions.mjs';
+import {applyArkOp} from '../ark/model.mjs';
 import {getToolManifest, resolveToolName, summarizeDocument} from './registry.mjs';
 
 function fold(s) {
@@ -218,6 +220,23 @@ function compileHeuristicOps({tool, doc, prompt, focusId = null, catalog = {}}) 
     ops: [{type: 'widget:upsert', kind, title: key, sheetId: doc.activeSheetId, cellKey: key, visibility: 'org'}]
    };
   }
+  const assertMatch = text.match(/^(?:kontrollera(?:\s+att)?|assert)\s+([^;]+?)(?:;\s*(.+))?$/i);
+  if (assertMatch) {
+   const cond = assertMatch[1].trim().replace(/^=/, '');
+   const msg = (assertMatch[2] || `Kontroll bruten: ${cond}`).trim().replace(/^["']|["']$/g, '');
+   const sheet = doc.sheets?.[doc.activeSheetId];
+   let nextRow = 0;
+   for (const ck of Object.keys(sheet?.cells || {})) {
+    const m = ck.match(/^[A-Z]+(\d+)$/);
+    if (m) nextRow = Math.max(nextRow, Number(m[1]));
+   }
+   const targetKey = `A${nextRow + 1}`;
+   return {
+    ok: true,
+    summary: `Lägg till modellkontroll i ${targetKey}: =KONTROLL(${cond}; "${msg}")`,
+    ops: [{type: 'cell:set', sheetId: doc.activeSheetId, key: targetKey, raw: `=KONTROLL(${cond}; "${msg}")`}]
+   };
+  }
   return {ok: false, error: 'Kunde inte tolka Ark-instruktionen. Prova "Målsök B5 till 60000 genom B2" eller "Spara scenario Optimistisk".'};
  }
 
@@ -336,5 +355,37 @@ export async function planConceptPrompt({tool = '', doc = {}, prompt = '', focus
   risk,
   requiresConfirmation: risk.requiresConfirmation,
   contextSummary: contextSummary.markdown
+ };
+}
+
+/**
+ * Paketerar en framtagen Ark-plan som en isolerad förslagsgren (`proposal:create`)
+ * tillsammans med dess semantiska resultat- och kontrolldiff.
+ * @param {Record<string, any>} doc
+ * @param {{ ops?: any[], summary?: string }} plan
+ * @param {{ id?: string, title?: string, source?: string, author?: Record<string, any> | null }} [opts]
+ */
+export function wrapArkPlanAsProposal(doc, plan = {}, opts = {}) {
+ const ops = Array.isArray(plan?.ops) ? plan.ops : [];
+ const rec = buildProposalRecord(doc, ops, {
+  id: opts.id,
+  title: opts.title || plan?.summary || 'AI-förslag',
+  summary: plan?.summary || '',
+  source: opts.source || 'ai',
+  author: opts.author || {id: 'ai', name: 'Concept AI'}
+ });
+ const diff = computeProposalSemanticDiff(doc, rec, applyArkOp);
+ return {
+  proposal: rec,
+  semanticDiff: diff,
+  op: {
+   type: 'proposal:create',
+   id: rec.id,
+   title: rec.title,
+   summary: diff.headline || rec.summary,
+   source: rec.source,
+   author: rec.author,
+   ops: rec.ops
+  }
  };
 }
