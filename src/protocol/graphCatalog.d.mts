@@ -34,8 +34,11 @@ export declare function buildGraphCatalog(records?: any[], constants?: any[], { 
         formulaToken: string;
         detail: string;
     })[];
-    ranges: {
+    ranges: ({
         kind: string;
+        sourceKind: string;
+        isSingleCell: boolean;
+        isTable: boolean;
         docId: any;
         docTitle: any;
         sheetId: any;
@@ -45,10 +48,30 @@ export declare function buildGraphCatalog(records?: any[], constants?: any[], { 
         range: any;
         visibility: any;
         label: string;
+        searchAliases: string;
         insertText: string;
         countSnippet: string;
         detail: string;
-    }[];
+    } | {
+        kind: string;
+        sourceKind: string;
+        isSingleCell: boolean;
+        isTable: boolean;
+        docId: any;
+        docTitle: any;
+        sheetId: any;
+        sheetName: any;
+        tableId: any;
+        rangeId: any;
+        rangeName: any;
+        range: any;
+        visibility: any;
+        label: string;
+        searchAliases: string;
+        insertText: string;
+        countSnippet: string;
+        detail: string;
+    })[];
     entra: ({
         kind: string;
         id: any;

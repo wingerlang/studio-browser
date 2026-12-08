@@ -445,26 +445,141 @@
 }
 .s-tool-grid {
  display: grid;
- grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+ grid-template-columns: repeat(4, minmax(0, 1fr));
  gap: 8px;
 }
 .s-tool-card {
  appearance: none;
- background: rgba(255, 255, 255, 0.05);
- border: 1px solid rgba(255, 255, 255, 0.16);
- border-radius: 2px;
- padding: 10px;
+ background: rgba(255, 255, 255, 0.04);
+ border: 1px solid rgba(255, 255, 255, 0.14);
+ border-radius: 6px;
+ padding: 10px 8px;
  color: #fff;
- text-align: left;
+ text-align: center;
+ align-items: center;
  cursor: pointer;
  display: flex;
  flex-direction: column;
- gap: 4px;
+ gap: 6px;
+ transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+.s-tool-card strong {
+ font-size: 12px;
+ font-weight: 600;
 }
 .s-tool-card.on,
 .s-tool-card:hover {
- border-color: #38bdf8;
- background: rgba(56, 189, 248, 0.15);
+ border-color: var(--tool-fg, #38bdf8);
+ background: var(--tool-bg, rgba(56, 189, 248, 0.15));
+}
+.s-launcher-tabs {
+ display: grid;
+ grid-template-columns: 1fr 1fr;
+ gap: 4px;
+ padding: 3px;
+ border-radius: 6px;
+ background: rgba(255, 255, 255, 0.05);
+ border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+}
+.s-launcher-tab {
+ appearance: none;
+ border: none;
+ border-radius: 4px;
+ padding: 6px 10px;
+ font-size: 12px;
+ font-weight: 600;
+ color: var(--muted, #94a3b8);
+ background: transparent;
+ cursor: pointer;
+}
+.s-launcher-tab.on {
+ background: color-mix(in srgb, var(--accent, #38bdf8) 18%, transparent);
+ color: var(--text, #f8fafc);
+}
+.s-launcher-filters {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 5px;
+}
+.s-filter-chip {
+ appearance: none;
+ border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+ border-radius: 999px;
+ background: transparent;
+ color: var(--muted, #94a3b8);
+ font-size: 11px;
+ font-weight: 600;
+ padding: 3px 9px;
+ cursor: pointer;
+}
+.s-filter-chip.on,
+.s-filter-chip:hover {
+ border-color: var(--accent, #38bdf8);
+ background: color-mix(in srgb, var(--accent, #38bdf8) 15%, transparent);
+ color: var(--text, #f8fafc);
+}
+.s-existing-list {
+ display: flex;
+ flex-direction: column;
+ gap: 5px;
+ max-height: 240px;
+ overflow-y: auto;
+ padding-right: 2px;
+}
+.s-existing-row {
+ appearance: none;
+ display: flex;
+ align-items: center;
+ gap: 10px;
+ width: 100%;
+ text-align: left;
+ padding: 7px 10px;
+ border-radius: 6px;
+ border: 1px solid var(--border, rgba(148, 163, 184, 0.16));
+ background: rgba(255, 255, 255, 0.03);
+ color: var(--text, #f8fafc);
+ cursor: pointer;
+}
+.s-existing-row:hover {
+ border-color: var(--tool-border, var(--accent, #38bdf8));
+ background: rgba(255, 255, 255, 0.07);
+}
+.s-existing-meta {
+ display: flex;
+ flex-direction: column;
+ min-width: 0;
+ flex: 1;
+}
+.s-existing-title {
+ font-size: 12.5px;
+ font-weight: 600;
+ overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap;
+}
+.s-existing-sub {
+ font-size: 11px;
+ color: var(--muted, #94a3b8);
+}
+.s-existing-act {
+ font-size: 11px;
+ font-weight: 600;
+ color: var(--tool-fg, var(--accent, #38bdf8));
+ flex-shrink: 0;
+}
+.s-existing-empty {
+ font-size: 12px;
+ color: var(--muted, #94a3b8);
+ padding: 14px 8px;
+ text-align: center;
+}
+.s-launcher-manual {
+ font-size: 11.5px;
+ color: var(--muted, #94a3b8);
+}
+.s-launcher-manual summary {
+ cursor: pointer;
+ user-select: none;
 }
 .s-field {
  display: flex;
@@ -637,6 +752,11 @@
  background: rgba(251, 191, 36, 0.12);
  color: #fde68a;
 }
+.s-tab-badge.is-compact {
+ padding: 1px 5px;
+ font-size: 10px;
+ line-height: 1.25;
+}
 
 @media (max-width: 640px) {
  .s-dock {
@@ -673,6 +793,29 @@
  background: #f8fafc;
  border-color: rgba(15, 23, 42, 0.15);
  color: #0f172a;
+}
+.studio[data-theme-mode='light'] .s-tool-card.on,
+.studio[data-theme-mode='light'] .s-tool-card:hover {
+ border-color: var(--tool-fg, #1d4ed8);
+ background: var(--tool-bg, rgba(29, 78, 216, 0.1));
+}
+.studio[data-theme-mode='light'] .s-launcher-tabs {
+ background: #f1f5f9;
+ border-color: rgba(15, 23, 42, 0.14);
+}
+.studio[data-theme-mode='light'] .s-launcher-tab.on {
+ background: #ffffff;
+ color: #0f172a;
+ box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+.studio[data-theme-mode='light'] .s-existing-row {
+ background: #f8fafc;
+ border-color: rgba(15, 23, 42, 0.14);
+ color: #0f172a;
+}
+.studio[data-theme-mode='light'] .s-existing-row:hover {
+ background: #ffffff;
+ border-color: var(--tool-fg, #1d4ed8);
 }
 .studio[data-theme-mode='light'] .s-field input,
 .studio[data-theme-mode='light'] .s-field select,

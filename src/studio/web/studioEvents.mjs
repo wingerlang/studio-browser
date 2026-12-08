@@ -1,7 +1,9 @@
 // Händelsekopplingar (paneler, flikar, split-zoner, laserpekare, modaler och 1-klicks konceptbindning) för <emergens-studio> (noll innerHTML).
 
 import {studioToHtml, studioToMarkdown} from '../report.mjs';
+import {getStudioTheme} from '../../suite/tokens.mjs';
 import {bindStudioTabToConcept, deliverTransferToTool, markStudioTabAsUnbound, promoteStudioTabToActive} from './studioBridgeController.mjs';
+import {renderExistingDocsListNodes} from './studioLauncherModal.mjs';
 import {toolFullName} from './studioRenderer.mjs';
 
 const TRANSFER_MIME = 'application/x-emergens-studio';
@@ -281,8 +283,12 @@ export function bindStudioDockAndTabEvents(host) {
   });
  });
  tabbar.querySelector('[data-action="new-tab"]')?.addEventListener('click', () => {
+  host.launcherMode = 'new';
+  host.launcherSearch = '';
+  host.launcherFilterTool = 'all';
   host.modalKind = 'launcher';
   host.render();
+  void host.loadLauncherDocuments?.();
  });
 }
 
@@ -349,8 +355,70 @@ export function bindStudioModalEvents(host) {
  s.querySelector('#s-launch-title')?.addEventListener('input', e => {
   host.launcherDraftTitle = e.target.value;
  });
+ s.querySelector('#s-launch-title')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+   e.preventDefault();
+   s.querySelector('[data-confirm-launch]')?.click();
+  }
+ });
  s.querySelector('#s-launch-room')?.addEventListener('input', e => {
   host.launcherDraftRoom = e.target.value;
+ });
+ s.querySelectorAll('[data-launcher-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   host.launcherMode = btn.dataset.launcherMode === 'existing' ? 'existing' : 'new';
+   host.render();
+   if (host.launcherMode === 'existing') void host.loadLauncherDocuments?.();
+  });
+ });
+ s.querySelectorAll('[data-launcher-filter-tool]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   host.launcherFilterTool = btn.dataset.launcherFilterTool || 'all';
+   host.render();
+  });
+ });
+ const bindExistingClicks = rootEl => {
+  rootEl?.querySelectorAll('[data-open-existing-room]').forEach(btn => {
+   btn.addEventListener('click', () => {
+    const roomId = btn.dataset.openExistingRoom;
+    const tool = btn.dataset.openExistingTool || 'notes';
+    const title = btn.dataset.openExistingTitle || toolFullName(tool);
+    if (!roomId) return;
+    const existing = host.doc?.tabs?.find(t => t.roomId === roomId);
+    host.modalKind = null;
+    host.launcherSearch = '';
+    if (existing) {
+     host.sendOp({type: 'studio:activateTab', tabId: existing.tabId});
+    } else {
+     const tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+     host.sendOp({type: 'studio:addTab', tabId, tool, roomId, title});
+    }
+   });
+  });
+ };
+ bindExistingClicks(s.querySelector('#s-existing-list'));
+ s.querySelector('#s-launch-search')?.addEventListener('input', e => {
+  host.launcherSearch = e.target.value;
+  const listEl = s.querySelector('#s-existing-list');
+  if (listEl) {
+   const themeMode = getStudioTheme(host.activeThemeId()).mode === 'light' ? 'light' : 'dark';
+   listEl.replaceChildren(...renderExistingDocsListNodes(document, host, {themeMode}));
+   bindExistingClicks(listEl);
+  }
+ });
+ s.querySelector('[data-confirm-launch-room]')?.addEventListener('click', () => {
+  const roomId = s.querySelector('#s-launch-room')?.value?.trim();
+  if (!roomId) return;
+  const existing = host.doc?.tabs?.find(t => t.roomId === roomId);
+  host.launcherDraftRoom = '';
+  host.modalKind = null;
+  if (existing) {
+   host.sendOp({type: 'studio:activateTab', tabId: existing.tabId});
+   return;
+  }
+  const tabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const tool = host.launcherTool || 'notes';
+  host.sendOp({type: 'studio:addTab', tabId, tool, roomId, title: toolFullName(tool)});
  });
  s.querySelectorAll('[data-pick-tool]').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -369,6 +437,7 @@ export function bindStudioModalEvents(host) {
    const title = s.querySelector('#s-launch-title')?.value?.trim() || toolFullName(host.launcherTool);
    const tpl = s.querySelector('#s-launch-tpl')?.value || 'blank';
    const room = customRoom ? {roomId: customRoom, title} : await host.createRoomOnHost(host.launcherTool, tpl, title);
+   if (!room?.roomId) return;
    host.launcherDraftTitle = '';
    host.launcherDraftRoom = '';
    host.modalKind = null;

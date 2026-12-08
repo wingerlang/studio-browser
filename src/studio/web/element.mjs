@@ -6,6 +6,7 @@ import {COMMAND_COLLECT_EVENT, isEventInsideSuiteModal, openCommandPalette, open
 import {openConceptHubModal} from '../../suite/conceptHubView.mjs';
 import {openDemoGalleryModal} from '../../suite/demoGalleryModal.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {fetchGraphCatalog} from '../../suite/graphClient.mjs';
 import {getHostAdapter} from '../../suite/hostAdapter.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {coalesceHostToast} from '../../suite/toastCoalescer.mjs';
@@ -19,7 +20,8 @@ import {
  renderSurfaceBackdrop,
  renderThemeBackdrop,
  saveViewState,
- toolFullName
+ toolFullName,
+ toolShortName
 } from '../../suite/tokens.mjs';
 import {applyStudioOp, getVisiblePaneCount} from '../model.mjs';
 import {computeOverlayPosition} from './overlay.mjs';
@@ -74,6 +76,11 @@ export class EmergensStudio extends ConceptToolElement {
   this.launcherTemplate = 'blank';
   this.launcherDraftTitle = '';
   this.launcherDraftRoom = '';
+  this.launcherMode = 'new';
+  this.launcherSearch = '';
+  this.launcherFilterTool = 'all';
+  this.launcherDocs = [];
+  this.launcherDocsLoading = false;
   this.reportTab = 'html';
   this.draggingTabId = null;
   this.laserOn = false;
@@ -361,6 +368,43 @@ export class EmergensStudio extends ConceptToolElement {
   return runOps(childEl, ops, opts);
  }
 
+ async loadLauncherDocuments() {
+  if (this.launcherDocsLoading) return;
+  this.launcherDocsLoading = true;
+  if (this.modalKind === 'launcher') this.render();
+  try {
+   const adapter = getHostAdapter();
+   const byId = new Map();
+   const addItem = raw => {
+    if (!raw) return;
+    const roomId = String(raw.roomId || raw.uuid || raw.id || '').trim();
+    if (!roomId || roomId === this.roomId) return;
+    const prev = byId.get(roomId);
+    const tool = String(raw.tool || prev?.tool || 'notes').trim();
+    if (tool === 'studio') return;
+    const title = String(raw.title || prev?.title || toolShortName(tool) || tool).trim();
+    byId.set(roomId, {
+     roomId,
+     tool,
+     title,
+     updatedAt: raw.updatedAt || raw.updated_at || prev?.updatedAt || null
+    });
+   };
+   if (typeof adapter.listDocuments === 'function') {
+    const docs = await adapter.listDocuments().catch(() => []);
+    for (const d of Array.isArray(docs) ? docs : []) addItem(d);
+   }
+   if (byId.size === 0) {
+    const cat = await fetchGraphCatalog({server: this.server}).catch(() => null);
+    for (const lnk of Array.isArray(cat?.links) ? cat.links : []) addItem(lnk);
+   }
+   this.launcherDocs = [...byId.values()];
+  } finally {
+   this.launcherDocsLoading = false;
+   if (this.modalKind === 'launcher') this.render();
+  }
+ }
+
  async createRoomOnHost(tool, template, title) {
   let resolved = null;
   const ev = new CustomEvent('studio-create-room', {
@@ -370,13 +414,61 @@ export class EmergensStudio extends ConceptToolElement {
    detail: {tool, template, title, resolve: res => (resolved = res)}
   });
   this.dispatchEvent(ev);
-  if (resolved?.roomId) return resolved;
+  if (resolved) {
+   try {
+    const awaited = await resolved;
+    if (awaited?.roomId) return awaited;
+   } catch {
+    this.showToast(`Kunde inte skapa nytt ${TOOL_META[tool]?.label || tool}-dokument.`);
+    return null;
+   }
+  }
+
+  const adapter = getHostAdapter();
+  const hasCustomHost = Boolean(
+   (typeof adapter.apiBase === 'string' && adapter.apiBase) ||
+    (typeof adapter.sessionsEndpoint === 'string' && adapter.sessionsEndpoint !== '/api/sessions') ||
+    typeof adapter.createDocument === 'function' ||
+    typeof adapter.createRoom === 'function'
+  );
+
+  if (typeof adapter.createDocument === 'function') {
+   try {
+    const created = await adapter.createDocument({tool, template, title});
+    const roomId = created?.uuid || created?.id || created?.room_id;
+    if (roomId) return {roomId: String(roomId), title: String(created?.title || title || '')};
+   } catch {
+    this.showToast(`Kunde inte skapa nytt ${TOOL_META[tool]?.label || tool}-dokument.`);
+    return null;
+   }
+  } else if (typeof adapter.createRoom === 'function') {
+   try {
+    const created = await adapter.createRoom(tool, title);
+    const roomId = typeof created === 'string' ? created : created?.roomId || created?.room_id || created?.id || created?.uuid;
+    if (roomId) {
+     const resTitle = typeof created === 'object' && created?.title ? String(created.title) : title;
+     return {roomId: String(roomId), title: resTitle};
+    }
+   } catch {
+    this.showToast(`Kunde inte skapa nytt ${TOOL_META[tool]?.label || tool}-dokument.`);
+    return null;
+   }
+  }
+
+  const ep = String(adapter.sessionsEndpoint || '/api/sessions').trim() || '/api/sessions';
+  const normEp = ep.startsWith('/') ? ep : `/${ep}`;
+  const relBase = this.server && this.apiBase.startsWith(this.server) ? this.apiBase.slice(this.server.length) : this.apiBase;
+  const sessionUrl = /^https?:\/\//i.test(ep)
+   ? ep
+   : relBase && (normEp === relBase || normEp.startsWith(`${relBase}/`))
+     ? `${this.server}${normEp}`
+     : `${this.apiBase}${normEp}`;
 
   try {
    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
    const xsrfMatch = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
    const xsrf = xsrfMatch ? decodeURIComponent(xsrfMatch[1]) : '';
-   const res = await fetch(`${this.apiBase}${getHostAdapter().sessionsEndpoint || '/api/sessions'}`, {
+   const res = await fetch(sessionUrl, {
     method: 'POST',
     credentials: 'same-origin',
     headers: {
@@ -391,26 +483,35 @@ export class EmergensStudio extends ConceptToolElement {
    if (res.ok) {
     const data = await res.json();
     if (data?.room_id || data?.id) return {roomId: data.room_id || data.id, title: data.title || title};
+   } else if (hasCustomHost) {
+    const errData = await res.json().catch(() => null);
+    this.showToast(errData?.message || `Kunde inte skapa nytt ${TOOL_META[tool]?.label || tool}-dokument (${res.status}).`);
+    return null;
    }
   } catch {
    // Offline-fallback nedan
   }
 
-  try {
-   const res = await fetch(`${this.server}/api/docs`, {
-    method: 'POST',
-    headers: {'content-type': 'application/json'},
-    body: JSON.stringify({tool, template, title})
-   });
-   if (res.ok) {
-    const data = await res.json();
-    if (data?.id) {
-     if (data.adminKey) localStorage.setItem(`emergens.board.admin.${data.id}`, data.adminKey);
-     return {roomId: data.id, title: data.title || title, adminKey: data.adminKey || ''};
+  if (!hasCustomHost) {
+   try {
+    const res = await fetch(`${this.server}/api/docs`, {
+     method: 'POST',
+     headers: {'content-type': 'application/json'},
+     body: JSON.stringify({tool, template, title})
+    });
+    if (res.ok) {
+     const data = await res.json();
+     if (data?.id) {
+      if (data.adminKey) localStorage.setItem(`emergens.board.admin.${data.id}`, data.adminKey);
+      return {roomId: data.id, title: data.title || title, adminKey: data.adminKey || ''};
+     }
     }
+   } catch {
+    // Offline-fallback nedan
    }
-  } catch {
-   // Offline-fallback nedan
+  } else {
+   this.showToast(`Kunde inte nå servern för att skapa ${TOOL_META[tool]?.label || tool}.`);
+   return null;
   }
 
   const prefix =
@@ -560,7 +661,7 @@ export class EmergensStudio extends ConceptToolElement {
   this.workspaceEl.style.setProperty('--split-right', `${100 - splitRatio}fr`);
   this.renderPanes(paneSig, visiblePanes, visibleCount, isSplit, theme, surface);
 
-  const modalSig = `${this.modalKind || ''}|${this.bindingTabId || ''}|${this.toastMsg}|${this.reportTab}|${this.launcherTool}|${this.pendingTransfer ? this.pendingTransfer.targetTool : ''}|${(this.doc.presets || []).length}|${theme}|${surface}`;
+  const modalSig = `${this.modalKind || ''}|${this.bindingTabId || ''}|${this.toastMsg}|${this.reportTab}|${this.launcherTool}|${this.launcherMode}|${this.launcherFilterTool}|${this.launcherDocsLoading ? 1 : 0}|${(this.launcherDocs || []).length}|${this.pendingTransfer ? this.pendingTransfer.targetTool : ''}|${(this.doc.presets || []).length}|${theme}|${surface}`;
   if (this._lastModalSig !== modalSig) {
    this._lastModalSig = modalSig;
    const modalNode = renderStudioModalNode(document, this, {

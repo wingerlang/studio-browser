@@ -816,6 +816,7 @@ function createPickerSession({
  onInsert = null,
  onInsertImage = null,
  onUploadImage = null,
+ onSelectItem = null,
  getExtraItems = null,
  enableSlash = false,
  onAction = null,
@@ -1039,6 +1040,18 @@ function createPickerSession({
    close();
    onAction?.(item, {el, triggerInfo: prevTrigger});
    return;
+  }
+
+  if (typeof onSelectItem === 'function') {
+   const handled = onSelectItem(item, {
+    el,
+    triggerInfo: prevTrigger,
+    clearTrigger: () => removeTriggerFromElement(el, prevTrigger, '')
+   });
+   if (handled === true) {
+    close();
+    return;
+   }
   }
 
   const text = resolveInsertionText(item, prevTrigger, {humanMentions});
@@ -1378,6 +1391,15 @@ function createPickerSession({
     String(it.key || '')
      .toLowerCase()
      .includes(cleanQ) ||
+    String(it.rangeName || '')
+     .toLowerCase()
+     .includes(cleanQ) ||
+    String(it.docTitle || '')
+     .toLowerCase()
+     .includes(cleanQ) ||
+    String(it.searchAliases || '')
+     .toLowerCase()
+     .includes(cleanQ) ||
     String(it.formulaToken || '')
      .toLowerCase()
      .includes(cleanQ)
@@ -1460,6 +1482,7 @@ export function attachRootRefPicker(
   onInsert = null,
   onInsertImage = null,
   onUploadImage = null,
+  onSelectItem = null,
   getExtraItems = null,
   enableSlash = false,
   onAction = null,
@@ -1485,6 +1508,7 @@ export function attachRootRefPicker(
   onInsert,
   onInsertImage,
   onUploadImage,
+  onSelectItem,
   getExtraItems,
   enableSlash,
   onAction,
@@ -1546,6 +1570,7 @@ export function attachRefPicker(
   onInsert = null,
   onInsertImage = null,
   onUploadImage = null,
+  onSelectItem = null,
   getExtraItems = null,
   enableSlash = false,
   onAction = null,
@@ -1569,6 +1594,7 @@ export function attachRefPicker(
   onInsert,
   onInsertImage,
   onUploadImage,
+  onSelectItem,
   getExtraItems,
   enableSlash,
   onAction,

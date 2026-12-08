@@ -17,6 +17,11 @@ export declare class EmergensStudio extends ConceptToolElement {
     launcherTemplate: string;
     launcherDraftTitle: string;
     launcherDraftRoom: string;
+    launcherMode: string;
+    launcherSearch: string;
+    launcherFilterTool: string;
+    launcherDocs: any[];
+    launcherDocsLoading: boolean;
     reportTab: string;
     draggingTabId: any;
     laserOn: boolean;
@@ -187,6 +192,7 @@ export declare class EmergensStudio extends ConceptToolElement {
     updateTimerChip(): void;
     findMountedChildByRoom(roomId: any): any;
     applyOpsToChild(childEl: any, ops: any, opts?: {}): Promise<boolean>;
+    loadLauncherDocuments(): Promise<void>;
     createRoomOnHost(tool: any, template: any, title: any): Promise<{
         roomId: any;
         title: any;
@@ -195,7 +201,7 @@ export declare class EmergensStudio extends ConceptToolElement {
         roomId: any;
         title: any;
         adminKey: any;
-    }>;
+    } | null>;
     collectPaneDocs(): {};
     render(): void;
     renderPanes(paneSig: any, visiblePanes: any, visibleCount: any, isSplit: any, theme: any, surface: any): void;
@@ -291,7 +297,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -303,8 +308,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -316,8 +321,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -329,8 +334,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -342,8 +347,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -355,8 +360,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -368,8 +373,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -381,8 +386,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -394,8 +399,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -407,6 +412,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -473,7 +479,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -485,8 +490,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -498,8 +503,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -511,8 +516,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -524,8 +529,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -537,8 +542,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -550,8 +555,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -563,8 +568,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -576,8 +581,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -589,6 +594,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -777,7 +783,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -789,8 +794,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -802,8 +807,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -815,8 +820,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -828,8 +833,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -841,8 +846,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -854,8 +859,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -867,8 +872,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -880,8 +885,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -893,6 +898,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -959,7 +965,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -971,8 +976,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -984,8 +989,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -997,8 +1002,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -1010,8 +1015,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -1023,8 +1028,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1036,8 +1041,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1049,8 +1054,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1062,8 +1067,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1075,6 +1080,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -1263,7 +1269,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -1275,8 +1280,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -1288,8 +1293,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -1301,8 +1306,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -1314,8 +1319,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -1327,8 +1332,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1340,8 +1345,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1353,8 +1358,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1366,8 +1371,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1379,6 +1384,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -1445,7 +1451,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -1457,8 +1462,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -1470,8 +1475,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -1483,8 +1488,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -1496,8 +1501,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -1509,8 +1514,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1522,8 +1527,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1535,8 +1540,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1548,8 +1553,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1561,6 +1566,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -1749,7 +1755,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -1761,8 +1766,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -1774,8 +1779,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -1787,8 +1792,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -1800,8 +1805,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -1813,8 +1818,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1826,8 +1831,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1839,8 +1844,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1852,8 +1857,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -1865,6 +1870,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -1931,7 +1937,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -1943,8 +1948,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -1956,8 +1961,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -1969,8 +1974,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -1982,8 +1987,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -1995,8 +2000,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2008,8 +2013,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2021,8 +2026,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2034,8 +2039,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2047,6 +2052,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -2235,7 +2241,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -2247,8 +2252,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -2260,8 +2265,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -2273,8 +2278,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -2286,8 +2291,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -2299,8 +2304,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2312,8 +2317,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2325,8 +2330,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2338,8 +2343,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2351,6 +2356,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -2417,7 +2423,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -2429,8 +2434,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -2442,8 +2447,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -2455,8 +2460,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -2468,8 +2473,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -2481,8 +2486,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2494,8 +2499,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2507,8 +2512,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2520,8 +2525,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2533,6 +2538,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -2721,7 +2727,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -2733,8 +2738,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -2746,8 +2751,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -2759,8 +2764,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -2772,8 +2777,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -2785,8 +2790,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2798,8 +2803,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2811,8 +2816,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2824,8 +2829,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2837,6 +2842,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -2903,7 +2909,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -2915,8 +2920,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -2928,8 +2933,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -2941,8 +2946,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -2954,8 +2959,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -2967,8 +2972,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2980,8 +2985,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -2993,8 +2998,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3006,8 +3011,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3019,6 +3024,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -3207,7 +3213,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -3219,8 +3224,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -3232,8 +3237,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -3245,8 +3250,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -3258,8 +3263,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -3271,8 +3276,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3284,8 +3289,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3297,8 +3302,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3310,8 +3315,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3323,6 +3328,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -3389,7 +3395,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -3401,8 +3406,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -3414,8 +3419,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -3427,8 +3432,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -3440,8 +3445,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -3453,8 +3458,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3466,8 +3471,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3479,8 +3484,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3492,8 +3497,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3505,6 +3510,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -3693,7 +3699,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -3705,8 +3710,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -3718,8 +3723,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -3731,8 +3736,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -3744,8 +3749,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -3757,8 +3762,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3770,8 +3775,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3783,8 +3788,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3796,8 +3801,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3809,6 +3814,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -3875,7 +3881,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -3887,8 +3892,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -3900,8 +3905,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -3913,8 +3918,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -3926,8 +3931,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -3939,8 +3944,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3952,8 +3957,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3965,8 +3970,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3978,8 +3983,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -3991,6 +3996,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -4179,7 +4185,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -4191,8 +4196,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -4204,8 +4209,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -4217,8 +4222,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -4230,8 +4235,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -4243,8 +4248,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4256,8 +4261,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4269,8 +4274,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4282,8 +4287,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4295,6 +4300,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -4361,7 +4367,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -4373,8 +4378,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -4386,8 +4391,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -4399,8 +4404,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -4412,8 +4417,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -4425,8 +4430,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4438,8 +4443,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4451,8 +4456,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4464,8 +4469,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4477,6 +4482,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -4665,7 +4671,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -4677,8 +4682,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -4690,8 +4695,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -4703,8 +4708,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -4716,8 +4721,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -4729,8 +4734,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4742,8 +4747,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4755,8 +4760,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4768,8 +4773,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4781,6 +4786,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -4847,7 +4853,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -4859,8 +4864,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -4872,8 +4877,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -4885,8 +4890,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -4898,8 +4903,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -4911,8 +4916,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4924,8 +4929,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4937,8 +4942,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4950,8 +4955,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -4963,6 +4968,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -5151,7 +5157,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -5163,8 +5168,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -5176,8 +5181,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -5189,8 +5194,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -5202,8 +5207,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -5215,8 +5220,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5228,8 +5233,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5241,8 +5246,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5254,8 +5259,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5267,6 +5272,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -5333,7 +5339,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -5345,8 +5350,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -5358,8 +5363,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -5371,8 +5376,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -5384,8 +5389,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -5397,8 +5402,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5410,8 +5415,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5423,8 +5428,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5436,8 +5441,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5449,6 +5454,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -5637,7 +5643,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -5649,8 +5654,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -5662,8 +5667,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -5675,8 +5680,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -5688,8 +5693,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -5701,8 +5706,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5714,8 +5719,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5727,8 +5732,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5740,8 +5745,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5753,6 +5758,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -5819,7 +5825,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -5831,8 +5836,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -5844,8 +5849,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -5857,8 +5862,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -5870,8 +5875,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -5883,8 +5888,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5896,8 +5901,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5909,8 +5914,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5922,8 +5927,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -5935,6 +5940,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -6123,7 +6129,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -6135,8 +6140,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -6148,8 +6153,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -6161,8 +6166,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -6174,8 +6179,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -6187,8 +6192,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6200,8 +6205,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6213,8 +6218,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6226,8 +6231,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6239,6 +6244,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -6305,7 +6311,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -6317,8 +6322,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -6330,8 +6335,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -6343,8 +6348,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -6356,8 +6361,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -6369,8 +6374,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6382,8 +6387,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6395,8 +6400,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6408,8 +6413,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6421,6 +6426,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -6609,7 +6615,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -6621,8 +6626,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -6634,8 +6639,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -6647,8 +6652,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -6660,8 +6665,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -6673,8 +6678,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6686,8 +6691,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6699,8 +6704,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6712,8 +6717,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6725,6 +6730,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -6791,7 +6797,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -6803,8 +6808,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -6816,8 +6821,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -6829,8 +6834,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -6842,8 +6847,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -6855,8 +6860,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6868,8 +6873,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6881,8 +6886,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6894,8 +6899,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -6907,6 +6912,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -7095,7 +7101,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -7107,8 +7112,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -7120,8 +7125,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -7133,8 +7138,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -7146,8 +7151,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -7159,8 +7164,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7172,8 +7177,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7185,8 +7190,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7198,8 +7203,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7211,6 +7216,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -7277,7 +7283,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -7289,8 +7294,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -7302,8 +7307,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -7315,8 +7320,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -7328,8 +7333,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -7341,8 +7346,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7354,8 +7359,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7367,8 +7372,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7380,8 +7385,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7393,6 +7398,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -7581,7 +7587,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -7593,8 +7598,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -7606,8 +7611,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -7619,8 +7624,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -7632,8 +7637,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -7645,8 +7650,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7658,8 +7663,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7671,8 +7676,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7684,8 +7689,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7697,6 +7702,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -7763,7 +7769,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -7775,8 +7780,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -7788,8 +7793,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -7801,8 +7806,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -7814,8 +7819,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -7827,8 +7832,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7840,8 +7845,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7853,8 +7858,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7866,8 +7871,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -7879,6 +7884,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -8067,7 +8073,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -8079,8 +8084,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -8092,8 +8097,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -8105,8 +8110,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -8118,8 +8123,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -8131,8 +8136,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8144,8 +8149,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8157,8 +8162,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8170,8 +8175,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8183,6 +8188,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -8249,7 +8255,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -8261,8 +8266,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -8274,8 +8279,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -8287,8 +8292,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -8300,8 +8305,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -8313,8 +8318,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8326,8 +8331,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8339,8 +8344,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8352,8 +8357,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8365,6 +8370,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -8553,7 +8559,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -8565,8 +8570,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -8578,8 +8583,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -8591,8 +8596,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -8604,8 +8609,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -8617,8 +8622,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8630,8 +8635,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8643,8 +8648,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8656,8 +8661,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8669,6 +8674,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -8735,7 +8741,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -8747,8 +8752,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -8760,8 +8765,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -8773,8 +8778,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -8786,8 +8791,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -8799,8 +8804,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8812,8 +8817,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8825,8 +8830,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8838,8 +8843,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -8851,6 +8856,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -9039,7 +9045,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -9051,8 +9056,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -9064,8 +9069,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -9077,8 +9082,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -9090,8 +9095,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -9103,8 +9108,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9116,8 +9121,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9129,8 +9134,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9142,8 +9147,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9155,6 +9160,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };
@@ -9221,7 +9227,6 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 mode?: undefined;
                             } | {
-                                unit?: undefined;
                                 kind: string;
                                 mode: string;
                                 field: null;
@@ -9233,8 +9238,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 mode: string;
                                 field: string;
@@ -9246,8 +9251,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 limit?: undefined;
                                 view?: undefined;
                                 target?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 kind: string;
                                 op: any;
                                 field: string;
@@ -9259,8 +9264,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 kind: string;
                                 dimension: string;
@@ -9272,8 +9277,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 kind: string;
@@ -9285,8 +9290,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9298,8 +9303,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9311,8 +9316,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 view?: undefined;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9324,8 +9329,8 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
-                            } | {
                                 unit?: undefined;
+                            } | {
                                 op?: undefined;
                                 dimension?: undefined;
                                 by?: undefined;
@@ -9337,6 +9342,7 @@ export declare class EmergensStudio extends ConceptToolElement {
                                 raw: string;
                                 target?: undefined;
                                 mode?: undefined;
+                                unit?: undefined;
                             })[];
                             rule: null;
                         };

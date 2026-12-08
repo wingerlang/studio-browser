@@ -111,9 +111,22 @@ function ensureMessagesShell({doc, host, handlers}) {
  const shield = el(doc, 'button', 'msg-shield-btn', 'Dela skärm tryggt');
  shield.type = 'button';
  shield.addEventListener('click', () => shell.__msgRefs.handlers.onToggleAudienceView());
- controls.appendChild(shield);
+
+ const newChatBtn = el(doc, 'button', 'msg-action-btn msg-compose-trigger', '+ Nytt meddelande');
+ newChatBtn.type = 'button';
+ newChatBtn.dataset.composeMode = 'chat';
+ newChatBtn.addEventListener('click', () => shell.__msgRefs.handlers.onOpenCompose?.('chat'));
+
+ const newMailBtn = el(doc, 'button', 'msg-action-btn msg-compose-trigger', '✉ Skicka mejl');
+ newMailBtn.type = 'button';
+ newMailBtn.dataset.composeMode = 'mail';
+ newMailBtn.addEventListener('click', () => shell.__msgRefs.handlers.onOpenCompose?.('mail'));
+
+ controls.append(newChatBtn, newMailBtn, shield);
  header.appendChild(controls);
 
+ const composePanel = el(doc, 'div', 'msg-compose-panel');
+ composePanel.hidden = true;
  const errorBanner = el(doc, 'div', 'msg-error-banner');
  errorBanner.setAttribute('role', 'alert');
  errorBanner.hidden = true;
@@ -130,8 +143,23 @@ function ensureMessagesShell({doc, host, handlers}) {
  const detailEl = el(doc, 'main', 'msg-detail');
  detailEl.setAttribute('aria-label', 'Meddelandetråd');
  body.append(listEl, detailEl);
- shell.append(header, errorBanner, chipsRow, body);
- shell.__msgRefs = {handlers, tabButtons, unreadPill, statusPill, search, shield, errorBanner, chipsRow, body, listEl, detailEl};
+ shell.append(header, errorBanner, composePanel, chipsRow, body);
+ shell.__msgRefs = {
+  handlers,
+  tabButtons,
+  unreadPill,
+  statusPill,
+  search,
+  newChatBtn,
+  newMailBtn,
+  shield,
+  composePanel,
+  errorBanner,
+  chipsRow,
+  body,
+  listEl,
+  detailEl
+ };
 
  const kept = [];
  for (const child of [...host.children]) {
@@ -200,7 +228,8 @@ function ensureMessagesShell({doc, host, handlers}) {
  */
 export function renderMessagesWorkspace({doc, host, state, handlers}) {
  const shell = ensureMessagesShell({doc, host, handlers});
- const {tabButtons, unreadPill, statusPill, search, shield, errorBanner, chipsRow, body, listEl, detailEl} = shell.__msgRefs;
+ const {tabButtons, unreadPill, statusPill, search, newChatBtn, newMailBtn, shield, composePanel, errorBanner, chipsRow, body, listEl, detailEl} =
+  shell.__msgRefs;
  const listFocus = captureFocusKey(host, listEl);
  const detailFocus = captureFocusKey(host, detailEl);
 
@@ -235,6 +264,45 @@ export function renderMessagesWorkspace({doc, host, state, handlers}) {
  shield.className = `msg-shield-btn${state.audienceView ? ' is-active' : ''}`;
  shield.textContent = state.audienceView ? 'Skärm trygg (Privat dolt)' : 'Dela skärm tryggt';
  shield.setAttribute('aria-pressed', String(Boolean(state.audienceView)));
+
+ newChatBtn.hidden = Boolean(state.audienceView);
+ newMailBtn.hidden = Boolean(state.audienceView);
+ if (state.composeMode && !state.audienceView) {
+  composePanel.hidden = false;
+  if (composePanel.dataset.mode !== state.composeMode) {
+   composePanel.dataset.mode = state.composeMode;
+   const isMail = state.composeMode === 'mail';
+   const titleLbl = el(doc, 'strong', '', isMail ? '✉ Skicka mejl inom Concept' : '💬 Nytt chattmeddelande');
+   const toInp = doc.createElement('input');
+   toInp.type = 'text';
+   toInp.className = 'msg-compose-input';
+   toInp.placeholder = isMail ? 'Mottagare (e-post, t.ex. kollega@consid.se)…' : 'Till kollega eller lämna tomt för kontorschatt…';
+   const subjInp = doc.createElement('input');
+   subjInp.type = 'text';
+   subjInp.className = 'msg-compose-input';
+   subjInp.placeholder = 'Ämne…';
+   subjInp.hidden = !isMail;
+   const bodyInp = doc.createElement('textarea');
+   bodyInp.rows = 3;
+   bodyInp.className = 'msg-compose-textarea';
+   bodyInp.placeholder = isMail ? 'Skriv ditt mejl…' : 'Skriv chattmeddelande…';
+   const sendBtn = el(doc, 'button', 'msg-action-btn is-primary', isMail ? 'Skicka mejl' : 'Skicka chatt');
+   sendBtn.type = 'button';
+   sendBtn.addEventListener('click', () => {
+    handlers.onSubmitCompose?.({mode: state.composeMode, to: toInp.value, subject: subjInp.value, body: bodyInp.value});
+   });
+   const cancelBtn = el(doc, 'button', 'msg-action-btn', 'Avbryt');
+   cancelBtn.type = 'button';
+   cancelBtn.addEventListener('click', () => handlers.onOpenCompose?.(null));
+   const acts = el(doc, 'div', 'msg-actions');
+   acts.append(sendBtn, cancelBtn);
+   composePanel.replaceChildren(titleLbl, toInp, subjInp, bodyInp, acts);
+  }
+ } else {
+  composePanel.hidden = true;
+  delete composePanel.dataset.mode;
+  composePanel.replaceChildren();
+ }
 
  if (state.chips?.length) {
   chipsRow.hidden = false;

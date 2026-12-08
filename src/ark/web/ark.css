@@ -2271,7 +2271,7 @@ tr[data-row='0'] .a-cell.is-frozen-row {
  outline: 2px dashed var(--xray-color, #38bdf8);
  outline-offset: -1px;
  box-shadow: none;
- background: color-mix(in srgb, var(--xray-color, #38bdf8) 12%, transparent) !important;
+ background: color-mix(in srgb, var(--xray-color, #38bdf8) 10%, var(--cell-bg)) !important;
 }
 
 .ark.is-xray .a-cell[data-xray-role='active'] {
@@ -2294,6 +2294,20 @@ tr[data-row='0'] .a-cell.is-frozen-row {
  display: none;
 }
 
+.ark.is-xray .a-cell.is-xray-formula-cell:not([data-xray-role='active']):not(:hover) {
+ z-index: 4;
+}
+
+.ark.is-xray .a-cell.is-xray-formula-cell:not([data-xray-role='active']):not(:hover) > .a-xray-formula {
+ max-width: 100%;
+ clip-path: inset(0);
+}
+
+.ark.is-xray .a-cell.is-xray-formula-cell:not([data-xray-role='active']):not(:hover) > .a-xray-val {
+ opacity: 0;
+ pointer-events: none;
+}
+
 .a-xray-formula {
  display: inline-block;
  position: relative;
@@ -2306,6 +2320,8 @@ tr[data-row='0'] .a-cell.is-frozen-row {
  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
  font-size: 11px;
  font-weight: 600;
+ line-height: inherit;
+ vertical-align: middle;
  color: var(--text);
  text-align: left;
 }
@@ -2330,9 +2346,9 @@ tr[data-row='0'] .a-cell.is-frozen-row {
  font-weight: 700;
  font-variant-numeric: tabular-nums;
  font-family: inherit;
- background: rgba(7, 13, 25, 0.94);
+ background: color-mix(in srgb, var(--surface, #0f172a) 95%, transparent);
  border: 1px solid color-mix(in srgb, var(--xray-color, #38bdf8) 58%, rgba(148, 163, 184, 0.35));
- color: #f8fafc;
+ color: var(--text, #f8fafc);
  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
  pointer-events: none;
  width: max-content;

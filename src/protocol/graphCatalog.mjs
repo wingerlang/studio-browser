@@ -1,5 +1,6 @@
 // Bygger den sökbara referenskatalogen för @- och {{-väljaren (respekterar gästbehörighet).
 
+import {parseRangeRef} from '../ark/formula.mjs';
 import {ENTRA_SOURCE_ID, buildEntraCatalogEntries} from '../source/connectors/entraConnector.mjs';
 import {isGuestActor, listBuiltinConstCatalogEntries} from './graphBuiltins.mjs';
 import {formatStableArkRef, formatStableConstRef, formatStableMsgRef, formatStableStreamRef} from './graphRefs.mjs';
@@ -47,23 +48,67 @@ export function buildGraphCatalog(
   for (const sid of doc.sheetOrder || Object.keys(doc.sheets)) {
    const sheet = doc.sheets[sid];
    if (!sheet) continue;
+   const seenSheetEntries = new Set();
    for (const nr of Object.values(sheet.namedRanges || {})) {
     const vis = nr.visibility || 'org';
     if (guest && vis !== 'public-approved') continue;
+    const rangeStr = nr.range || nr.ref || '';
+    const parsedRange = parseRangeRef(rangeStr, sheet.name);
+    const isSingleCell = Boolean(parsedRange && parsedRange.start.key === parsedRange.end.key);
+    const isTable = !isSingleCell;
+    const stableRef = formatStableArkRef({docId, rangeId: nr.id, docTitle: doc.title, rangeName: nr.name});
+    seenSheetEntries.add(
+     `${String(nr.name || '')
+      .trim()
+      .toLowerCase()}|${String(rangeStr).trim().toUpperCase()}`
+    );
     outRanges.push({
      kind: 'ark-range',
+     sourceKind: 'named-range',
+     isSingleCell,
+     isTable,
      docId,
      docTitle: doc.title || 'Ark',
      sheetId: sid,
      sheetName: sheet.name,
      rangeId: nr.id,
      rangeName: nr.name,
-     range: nr.range,
+     range: rangeStr,
      visibility: vis,
      label: `Ark@${doc.title || docId}@${nr.name}`,
-     insertText: formatStableArkRef({docId, rangeId: nr.id, docTitle: doc.title, rangeName: nr.name}),
-     countSnippet: `{{count(${formatStableArkRef({docId, rangeId: nr.id, docTitle: doc.title, rangeName: nr.name})})}}`,
-     detail: `${sheet.name} (${nr.range})`
+     searchAliases: `${nr.name} ${doc.title || docId}`,
+     insertText: stableRef,
+     countSnippet: `{{count(${stableRef})}}`,
+     detail: `${isSingleCell ? 'Fält' : 'Område'} · ${sheet.name} (${rangeStr})`
+    });
+   }
+   for (const tbl of Object.values(sheet.tables || {})) {
+    const vis = tbl.visibility || 'org';
+    if (guest && vis !== 'public-approved') continue;
+    const tblName = tbl.name || tbl.id || 'Tabell';
+    const rangeStr = tbl.range || '';
+    const dedupKey = `${String(tblName).trim().toLowerCase()}|${String(rangeStr).trim().toUpperCase()}`;
+    if (seenSheetEntries.has(dedupKey)) continue;
+    const stableRef = formatStableArkRef({docId, rangeId: tbl.id, docTitle: doc.title, rangeName: tblName});
+    outRanges.push({
+     kind: 'ark-range',
+     sourceKind: 'table',
+     isSingleCell: false,
+     isTable: true,
+     docId,
+     docTitle: doc.title || 'Ark',
+     sheetId: sid,
+     sheetName: sheet.name,
+     tableId: tbl.id,
+     rangeId: tbl.id,
+     rangeName: tblName,
+     range: rangeStr,
+     visibility: vis,
+     label: `Ark@${doc.title || docId}@${tblName}`,
+     searchAliases: `${tblName} ${doc.title || docId}`,
+     insertText: stableRef,
+     countSnippet: `{{count(${stableRef})}}`,
+     detail: `Tabell · ${sheet.name} (${rangeStr})`
     });
    }
   }

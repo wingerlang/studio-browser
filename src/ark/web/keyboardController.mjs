@@ -46,8 +46,10 @@ export function handleHostKeyUp(host, e) {
   host._heldArrowKeys.delete(e.key);
  }
  if (isAltKey(e)) {
-  const wasCleanTap = Boolean(host._altTapClean);
+  const heldMs = host._altDownAt ? Date.now() - host._altDownAt : 0;
+  const wasCleanTap = Boolean(host._altTapClean) && heldMs < 350 && !e.ctrlKey && !e.metaKey && !e.shiftKey;
   host._altTapClean = false;
+  host._altDownAt = 0;
   const composed = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
   const inside = composed.includes(host) || host.root?.contains?.(host.root.activeElement);
   if (inside || host.xrayAltHeld || wasCleanTap) e.preventDefault();
@@ -223,16 +225,24 @@ function handleEscapeKey(host, e) {
 export function handleHostKeyDown(host, e) {
  if (!host.doc || isEventInsideSuiteModal(e)) return;
  if (isAltKey(e)) {
+  if (e.repeat) {
+   host._altTapClean = false;
+   if (canTriggerArkAlt(host, e) || host.xrayAltHeld) e.preventDefault();
+   return;
+  }
+  if (host.isEditingFocusedElement?.()) {
+   host._altTapClean = false;
+   return;
+  }
   if (!e.ctrlKey && !e.metaKey && !e.shiftKey && canTriggerArkAlt(host, e)) {
    e.preventDefault();
-   if (!e.repeat) {
-    host._altTapClean = !host.isEditingFocusedElement?.();
-    if (!host.xrayAltHeld) {
-     host.xrayAltHeld = true;
-     host.syncTableSelectionUi?.();
-     host.syncCalcAutoRevealDom?.();
-     host.renderXrayOverlay();
-    }
+   host._altDownAt = Date.now();
+   host._altTapClean = true;
+   if (!host.xrayAltHeld) {
+    host.xrayAltHeld = true;
+    host.syncTableSelectionUi?.();
+    host.syncCalcAutoRevealDom?.();
+    host.renderXrayOverlay();
    }
   }
   return;

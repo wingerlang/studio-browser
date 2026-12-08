@@ -352,3 +352,37 @@
 .msg-shell[data-theme-mode='light'] .msg-iframe {
  background: #ffffff;
 }
+.msg-compose-panel {
+ display: flex;
+ flex-direction: column;
+ gap: 8px;
+ padding: 12px 16px;
+ border-bottom: 1px solid var(--c-border, rgba(148, 163, 184, 0.18));
+ background: var(--c-surface, rgba(15, 23, 42, 0.8));
+}
+.msg-compose-panel[hidden] {
+ display: none;
+}
+.msg-compose-input,
+.msg-compose-textarea {
+ width: 100%;
+ box-sizing: border-box;
+ border: 1px solid var(--c-border, rgba(148, 163, 184, 0.25));
+ background: rgba(15, 23, 42, 0.55);
+ color: inherit;
+ border-radius: 6px;
+ padding: 7px 10px;
+ font: inherit;
+ font-size: 13px;
+}
+.msg-action-btn.is-primary {
+ border-color: var(--c-accent, #38bdf8);
+ background: color-mix(in srgb, var(--c-accent, #38bdf8) 20%, transparent);
+}
+:host([data-theme-mode='light']) .msg-compose-input,
+.msg-shell[data-theme-mode='light'] .msg-compose-input,
+:host([data-theme-mode='light']) .msg-compose-textarea,
+.msg-shell[data-theme-mode='light'] .msg-compose-textarea {
+ background: #ffffff;
+ color: #0f172a;
+}

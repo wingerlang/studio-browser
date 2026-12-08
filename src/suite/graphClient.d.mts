@@ -12,13 +12,14 @@ export declare function buildRoomLinkEntries(rooms?: any[], liveDocs?: any[]): a
  * Skapar en lokal/in-memory Graph-provider driven direkt av `protocol/graph.mjs`.
  * Fungerar helt i webbläsaren utan server-databas.
  */
-export declare function createLocalGraphProvider({ users, rooms, constants, streams, media, getDocs, actor }?: {
+export declare function createLocalGraphProvider({ users, rooms, constants, streams, media, extraRanges, getDocs, actor }?: {
     actor?: {
         id: string;
         role: string;
         via: string;
     } | undefined;
     constants?: never[] | undefined;
+    extraRanges?: never[] | undefined;
     getDocs?: null | undefined;
     media?: never[] | undefined;
     rooms?: never[] | undefined;
@@ -55,21 +56,6 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             formulaToken: string;
             detail: string;
         })[];
-        ranges: {
-            kind: string;
-            docId: any;
-            docTitle: any;
-            sheetId: any;
-            sheetName: any;
-            rangeId: any;
-            rangeName: any;
-            range: any;
-            visibility: any;
-            label: string;
-            insertText: string;
-            countSnippet: string;
-            detail: string;
-        }[];
         entra: ({
             kind: string;
             id: any;
@@ -159,6 +145,45 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             detail: string;
         })[];
         messages: any[];
+        ranges: ({
+            kind: string;
+            sourceKind: string;
+            isSingleCell: boolean;
+            isTable: boolean;
+            docId: any;
+            docTitle: any;
+            sheetId: any;
+            sheetName: any;
+            rangeId: any;
+            rangeName: any;
+            range: any;
+            visibility: any;
+            label: string;
+            searchAliases: string;
+            insertText: string;
+            countSnippet: string;
+            detail: string;
+            tableId?: undefined;
+        } | {
+            kind: string;
+            sourceKind: string;
+            isSingleCell: boolean;
+            isTable: boolean;
+            docId: any;
+            docTitle: any;
+            sheetId: any;
+            sheetName: any;
+            tableId: any;
+            rangeId: any;
+            rangeName: any;
+            range: any;
+            visibility: any;
+            label: string;
+            searchAliases: string;
+            insertText: string;
+            countSnippet: string;
+            detail: string;
+        })[];
         links: any[];
         media: {
             kind: string;
@@ -263,21 +288,6 @@ export declare function createMockGraphProvider(overrides?: {}): {
             formulaToken: string;
             detail: string;
         })[];
-        ranges: {
-            kind: string;
-            docId: any;
-            docTitle: any;
-            sheetId: any;
-            sheetName: any;
-            rangeId: any;
-            rangeName: any;
-            range: any;
-            visibility: any;
-            label: string;
-            insertText: string;
-            countSnippet: string;
-            detail: string;
-        }[];
         entra: ({
             kind: string;
             id: any;
@@ -367,6 +377,45 @@ export declare function createMockGraphProvider(overrides?: {}): {
             detail: string;
         })[];
         messages: any[];
+        ranges: ({
+            kind: string;
+            sourceKind: string;
+            isSingleCell: boolean;
+            isTable: boolean;
+            docId: any;
+            docTitle: any;
+            sheetId: any;
+            sheetName: any;
+            rangeId: any;
+            rangeName: any;
+            range: any;
+            visibility: any;
+            label: string;
+            searchAliases: string;
+            insertText: string;
+            countSnippet: string;
+            detail: string;
+            tableId?: undefined;
+        } | {
+            kind: string;
+            sourceKind: string;
+            isSingleCell: boolean;
+            isTable: boolean;
+            docId: any;
+            docTitle: any;
+            sheetId: any;
+            sheetName: any;
+            tableId: any;
+            rangeId: any;
+            rangeName: any;
+            range: any;
+            visibility: any;
+            label: string;
+            searchAliases: string;
+            insertText: string;
+            countSnippet: string;
+            detail: string;
+        })[];
         links: any[];
         media: {
             kind: string;

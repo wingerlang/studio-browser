@@ -1,7 +1,7 @@
 // Referens- och Ark-områdesupplösare med cykelskydd och gästprojektion för Concept Graph.
 
 import {cellKey, colIndexToLabel, evaluateWorkbook, parseRangeRef} from '../ark/formula.mjs';
-import {GRAPH_BLOCKED_LABEL, buildDocLookup, normalizeColName} from './graphBuiltins.mjs';
+import {GRAPH_BLOCKED_LABEL, buildDocLookup, isGuestActor, normalizeColName} from './graphBuiltins.mjs';
 import {
  checkArkGuestAccess,
  findConstantInCtx,
@@ -79,9 +79,85 @@ export function createGraphFormulaResolverCore(ctx = {}) {
   if (ref.kind === 'pulse' || ref.kind === 'board') return resolveSuiteDocRef(ref, activeCtx, docsById, docsList);
 
   const rec = resolveArkDocument(ref, docsById, docsList);
-  if (!rec) return {ok: false, error: '#REF!'};
-  const arkState = rec.state || rec;
-  if (!arkState?.sheets) return {ok: false, error: '#REF!'};
+  const arkState = rec?.state || rec;
+  if (!rec || !arkState?.sheets) {
+   const extraList = Array.isArray(activeCtx.extraRanges) ? activeCtx.extraRanges : Array.isArray(ctx.extraRanges) ? ctx.extraRanges : [];
+   if (ref.kind === 'ark-range' && extraList.length > 0) {
+    const docNeedle = String(ref.docName || ref.docId || '')
+     .trim()
+     .toLowerCase();
+    const rNeedle = String(ref.rangeName || '')
+     .trim()
+     .toLowerCase();
+    const hit =
+     extraList.find(e => {
+      if (!e) return false;
+      const docOk =
+       (ref.docId && e.docId === ref.docId) ||
+       (docNeedle &&
+        String(e.docTitle || '')
+         .trim()
+         .toLowerCase() === docNeedle);
+      if (!docOk) return false;
+      return (
+       (ref.rangeId && e.rangeId === ref.rangeId) ||
+       (rNeedle &&
+        String(e.rangeName || '')
+         .trim()
+         .toLowerCase() === rNeedle)
+      );
+     }) ||
+     (rNeedle
+      ? extraList.find(
+         e =>
+          e &&
+          String(e.rangeName || '')
+           .trim()
+           .toLowerCase() === rNeedle
+        )
+      : null);
+    if (hit) {
+     if (activeCtx.actor && isGuestActor(activeCtx.actor) && (hit.visibility || 'org') !== 'public-approved') {
+      return {ok: false, blocked: true, error: '#AUTH!', display: GRAPH_BLOCKED_LABEL};
+     }
+     if (hit.isSingleCell) {
+      return {
+       ok: true,
+       docId: hit.docId || '',
+       rangeId: hit.rangeId || '',
+       value: hit.value ?? hit.display ?? '',
+       display: String(hit.display ?? hit.value ?? '')
+      };
+     }
+     const headers = Array.isArray(hit.headers) ? hit.headers.map(h => String(h ?? '')) : [];
+     const rows = Array.isArray(hit.rows) ? hit.rows.map(r => (Array.isArray(r) ? r.map(v => v ?? '') : [])) : [];
+     const flatValues = rows.flat();
+     const objects = rows.map(row => {
+      const obj = {};
+      headers.forEach((h, idx) => {
+       const colHdr = normalizeColName(h);
+       if (colHdr) obj[colHdr] = row[idx] ?? '';
+      });
+      return obj;
+     });
+     return {
+      ok: true,
+      __table: true,
+      __range: true,
+      docId: hit.docId || '',
+      rangeId: hit.rangeId || '',
+      rows: rows.length,
+      cols: headers.length,
+      headers,
+      tableRows: rows,
+      objects,
+      matrix: rows,
+      values: flatValues
+     };
+    }
+   }
+   return {ok: false, error: '#REF!'};
+  }
   const docId = rec.id || arkState.id || '';
 
   let sid = arkState.activeSheetId || arkState.sheetOrder?.[0];

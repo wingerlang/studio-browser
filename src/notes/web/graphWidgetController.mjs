@@ -246,8 +246,107 @@ export async function uploadNotesWorkspaceImage(el, file) {
  }
 }
 
+export function syncLiveTableBlock(el, pageId, blockId, {silent = false} = {}) {
+ const page = el.doc?.pages?.[pageId];
+ const blk = page?.blocks?.find(b => b.id === blockId);
+ const refToken = blk?.liveRef?.refToken;
+ if (!page || !blk || !refToken || !canEditNotes(el.doc, el.me, page)) return Promise.resolve(false);
+ return evalGraphExpression(refToken, {
+  server: el.server,
+  getHeaders: () => el.graphHeaders(),
+  queryDocs: queryLiveSpaceDocs(el)
+ })
+  .then(res => {
+   const tbl = res?.rawResult?.__table ? res.rawResult : null;
+   if (!tbl) {
+    if (!silent) el.showToast('Kunde inte hämta tabell från källan.');
+    return false;
+   }
+   const nextHeaders = (tbl.headers || []).map(safeCell);
+   const nextRows = (tbl.tableRows || []).map(r => (Array.isArray(r) ? r.map(safeCell) : []));
+   const same =
+    JSON.stringify(nextHeaders) === JSON.stringify((blk.headers || []).map(safeCell)) &&
+    JSON.stringify(nextRows) === JSON.stringify((blk.rows || []).map(r => (Array.isArray(r) ? r.map(safeCell) : [])));
+   if (!same) {
+    el.sendOp({
+     type: 'block:update',
+     pageId,
+     blockId,
+     kind: 'table',
+     headers: nextHeaders.length ? nextHeaders : blk.headers,
+     rows: nextRows
+    });
+    el.render();
+   }
+   if (!silent) el.showToast(`Synkade ${nextRows.length} rader ✓`);
+   return true;
+  })
+  .catch(() => {
+   if (!silent) el.showToast('Kunde inte synka tabellen.');
+   return false;
+  });
+}
+
+export async function insertLiveTableFromCatalogItem(el, pageId, blockId, item, {replaceEmpty = true} = {}) {
+ const page = el.doc?.pages?.[pageId];
+ if (!page || !item || !canEditNotes(el.doc, el.me, page)) return false;
+ let headers = Array.isArray(item.headers) ? item.headers.map(safeCell) : [];
+ let rows = Array.isArray(item.rows) ? item.rows.map(r => (Array.isArray(r) ? r.map(safeCell) : [])) : [];
+ const refToken = String(item.insertText || '').trim();
+
+ if ((!headers.length || !rows.length) && refToken) {
+  const res = await evalGraphExpression(refToken, {
+   server: el.server,
+   getHeaders: () => el.graphHeaders(),
+   queryDocs: queryLiveSpaceDocs(el)
+  }).catch(() => null);
+  if (res?.rawResult?.__table) {
+   headers = (res.rawResult.headers || []).map(safeCell);
+   rows = (res.rawResult.tableRows || []).map(r => (Array.isArray(r) ? r.map(safeCell) : []));
+  } else if (res?.ok && res.matched) {
+   headers = [safeCell(item.rangeName || item.label || 'Värde')];
+   rows = [[safeCell(res.display ?? res.value ?? '')]];
+  }
+ }
+ if (!headers.length) headers = ['Kolumn 1', 'Kolumn 2'];
+ if (!rows.length) rows = [headers.map(() => '')];
+
+ const isStream = item.kind === 'stream';
+ const liveRef = {
+  sourceTool: isStream ? 'stream' : 'ark',
+  sourceRoomId: safeCell(item.docId || item.streamId || item.id),
+  sourceTitle: [safeCell(item.docTitle || item.title), safeCell(item.rangeName || item.slug)].filter(Boolean).join(' · ') || safeCell(item.label),
+  rangeId: safeCell(item.rangeId || ''),
+  rangeName: safeCell(item.rangeName || item.title || ''),
+  refToken
+ };
+
+ const curBlk = page.blocks?.find(b => b.id === blockId);
+ const isFreshEmptyTbl = curBlk?.kind === 'table' && !curBlk.liveRef && (curBlk.rows || []).every(r => Array.isArray(r) && r.every(c => !safeCell(c).trim()));
+ const isEmptyText = curBlk && (curBlk.kind === 'paragraph' || curBlk.kind === 'heading') && !safeCell(curBlk.text).trim();
+
+ el._tablePickerBlockId = null;
+ if (replaceEmpty && curBlk && (isEmptyText || isFreshEmptyTbl)) {
+  el.sendOp({type: 'block:update', pageId, blockId: curBlk.id, kind: 'table', headers, rows, liveRef});
+  el.render();
+ } else {
+  const newId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  const idx = page.blocks ? page.blocks.findIndex(b => b.id === blockId) : -1;
+  el.sendOp({type: 'block:add', pageId, id: newId, kind: 'table', headers, rows, liveRef, index: idx >= 0 ? idx + 1 : undefined});
+ }
+ el.showToast(`Live-tabell infogad (${liveRef.sourceTitle || 'Källa'}) ✓`);
+ return true;
+}
+
 export function onNotesLiveSourceUpdated(el) {
  if (!el.doc) return;
+ for (const page of Object.values(el.doc.pages || {})) {
+  for (const blk of page?.blocks || []) {
+   if (blk?.kind === 'table' && blk.liveRef?.refToken) {
+    void syncLiveTableBlock(el, page.id, blk.id, {silent: true});
+   }
+  }
+ }
  const staleTokens = [];
  for (const key of el.graphResolved.keys()) {
   if (key.includes('ref:ark:') || key.startsWith('{{')) {

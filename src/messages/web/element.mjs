@@ -19,6 +19,7 @@ export class EmergensMessagesElement extends ConceptToolElement {
   this._activeTab = 'inbox';
   this._query = '';
   this._audienceView = false;
+  this._composeMode = null;
   this._selectedThreadId = null;
   this._allowExternalImagesByMsg = new Set();
   this._rawHtmlProvider = null;
@@ -273,6 +274,46 @@ export class EmergensMessagesElement extends ConceptToolElement {
   }
  }
 
+ _submitCompose({mode, to = '', subject = '', body = ''} = {}) {
+  const cleanBody = String(body || '').trim();
+  const cleanTo = String(to || '').trim();
+  const cleanSubject = String(subject || '').trim();
+  if (!cleanBody || this._audienceView) return;
+  const kind = mode === 'mail' ? 'mail' : 'chat';
+  const ev = new CustomEvent(`messages:compose-${kind}`, {
+   detail: {mode: kind, to: cleanTo, subject: cleanSubject, body: cleanBody},
+   bubbles: true,
+   composed: true,
+   cancelable: true
+  });
+  this.dispatchEvent(ev);
+  this._composeMode = null;
+  if (ev.defaultPrevented) {
+   this.render();
+   return;
+  }
+  const now = Date.now();
+  const id = `msg_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const msgSubject = kind === 'mail' ? cleanSubject || '(Inget ämne)' : cleanTo ? `Chatt med ${cleanTo}` : 'Kontorschatt';
+  void this._dispatchOp({
+   type: 'msg:upsert',
+   message: {
+    id,
+    channel: kind,
+    direction: 'outbound',
+    visibilityPartition: kind === 'mail' ? 'private' : 'office',
+    visibility: kind === 'mail' ? 'private' : 'org',
+    subject: msgSubject,
+    preview: cleanBody.slice(0, 140),
+    bodyText: cleanBody,
+    from: {name: this._actor?.name || 'Jag', email: this._actor?.email || '', principalId: this._actor?.id || ''},
+    to: cleanTo ? [{name: cleanTo, email: cleanTo}] : [],
+    occurredAt: now
+   }
+  });
+  this.announceLive(kind === 'mail' ? 'Mejl skickat.' : 'Chattmeddelande skickat.');
+ }
+
  render() {
   if (!this.root || typeof globalThis.document === 'undefined') return;
   const tab = MESSAGE_TABS.find(t => t.id === this._activeTab) || MESSAGE_TABS[0];
@@ -291,6 +332,7 @@ export class EmergensMessagesElement extends ConceptToolElement {
     activeTab: this._activeTab,
     query: this._query,
     audienceView: this._audienceView,
+    composeMode: this._audienceView ? null : this._composeMode,
     selectedThreadId: this._selectedThreadId,
     allowExternalImagesByMsg: this._allowExternalImagesByMsg,
     threads: res.threads,
@@ -310,6 +352,11 @@ export class EmergensMessagesElement extends ConceptToolElement {
      this.render();
     },
     onToggleAudienceView: () => this.setAudienceView(!this._audienceView),
+    onOpenCompose: mode => {
+     this._composeMode = this._composeMode === mode ? null : mode;
+     this.render();
+    },
+    onSubmitCompose: payload => this._submitCompose(payload),
     onSelectThread: tid => {
      if (this._selectedThreadId !== tid) this._allowExternalImagesByMsg.clear();
      this._selectedThreadId = tid;

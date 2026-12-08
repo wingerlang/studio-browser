@@ -15,6 +15,7 @@ export declare class EmergensNotes extends ConceptToolElement {
     modalKind: string | null;
     reportTab: string;
     slashBlockId: any;
+    _tablePickerBlockId: any;
     dragBlockId: any;
     pendingTransfer: {
         targetTool: any;
@@ -810,6 +811,8 @@ export declare class EmergensNotes extends ConceptToolElement {
         title: any;
     } | null>;
     onLiveSourceUpdated(): void;
+    syncLiveTableBlock(pageId: any, blockId: any, opts: any): Promise<boolean>;
+    insertLiveTableFromCatalogItem(pageId: any, blockId: any, item: any, opts: any): Promise<boolean>;
     openLiveSourceForBlock(pageId: any, blockId: any): boolean;
     unlinkLiveBlock(pageId: any, blockId: any): boolean;
     refreshDataSource(pageId: any, block: any): Promise<void>;

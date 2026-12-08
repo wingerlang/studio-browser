@@ -139,6 +139,10 @@ export function bindNotesListAndBlockActions(el, s, pageToTransferItems) {
 
  onClick('[data-slash-convert]', btn => {
   el.slashBlockId = null;
+  if (btn.dataset.slashConvert === 'table') {
+   el._tablePickerBlockId = btn.dataset.blkId;
+   el.ensureNotesGraphCatalog?.();
+  }
   el.sendOp({type: 'block:update', pageId: btn.dataset.pageId, blockId: btn.dataset.blkId, kind: btn.dataset.slashConvert, text: ''});
   el.render();
  });
@@ -150,6 +154,10 @@ export function bindNotesListAndBlockActions(el, s, pageToTransferItems) {
  });
  onClick('[data-add-blk]', btn => {
   const id = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  if (btn.dataset.addBlk === 'table') {
+   el._tablePickerBlockId = id;
+   el.ensureNotesGraphCatalog?.();
+  }
   el.sendOp({type: 'block:add', pageId: btn.dataset.pageId, id, kind: btn.dataset.addBlk});
  });
  onClick('[data-del-blk]', btn => el.sendOp({type: 'block:delete', pageId: btn.dataset.pageId, blockId: btn.dataset.delBlk}));

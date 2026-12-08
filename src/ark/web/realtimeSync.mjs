@@ -485,8 +485,14 @@ export async function fetchArkExternalUsages(host) {
   const res = await fetch(`${host.server}/api/graph/where-used?ref=${encodeURIComponent(host.roomId)}`, {headers});
   if (!res.ok) return;
   const data = await res.json();
-  host.externalUsages = Array.isArray(data.usages) ? data.usages : [];
-  if (host.xrayPinned || host.xrayAltHeld) host.renderXrayOverlay();
+  const nextUsages = Array.isArray(data.usages) ? data.usages : [];
+  if (JSON.stringify(nextUsages) !== JSON.stringify(host.externalUsages || [])) {
+   host.externalUsages = nextUsages;
+   if (host.xrayPinned || host.xrayAltHeld) {
+    host._lastXrayDomSig = '';
+    host.renderXrayOverlay();
+   }
+  }
  } catch {
   // Ignorera nätverksfel
  }

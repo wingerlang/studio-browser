@@ -66,6 +66,19 @@ export function findNamedRangeInArk(arkState, ref) {
   for (const nr of Object.values(sheet.namedRanges || {})) {
    ranges.push({sid, sheet, nr});
   }
+  for (const tbl of Object.values(sheet.tables || {})) {
+   ranges.push({
+    sid,
+    sheet,
+    nr: {
+     id: tbl.id,
+     name: tbl.name || tbl.id,
+     range: tbl.range,
+     visibility: tbl.visibility || 'org',
+     isTable: true
+    }
+   });
+  }
  }
  if (ref.rangeId) {
   const byId = ranges.find(x => x.nr.id === ref.rangeId);

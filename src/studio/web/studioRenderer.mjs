@@ -3,6 +3,7 @@
 import {CONCEPT_LIFECYCLE_LABELS, UNBOUND_DRAFT_LABEL, getLifecycleBadge} from '../../core/conceptLifecycle.mjs';
 import {SUITE_SURFACES, SUITE_THEMES, formatTimerMs, getStudioTheme, suiteName, toolFullName, toolShortName} from '../../suite/tokens.mjs';
 import {studioToHtml, studioToMarkdown} from '../report.mjs';
+import {renderStudioLauncherModalNode, renderStudioToolIconNode} from './studioLauncherModal.mjs';
 
 export const TOOL_TEMPLATES = {
  notes: [
@@ -187,10 +188,11 @@ export function renderStudioDockNode(doc, studio, {themeDef, timerActive, saveUi
    leftChildren.push(
     el(doc, 'button', {
      type: 'button',
-     class: 's-tab-badge is-unbound',
+     class: 's-tab-badge is-unbound is-compact',
      'data-bind-active-tab': activeTabMeta.tabId,
-     title: 'Fliken är ett löst utkast — klicka för att fästa på ett Koncept',
-     text: `${UNBOUND_DRAFT_LABEL} · Fäst på Koncept…`
+     'aria-label': 'Fäst på Concept',
+     title: 'Löst utkast — klicka för att fästa på Concept…',
+     text: '📌 Fäst…'
     })
    );
   } else {
@@ -293,6 +295,7 @@ export function renderStudioDockNode(doc, studio, {themeDef, timerActive, saveUi
 }
 
 export function renderStudioTabbarNode(doc, studio, {visiblePanes, slotByTabId, getTabLifecycle}) {
+ const themeMode = getStudioTheme(studio.activeThemeId?.() || studio.doc?.theme || 'space').mode === 'light' ? 'light' : 'dark';
  const tabs = (studio.doc.tabs || []).map(tab => {
   const isVisible = visiblePanes.includes(tab.tabId);
   const slot = slotByTabId.get(tab.tabId);
@@ -301,15 +304,16 @@ export function renderStudioTabbarNode(doc, studio, {visiblePanes, slotByTabId, 
 
   const tabChildren = [
    slot !== undefined ? el(doc, 'span', {class: 's-tab-slot-dot', 'aria-hidden': 'true'}) : null,
-   el(doc, 'span', {class: 's-tab-ico'}, createToolSvgIcon(doc, tab.tool)),
+   el(doc, 'span', {class: 's-tab-ico'}, renderStudioToolIconNode(doc, tab.tool, {themeMode, size: 13})),
    el(doc, 'span', {text: tab.title}),
    badge.unbound
     ? el(doc, 'button', {
        type: 'button',
-       class: 's-tab-badge is-unbound',
+       class: 's-tab-badge is-unbound is-compact',
        'data-bind-tab': tab.tabId,
-       title: 'Löst utkast — klicka för att fästa på Koncept…',
-       text: 'Fäst på Koncept…'
+       'aria-label': 'Fäst på Concept',
+       title: 'Löst utkast — klicka för att fästa på Concept…',
+       text: '📌'
       })
     : el(doc, 'button', {
        type: 'button',
@@ -433,11 +437,11 @@ export function renderStudioModalNode(doc, studio, {theme, surface, getTabLifecy
      type: 'button',
      class: 's-btn primary',
      'data-confirm-bind-tab': tab.tabId,
-     text: 'Fäst på Koncept ✓'
+     text: 'Fäst på Concept ✓'
     })
    ])
   ]);
-  return buildModalShell(doc, '📌 Fäst på Koncept…', 'Stäng', [form]);
+  return buildModalShell(doc, '📌 Fäst på Concept', 'Stäng', [form]);
  }
 
  if (kind === 'settings') {
@@ -503,45 +507,13 @@ export function renderStudioModalNode(doc, studio, {theme, surface, getTabLifecy
  }
 
  if (kind === 'launcher') {
-  const tplList = TOOL_TEMPLATES[studio.launcherTool] || TOOL_TEMPLATES.notes;
-  const grid = el(
-   doc,
-   'div',
-   {class: 's-tool-grid'},
-   Object.entries(TOOL_META).map(([k, m]) => {
-    const card = el(doc, 'button', {type: 'button', class: `s-tool-card ${studio.launcherTool === k ? 'on' : ''}`, 'data-pick-tool': k});
-    card.append(el(doc, 'span', {style: 'font-size:20px'}, createToolSvgIcon(doc, k)), el(doc, 'strong', {text: `Concept | ${m.label}`}));
-    return card;
-   })
-  );
-  return buildModalShell(doc, '+ Ny Studio-flik (Löst utkast)', 'Stäng', [
-   grid,
-   el(doc, 'div', {class: 's-field'}, [
-    el(doc, 'label', {text: 'Flikens namn (valfritt)'}),
-    el(doc, 'input', {id: 's-launch-title', type: 'text', placeholder: 'T.ex. Sprint-planering', value: studio.launcherDraftTitle || ''})
-   ]),
-   el(doc, 'div', {class: 's-field'}, [
-    el(doc, 'label', {text: 'Mall'}),
-    el(
-     doc,
-     'select',
-     {id: 's-launch-tpl'},
-     tplList.map((t, i) => el(doc, 'option', {value: t.id, selected: i === 0, text: t.label}))
-    )
-   ]),
-   el(doc, 'div', {class: 's-field'}, [
-    el(doc, 'label', {text: 'Eller öppna befintligt rums-ID'}),
-    el(doc, 'input', {
-     id: 's-launch-room',
-     type: 'text',
-     placeholder: 'Lämna tomt för att skapa nytt rum',
-     value: studio.launcherDraftRoom || ''
-    })
-   ]),
-   el(doc, 'div', {style: 'display:flex;justify-content:flex-end;gap:8px'}, [
-    el(doc, 'button', {type: 'button', class: 's-btn primary', 'data-confirm-launch': true, text: 'Öppna i Studio'})
-   ])
-  ]);
+  const themeMode = getStudioTheme(theme).mode === 'light' ? 'light' : 'dark';
+  return renderStudioLauncherModalNode(doc, studio, {
+   themeMode,
+   toolTemplates: TOOL_TEMPLATES,
+   toolMeta: TOOL_META,
+   buildModalShell
+  });
  }
 
  if (kind === 'watermark') {
@@ -598,7 +570,7 @@ export function renderStudioModalNode(doc, studio, {theme, surface, getTabLifecy
  if (kind === 'report') {
   const docs = studio.collectPaneDocs();
   const content = studio.reportTab === 'md' ? studioToMarkdown(studio.doc, docs) : studioToHtml(studio.doc, docs);
-  return buildModalShell(doc, '📄 Samlad Studio-rapport', 'Stäng', [
+  return buildModalShell(doc, '📄 Samlad Space-rapport', 'Stäng', [
    el(doc, 'div', {style: 'display:flex;gap:6px'}, [
     el(doc, 'button', {type: 'button', class: `s-btn ${studio.reportTab === 'html' ? 'on' : ''}`, 'data-rep-tab': 'html', text: 'HTML'}),
     el(doc, 'button', {type: 'button', class: `s-btn ${studio.reportTab === 'md' ? 'on' : ''}`, 'data-rep-tab': 'md', text: 'Markdown'})

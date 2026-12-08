@@ -33,6 +33,12 @@ export declare function uploadNotesWorkspaceImage(el: any, file: any): Promise<{
     url: any;
     title: any;
 } | null>;
+export declare function syncLiveTableBlock(el: any, pageId: any, blockId: any, { silent }?: {
+    silent?: boolean | undefined;
+}): Promise<boolean>;
+export declare function insertLiveTableFromCatalogItem(el: any, pageId: any, blockId: any, item: any, { replaceEmpty }?: {
+    replaceEmpty?: boolean | undefined;
+}): Promise<boolean>;
 export declare function onNotesLiveSourceUpdated(el: any): void;
 export declare function openLiveSourceForBlock(el: any, pageId: any, blockId: any): boolean;
 export declare function unlinkLiveBlock(el: any, pageId: any, blockId: any): boolean;

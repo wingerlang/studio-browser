@@ -2,6 +2,7 @@
 // live Space-källor (`studio-query-sources`) och automatisk lokal/mock-fallback.
 
 import {buildGraphCatalog, evaluateGraphExpression, resolveGraphText} from '../protocol/graph.mjs';
+import {formatStableArkRef} from '../protocol/graphRefs.mjs';
 import {ENTRA_SOURCE_ID, buildEntraDeltaOps, createEntraSourceState} from '../source/connectors/entraConnector.mjs';
 import {buildSampleCatalogEntries} from '../source/connectors/sampleConnector.mjs';
 import {applySourceOp} from '../source/model.mjs';
@@ -93,6 +94,7 @@ export function createLocalGraphProvider({
  constants = [],
  streams = [],
  media = [],
+ extraRanges = [],
  getDocs = null,
  actor = {id: 'local', role: 'member', via: 'host'}
 } = {}) {
@@ -137,8 +139,31 @@ export function createLocalGraphProvider({
   getCatalog({queryDocs = []} = {}) {
    const records = resolveRecords(queryDocs);
    const base = buildGraphCatalog(records, constants, {actor, entraDoc, streams});
+   const guest = Boolean(actor && (actor.isGuest || actor.role === 'guest'));
+   const mergedRanges = [...(base.ranges || [])];
+   const seenRangeKeys = new Set(mergedRanges.map(r => `${r.docId}:${r.rangeId || r.label}`));
+   for (const rawEr of Array.isArray(extraRanges) ? extraRanges : []) {
+    if (!rawEr || typeof rawEr !== 'object') continue;
+    if (guest && (rawEr.visibility || 'org') !== 'public-approved') continue;
+    const key = `${rawEr.docId || ''}:${rawEr.rangeId || rawEr.label || ''}`;
+    if (seenRangeKeys.has(key)) continue;
+    seenRangeKeys.add(key);
+    mergedRanges.push({
+     ...rawEr,
+     kind: 'ark-range',
+     insertText:
+      rawEr.insertText ||
+      formatStableArkRef({
+       docId: rawEr.docId || '',
+       rangeId: rawEr.rangeId || '',
+       docTitle: rawEr.docTitle || 'Ark',
+       rangeName: rawEr.rangeName || 'område'
+      })
+    });
+   }
    return {
     ...base,
+    ranges: mergedRanges,
     links: buildRoomLinkEntries(rooms, queryDocs),
     media: mediaEntries
    };
@@ -152,6 +177,7 @@ export function createLocalGraphProvider({
     docsList: records,
     constants,
     streams,
+    extraRanges,
     actor,
     entraDoc
    });
@@ -162,6 +188,7 @@ export function createLocalGraphProvider({
     docsList: records,
     constants,
     streams,
+    extraRanges,
     actor,
     entraDoc
    });

@@ -40,6 +40,7 @@ export declare class EmergensMessagesElement extends ConceptToolElement {
     _activeTab: string;
     _query: string;
     _audienceView: boolean;
+    _composeMode: any;
     _selectedThreadId: any;
     _allowExternalImagesByMsg: Set<any>;
     _rawHtmlProvider: any;
@@ -75,5 +76,10 @@ export declare class EmergensMessagesElement extends ConceptToolElement {
     _connect(room: any): void;
     _dispatchOp(op: any): Promise<void>;
     _handleAction(action: any, msg: any, thread?: null): void;
+    _submitCompose({ mode, to, subject, body }?: {
+        body?: string | undefined;
+        subject?: string | undefined;
+        to?: string | undefined;
+    }): void;
     render(): void;
 }

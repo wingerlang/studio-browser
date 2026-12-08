@@ -59,11 +59,13 @@ import {
  getNotesRoomContextValue,
  getNotesRoomTimerValue,
  handleNotesWidgetAction,
+ insertLiveTableFromCatalogItem,
  onNotesLiveSourceUpdated,
  openLiveSourceForBlock,
  refreshNotesDataSource,
  renderRichNotesHtmlForElement,
  resolveNotesGraphTokensAsync,
+ syncLiveTableBlock,
  unlinkLiveBlock,
  updateNotesOnlineChips,
  uploadNotesWorkspaceImage
@@ -94,6 +96,7 @@ export class EmergensNotes extends ConceptToolElement {
   this.modalKind = null;
   this.reportTab = 'html';
   this.slashBlockId = null;
+  this._tablePickerBlockId = null;
   this.dragBlockId = null;
   this.pendingTransfer = null;
   /** @type {'saved' | 'dirty' | 'saving'} */
@@ -640,6 +643,12 @@ export class EmergensNotes extends ConceptToolElement {
  }
  onLiveSourceUpdated() {
   return onNotesLiveSourceUpdated(this);
+ }
+ syncLiveTableBlock(pageId, blockId, opts) {
+  return syncLiveTableBlock(this, pageId, blockId, opts);
+ }
+ insertLiveTableFromCatalogItem(pageId, blockId, item, opts) {
+  return insertLiveTableFromCatalogItem(this, pageId, blockId, item, opts);
  }
  openLiveSourceForBlock(pageId, blockId) {
   return openLiveSourceForBlock(this, pageId, blockId);

@@ -48,6 +48,7 @@ export function cycleXrayLens(host) {
 }
 
 function clearXrayDom(host) {
+ host._lastXrayDomSig = '';
  for (const td of host.shell.querySelectorAll(
   '.a-cell[data-xray-role], .a-cell[data-xray-provenance], .a-cell[data-xray-sens-dir], .a-cell[data-xray-dead], .a-cell.is-xray-formula-cell'
  )) {
@@ -74,6 +75,15 @@ function clearXrayDom(host) {
 export function renderXrayOverlay(host) {
  if (!host.shell) return;
  const active = Boolean(host.xrayPinned || host.xrayAltHeld);
+ const curLens = XRAY_LENSES.includes(host.xrayLens) ? host.xrayLens : 'lineage';
+ const sheet = host.activeSheet();
+ const curActiveKey = host.activeCell ? cellKey(host.activeCell.col, host.activeCell.row) : '';
+ const sig = active
+  ? `${active}|${sheet?.id || ''}|${curLens}|${curActiveKey}|${host.editingKey || ''}|${(host.externalUsages || []).length}|${host.doc?.updatedAt || ''}|${Object.keys(sheet?.cells || {}).length}|${host.xraySensitivityTarget || ''}`
+  : '';
+ if (active && sheet && host._lastXrayDomSig === sig && host.shell.classList.contains('is-xray')) {
+  return;
+ }
  host.shell.classList.toggle('is-xray', active);
  const badgeBtn = host.shell.querySelector('[data-action="toggle-xray"]');
  if (badgeBtn) {
@@ -82,13 +92,13 @@ export function renderXrayOverlay(host) {
  }
 
  const svg = clearXrayDom(host);
- const curLens = XRAY_LENSES.includes(host.xrayLens) ? host.xrayLens : 'lineage';
  host.shell.dataset.xrayLens = curLens;
- const sheet = host.activeSheet();
  if (!active || !sheet) {
   host._lastXrayAnalysis = null;
+  host._lastXrayDomSig = '';
   return;
  }
+ host._lastXrayDomSig = sig;
  void host.fetchExternalUsages();
 
  const evalCells = host.evaluatedSheet(sheet.id).cells || {};

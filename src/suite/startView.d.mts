@@ -165,44 +165,41 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                 target: number;
                 unit: string;
                 raw: string;
-                mode?: undefined;
-                op?: undefined;
                 dimension?: undefined;
                 by?: undefined;
-                field?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
+                mode?: undefined;
+                field?: undefined;
+                op?: undefined;
             } | {
-                target?: undefined;
-                unit?: undefined;
                 kind: string;
                 mode: string;
                 field: null;
                 raw: string;
-                op?: undefined;
                 dimension?: undefined;
                 by?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
+                op?: undefined;
+            } | {
                 kind: string;
                 mode: string;
                 field: string;
                 raw: string;
-                op?: undefined;
                 dimension?: undefined;
                 by?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
-                mode?: undefined;
+                op?: undefined;
+            } | {
                 kind: string;
                 op: any;
                 field: string;
@@ -212,37 +209,36 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
-                op?: undefined;
+            } | {
                 kind: string;
                 dimension: string;
                 raw: string;
                 by?: undefined;
-                field?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
+                field?: undefined;
                 op?: undefined;
+            } | {
                 dimension?: undefined;
                 kind: string;
                 by: string;
                 raw: string;
-                field?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
+                field?: undefined;
                 op?: undefined;
+            } | {
                 dimension?: undefined;
                 by?: undefined;
                 kind: string;
@@ -251,45 +247,49 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                 raw: string;
                 limit?: undefined;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
                 op?: undefined;
+            } | {
                 dimension?: undefined;
                 by?: undefined;
-                field?: undefined;
                 direction?: undefined;
                 kind: string;
                 limit: number;
                 raw: string;
                 view?: undefined;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
+                field?: undefined;
                 op?: undefined;
+            } | {
                 dimension?: undefined;
                 by?: undefined;
-                field?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 kind: string;
                 view: any;
                 raw: string;
-            } | {
                 target?: undefined;
                 unit?: undefined;
                 mode?: undefined;
+                field?: undefined;
                 op?: undefined;
+            } | {
                 dimension?: undefined;
                 by?: undefined;
-                field?: undefined;
                 direction?: undefined;
                 limit?: undefined;
                 view?: undefined;
                 kind: string;
                 raw: string;
+                target?: undefined;
+                unit?: undefined;
+                mode?: undefined;
+                field?: undefined;
+                op?: undefined;
             })[];
             rule: null;
         };
@@ -348,44 +348,41 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -395,37 +392,36 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -434,45 +430,49 @@ export declare function buildStartViewModel({ query, activeChips, sortBy, preset
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -607,44 +607,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -654,37 +651,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -693,45 +689,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -790,44 +790,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -837,37 +834,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -876,45 +872,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -1041,44 +1041,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -1088,37 +1085,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -1127,45 +1123,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -1224,44 +1224,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -1271,37 +1268,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -1310,45 +1306,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -1475,44 +1475,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -1522,37 +1519,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -1561,45 +1557,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -1658,44 +1658,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -1705,37 +1702,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -1744,45 +1740,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -1909,44 +1909,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -1956,37 +1953,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -1995,45 +1991,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -2092,44 +2092,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -2139,37 +2136,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -2178,45 +2174,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -2345,44 +2345,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -2392,37 +2389,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -2431,45 +2427,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -2528,44 +2528,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -2575,37 +2572,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -2614,45 +2610,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -2779,44 +2779,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -2826,37 +2823,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -2865,45 +2861,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -2962,44 +2962,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -3009,37 +3006,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -3048,45 +3044,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };
@@ -3213,44 +3213,41 @@ export declare function createStartViewController(options?: {}): {
                     target: number;
                     unit: string;
                     raw: string;
-                    mode?: undefined;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 } | {
-                    target?: undefined;
-                    unit?: undefined;
                     kind: string;
                     mode: string;
                     field: null;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     mode: string;
                     field: string;
                     raw: string;
-                    op?: undefined;
                     dimension?: undefined;
                     by?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
-                    mode?: undefined;
+                    op?: undefined;
+                } | {
                     kind: string;
                     op: any;
                     field: string;
@@ -3260,37 +3257,36 @@ export declare function createStartViewController(options?: {}): {
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
-                    op?: undefined;
+                } | {
                     kind: string;
                     dimension: string;
                     raw: string;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     kind: string;
                     by: string;
                     raw: string;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
                     kind: string;
@@ -3299,45 +3295,49 @@ export declare function createStartViewController(options?: {}): {
                     raw: string;
                     limit?: undefined;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     kind: string;
                     limit: number;
                     raw: string;
                     view?: undefined;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     kind: string;
                     view: any;
                     raw: string;
-                } | {
                     target?: undefined;
                     unit?: undefined;
                     mode?: undefined;
+                    field?: undefined;
                     op?: undefined;
+                } | {
                     dimension?: undefined;
                     by?: undefined;
-                    field?: undefined;
                     direction?: undefined;
                     limit?: undefined;
                     view?: undefined;
                     kind: string;
                     raw: string;
+                    target?: undefined;
+                    unit?: undefined;
+                    mode?: undefined;
+                    field?: undefined;
+                    op?: undefined;
                 })[];
                 rule: null;
             };
@@ -3396,44 +3396,41 @@ export declare function createStartViewController(options?: {}): {
                         target: number;
                         unit: string;
                         raw: string;
-                        mode?: undefined;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     } | {
-                        target?: undefined;
-                        unit?: undefined;
                         kind: string;
                         mode: string;
                         field: null;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         mode: string;
                         field: string;
                         raw: string;
-                        op?: undefined;
                         dimension?: undefined;
                         by?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
-                        mode?: undefined;
+                        op?: undefined;
+                    } | {
                         kind: string;
                         op: any;
                         field: string;
@@ -3443,37 +3440,36 @@ export declare function createStartViewController(options?: {}): {
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
-                        op?: undefined;
+                    } | {
                         kind: string;
                         dimension: string;
                         raw: string;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         kind: string;
                         by: string;
                         raw: string;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
                         kind: string;
@@ -3482,45 +3478,49 @@ export declare function createStartViewController(options?: {}): {
                         raw: string;
                         limit?: undefined;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         kind: string;
                         limit: number;
                         raw: string;
                         view?: undefined;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         kind: string;
                         view: any;
                         raw: string;
-                    } | {
                         target?: undefined;
                         unit?: undefined;
                         mode?: undefined;
+                        field?: undefined;
                         op?: undefined;
+                    } | {
                         dimension?: undefined;
                         by?: undefined;
-                        field?: undefined;
                         direction?: undefined;
                         limit?: undefined;
                         view?: undefined;
                         kind: string;
                         raw: string;
+                        target?: undefined;
+                        unit?: undefined;
+                        mode?: undefined;
+                        field?: undefined;
+                        op?: undefined;
                     })[];
                     rule: null;
                 };

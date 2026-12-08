@@ -24,6 +24,39 @@ export function resolveNotesQrBlockInfo(el, b) {
  return {qrUrl, qrCode, label, isRoomLinked};
 }
 
+const DS_SOURCE_LABELS = Object.freeze({
+ c3_users: 'Kollegor',
+ c3_rooms: 'Concept-rum',
+ m365_groups: 'M365-grupper'
+});
+
+function buildTableSourcePickerHtml(el, pageId, block) {
+ if (block.kind !== 'table' || block.liveRef || el._tablePickerBlockId !== block.id) return '';
+ const ranges = Array.isArray(el._graphCatalog?.ranges) ? el._graphCatalog.ranges.filter(r => r && r.isTable) : [];
+ const streams = Array.isArray(el._graphCatalog?.streams) ? el._graphCatalog.streams.filter(s => s && s.isTable) : [];
+ const refItems = [...ranges.slice(0, 6), ...streams.slice(0, 4)];
+ const dsList = Object.entries(DS_SOURCE_LABELS);
+ return `<div class="n-tbl-source-picker" data-tbl-source-picker="${escHtml(block.id)}" data-page-id="${escHtml(pageId)}">
+   <span class="n-tbl-pick-title">⊞ Infoga data i tabellen:</span>
+   <div class="n-tbl-pick-chips">
+    ${refItems
+     .map(
+      (it, idx) =>
+       `<button type="button" class="n-tbl-pick-chip is-live" data-tbl-pick-kind="${escHtml(it.kind)}" data-tbl-pick-idx="${idx}" data-tbl-pick-ref="${escHtml(it.insertText)}" data-blk-id="${escHtml(block.id)}" data-page-id="${escHtml(pageId)}" title="${escHtml(it.detail || it.label)}">${it.kind === 'stream' ? '◉' : '⚡'} ${escHtml(it.rangeName || it.title || it.label)}</button>`
+     )
+     .join('')}
+    ${dsList
+     .map(
+      ([dsType, dsLabel]) =>
+       `<button type="button" class="n-tbl-pick-chip" data-tbl-pick-ds="${escHtml(dsType)}" data-blk-id="${escHtml(block.id)}" data-page-id="${escHtml(pageId)}">📊 ${escHtml(dsLabel)}</button>`
+     )
+     .join('')}
+    <button type="button" class="n-tbl-pick-chip" data-tbl-pick-paste="${escHtml(block.id)}" data-page-id="${escHtml(pageId)}">📋 Klistra in data…</button>
+    <button type="button" class="n-tbl-pick-chip is-muted" data-tbl-pick-dismiss="${escHtml(block.id)}">Behåll tom</button>
+   </div>
+  </div>`;
+}
+
 export function renderNotesBlockHtml(el, pageId, b, editable) {
  let inner = '';
  if (b.kind === 'heading') {
@@ -112,8 +145,10 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
   const headers = (b.headers || []).map(safeCell);
   const rows = b.rows || [];
   const canMutateTbl = editable && b.kind !== 'data_source' && !b.liveRef;
+  const pickerHtml = editable && b.kind === 'table' && !b.liveRef ? buildTableSourcePickerHtml(el, pageId, b) : '';
   inner = `
     <div class="n-table-wrap">
+     ${pickerHtml}
      ${
       b.kind === 'data_source'
        ? `
@@ -170,6 +205,7 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
   ? `<div class="n-live-bar" title="⚡ Live-länkat block — uppdateras automatiskt från källan">
       <span class="n-live-bar-label">⚡ LIVE · <strong>${escHtml(liveSourceLabel || 'Källa')}</strong></span>
       <span class="n-live-bar-acts">
+       ${b.kind === 'table' && b.liveRef?.refToken ? `<button type="button" class="n-live-bar-btn" data-live-sync-tbl="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">↻ Synka</button>` : ''}
        <button type="button" class="n-live-bar-btn" data-live-jump-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">Öppna källa</button>
        ${editable ? `<button type="button" class="n-live-bar-btn is-unlink" data-live-unlink-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Gör blocket statiskt">Koppla loss</button>` : ''}
       </span>

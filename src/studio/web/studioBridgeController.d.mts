@@ -42,9 +42,9 @@ export declare function deliverTransferToTool(host: any, targetTool: any, items:
 } | {
     open?: undefined;
     title?: undefined;
+    tool?: undefined;
     roomId?: undefined;
     tabId?: undefined;
-    tool?: undefined;
     ok: boolean;
     error: string;
 }>;

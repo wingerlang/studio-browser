@@ -73,6 +73,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   if (!claimNotesBind(inp)) return;
   const key = `tblHdr:${inp.dataset.tblHdr}`;
   inp.addEventListener('input', () => {
+   if (el._tablePickerBlockId === inp.dataset.tblHdr) el._tablePickerBlockId = null;
    const blk = el.doc.pages?.[inp.dataset.pageId]?.blocks?.find(b => b.id === inp.dataset.tblHdr);
    if (!blk) return;
    const headers = [...(blk.headers || []).map(safeCell)];
@@ -89,6 +90,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
    return raw && inp.value === humanizeNotesText(raw) ? raw : inp.value;
   };
   inp.addEventListener('input', () => {
+   if (el._tablePickerBlockId === inp.dataset.tblCell) el._tablePickerBlockId = null;
    const blk = el.doc.pages?.[inp.dataset.pageId]?.blocks?.find(b => b.id === inp.dataset.tblCell);
    if (!blk) return;
    inp.dataset.rawVal = inp.value;
@@ -229,6 +231,73 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
    if (blk) el.refreshDataSource(btn.dataset.pageId, blk);
   });
  });
+ s.querySelectorAll('[data-live-sync-tbl]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   void el.syncLiveTableBlock?.(btn.dataset.pageId, btn.dataset.liveSyncTbl);
+  });
+ });
+ s.querySelectorAll('[data-tbl-pick-ref]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const pageId = btn.dataset.pageId;
+   const blockId = btn.dataset.blkId;
+   const refToken = btn.dataset.tblPickRef;
+   const cat = el._graphCatalog;
+   const pool = [...(cat?.ranges || []), ...(cat?.streams || [])];
+   const item = pool.find(it => it?.insertText === refToken) || {
+    kind: btn.dataset.tblPickKind === 'stream' ? 'stream' : 'ark-range',
+    insertText: refToken,
+    label: btn.textContent?.trim() || 'Tabell'
+   };
+   void el.insertLiveTableFromCatalogItem?.(pageId, blockId, item, {replaceEmpty: true});
+  });
+ });
+ s.querySelectorAll('[data-tbl-pick-ds]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const pageId = btn.dataset.pageId;
+   const blockId = btn.dataset.blkId;
+   const sourceType = btn.dataset.tblPickDs;
+   const label = btn.textContent?.replace(/^[^\wÅÄÖåäö]+/, '').trim() || sourceType;
+   el._tablePickerBlockId = null;
+   el.sendOp({
+    type: 'block:update',
+    pageId,
+    blockId,
+    kind: 'data_source',
+    sourceConfig: {sourceType, label}
+   });
+   const blk = el.doc.pages?.[pageId]?.blocks?.find(b => b.id === blockId) || {
+    id: blockId,
+    sourceConfig: {sourceType, label},
+    headers: ['Namn', 'Detalj'],
+    rows: []
+   };
+   el.render();
+   void el.refreshDataSource?.(pageId, {...blk, kind: 'data_source', sourceConfig: {sourceType, label}});
+  });
+ });
+ s.querySelectorAll('[data-tbl-pick-paste]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el._tablePickerBlockId = null;
+   el.modalKind = 'paste';
+   el.render();
+  });
+ });
+ s.querySelectorAll('[data-tbl-pick-dismiss]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el._tablePickerBlockId = null;
+   el.render();
+  });
+ });
  s.querySelectorAll('[data-send-blk]').forEach(btn => {
   if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
@@ -279,24 +348,71 @@ export function bindNotesEditableBlocks(el, container) {
      index: idx >= 0 ? idx + 1 : undefined
     });
    },
+   onSelectItem: (item, {clearTrigger}) => {
+    if (pageId && ((item.kind === 'ark-range' && item.isTable) || (item.kind === 'stream' && item.isTable))) {
+     clearTrigger();
+     void el.insertLiveTableFromCatalogItem?.(pageId, blockId, item, {replaceEmpty: true});
+     return true;
+    }
+    return false;
+   },
    getExtraItems: mode => {
     if (mode !== '/') return [];
-    return [
+    const baseItems = [
      {kind: 'slash-action', actionId: 'note-kind', payload: 'heading', label: '/rubrik · Rubrikblock', detail: 'Byt blocktyp'},
      {kind: 'slash-action', actionId: 'note-kind', payload: 'checklist', label: '/checklista · Checklista', detail: 'Byt blocktyp'},
      {kind: 'slash-action', actionId: 'note-kind', payload: 'bullets', label: '/punktlista · Punktlista', detail: 'Byt blocktyp'},
-     {kind: 'slash-action', actionId: 'note-kind', payload: 'table', label: '/tabell · Tabell', detail: 'Byt blocktyp'},
+     {
+      kind: 'slash-action',
+      actionId: 'note-kind',
+      payload: 'table',
+      label: '/tabell · Infoga tabell (från Ark, källa eller tom)',
+      detail: 'Välj källa direkt'
+     },
      {kind: 'slash-action', actionId: 'note-kind', payload: 'data_source', label: '/källa · Live Datakälla', detail: 'Byt blocktyp'},
      {kind: 'slash-action', actionId: 'note-sample', payload: 'konsulter', label: '/sample · Consid | Sample-tabell', detail: 'Syntetisk demo'}
     ];
+    const tableItems = [];
+    for (const r of el._graphCatalog?.ranges || []) {
+     if (!r?.isTable) continue;
+     tableItems.push({
+      kind: 'slash-action',
+      actionId: 'note-live-table',
+      payload: r,
+      label: `/tabell · ${r.rangeName || r.label}`,
+      key: `tabell ${r.rangeName || ''} ${r.docTitle || ''}`,
+      detail: `Live-tabell · ${r.docTitle || 'Ark'}`
+     });
+    }
+    for (const st of el._graphCatalog?.streams || []) {
+     if (!st?.isTable) continue;
+     tableItems.push({
+      kind: 'slash-action',
+      actionId: 'note-live-table',
+      payload: st,
+      label: `/tabell · ${st.title || st.slug}`,
+      key: `tabell ${st.title || ''} ${st.slug || ''}`,
+      detail: 'Live-stream'
+     });
+    }
+    return [...baseItems, ...tableItems.slice(0, 8)];
    },
    onAction: item => {
+    if (item.actionId === 'note-live-table' && pageId && item.payload) {
+     void el.insertLiveTableFromCatalogItem?.(pageId, blockId, item.payload, {replaceEmpty: true});
+     return;
+    }
     if (item.actionId === 'note-sample' && pageId) {
      for (const sop of buildNotesSampleOps(el.doc, {schema: item.payload || 'konsulter', pageId})) el.sendOp(sop);
      return;
     }
     if (item.actionId === 'note-kind' && pageId && blockId) {
+     if (item.payload === 'table') {
+      el._tablePickerBlockId = blockId;
+      el.ensureNotesGraphCatalog?.();
+     }
      el.sendOp({type: 'block:update', pageId, blockId, kind: item.payload, text: serializeRichEditable(ce)});
+     el.render();
     }
    }
   });
