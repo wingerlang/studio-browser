@@ -10,9 +10,11 @@ import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {bindItemMetaBarDelegation} from '../../suite/itemMetaBar.mjs';
 import {canVoteInLiveWidgets} from '../../suite/liveWidgets.mjs';
 import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
+import {attachEntityPersonHoverCard, ensurePersonCardStyles} from '../../suite/entityPersonCard.mjs';
+import {getHostAdapter} from '../../suite/hostAdapter.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
 import {attachUniversalTextFormatShortcuts, toggleMarkdownWholeText} from '../../suite/textFormat.mjs';
-import {createSuiteSearchController} from '../../suite/tokens.mjs';
+import {createSuiteSearchController, getStudioTheme} from '../../suite/tokens.mjs';
 import {canEdit} from '../model.mjs';
 import {isEmbeddedBoardHost} from './boardConstants.mjs';
 import {toast} from './fx.mjs';
@@ -95,6 +97,76 @@ export function bindBoardWorkspaceShell(el, signal) {
   })
  });
  el.applyTheme();
+ ensurePersonCardStyles(el.root);
+ const resolvePersonCtx = () => {
+  const hostCtx = getHostAdapter().getEntityContext?.() || null;
+  const catalogPeople = Array.isArray(el._graphCatalog?.people)
+   ? el._graphCatalog.people
+   : Array.isArray(el.graphCatalog?.people)
+     ? el.graphCatalog.people
+     : [];
+  const docPeople = [];
+  const seen = new Set();
+  const pushFallback = (id, name, email = '', role = '') => {
+   const cleanName = String(name || '').trim();
+   const cleanEmail = String(email || '').trim();
+   const key = (cleanEmail || id || cleanName).toLowerCase();
+   if (!cleanName || seen.has(key)) return;
+   seen.add(key);
+   docPeople.push({
+    id: cleanEmail || id || cleanName,
+    displayName: cleanName,
+    email: cleanEmail,
+    jobTitle: role || '',
+    handle: cleanName.toLowerCase().replace(/[^a-z0-9åäö._-]+/g, '')
+   });
+  };
+  for (const p of hostCtx?.people || []) {
+   const key = String(p?.email || p?.id || p?.displayName || '').toLowerCase();
+   if (key) seen.add(key);
+   docPeople.push(p);
+  }
+  for (const p of catalogPeople) {
+   const key = String(p?.email || p?.id || p?.displayName || '').toLowerCase();
+   if (key && !seen.has(key)) {
+    seen.add(key);
+    docPeople.push(p);
+   }
+  }
+  for (const p of Object.values(el.doc?.people || {})) pushFallback(p?.id, p?.name, p?.email, p?.role === 'admin' ? 'Facilitator' : 'Deltagare');
+  for (const n of Object.values(el.doc?.notes || {})) {
+   if (!n?.anonymous) pushFallback(n?.authorId, n?.authorName, n?.kind === 'person' ? n.personEmail : '');
+   if (n?.kind === 'person') pushFallback(n.personEmail || n.id, n.personName || n.title, n.personEmail, n.personRole);
+  }
+  return {
+   ...(hostCtx && typeof hostCtx === 'object' ? hostCtx : {}),
+   principal: hostCtx?.principal || {id: el.me?.id || 'me', name: el.me?.name || 'Deltagare', role: el.me?.role || 'participant'},
+   people: docPeople,
+   audienceView: Boolean(hostCtx?.audienceView || el.isAnonymizedView?.())
+  };
+ };
+ const themeModeNow = getStudioTheme(el.getThemePreference?.()).mode === 'light' ? 'light' : 'dark';
+ el._personCardCtrl?.destroy?.();
+ el._personCardCtrl = attachEntityPersonHoverCard(el.root, {
+  getContext: resolvePersonCtx,
+  themeMode: themeModeNow,
+  onOpenProfile: person =>
+   el.dispatchEvent(
+    new CustomEvent('concept-open-entity', {
+     bubbles: true,
+     composed: true,
+     detail: {kind: 'person', entityKey: person?.id || person?.entityKey || '', person}
+    })
+   ),
+  onMessagePerson: person =>
+   el.dispatchEvent(
+    new CustomEvent('concept-message-person', {
+     bubbles: true,
+     composed: true,
+     detail: {person}
+    })
+   )
+ });
  el.mediaQuery?.addEventListener?.('change', el.onSystemTheme, {signal});
  el.root.addEventListener('tool-export-items', e => el.importToolItems(e.detail?.items), {signal});
  el.root.addEventListener('studio-activity', () => (el.lastActivityAt = Date.now()), {signal});
@@ -360,6 +432,8 @@ export function bindBoardWorkspaceShell(el, signal) {
   el._unbindChips = null;
   el._liveTicker?.disconnect?.();
   el._liveTicker = null;
+  el._personCardCtrl?.destroy?.();
+  el._personCardCtrl = null;
   el._detachReviewToolbar?.();
   el._detachReviewToolbar = null;
   el._detachTextFormat?.();

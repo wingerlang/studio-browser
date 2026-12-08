@@ -41,7 +41,7 @@ import {sanitizeImageUrl} from '../core/sanitize.mjs';
  *  timePoll: null | {startedAt: number, endsAt: number, votes: Record<string, 'more' | 'next'>},
  *  lastFx?: Record<string, unknown> | null,
  *  frozen: boolean, maxNotesPerUser: number,
- *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean,
+ *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean, authorDisplay?: 'initials' | 'full',
  *  tabs?: Array<{id: string, title: string, hidden?: boolean, members?: string[]}>
  * }} Settings
  */
@@ -108,6 +108,7 @@ export function defaultSettings() {
   theme: null,
   anonymous: false,
   blurOthers: false,
+  authorDisplay: 'initials',
   tabs: [{id: 'tab_main', title: 'Huvudvy'}]
  };
 }
@@ -288,5 +289,6 @@ export const SETTINGS_SCHEMA = {
  font: v => (BOARD_FONTS.has(v) ? v : undefined),
  theme: v => (v === null ? null : typeof v === 'string' && v.trim() ? clampText(v.trim().toLowerCase(), 40) : undefined),
  anonymous: Boolean,
- blurOthers: Boolean
+ blurOthers: Boolean,
+ authorDisplay: v => (v === 'full' || v === 'initials' ? v : undefined)
 };

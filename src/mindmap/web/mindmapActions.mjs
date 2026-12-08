@@ -645,15 +645,17 @@ export function wireMindmapBulkBar(host, ids) {
 export async function openMindmapLiveArkProjection(host) {
  if (!host.roomId || !host.doc) return null;
  try {
+  const csrf = typeof host.csrfHeaders === 'function' ? host.csrfHeaders() : {};
   const res = await fetch(`${host.server}/api/live-projection`, {
    method: 'POST',
    credentials: 'same-origin',
-   headers: host.graphHeaders(),
+   headers: {...host.graphHeaders(), ...csrf, Accept: 'application/json'},
    body: JSON.stringify({sourceTool: 'mindmap', sourceRoomId: host.roomId, title: `${host.doc.title || 'Tankekarta'} · Live-Ark`})
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
-   host.showToast(data?.error || 'Kunde inte starta Live-Ark.');
+   const reason = data?.error || data?.message || (res.status === 419 ? 'Sessionen har gått ut (CSRF).' : `HTTP ${res.status}`);
+   host.showToast(`Kunde inte starta Live-Ark: ${reason}`);
    return null;
   }
   if (data.adminKey && data.arkId && typeof localStorage?.setItem === 'function') {
@@ -665,14 +667,22 @@ export async function openMindmapLiveArkProjection(host) {
     bubbles: true,
     composed: true,
     cancelable: true,
-    detail: {roomUuid: data.arkId, roomId: data.arkId, url: targetUrl, tool: 'ark', title: `${host.doc.title || 'Tankekarta'} · Live-Ark`}
+    detail: {
+     roomUuid: data.arkId,
+     roomId: data.arkId,
+     uuid: data.arkId,
+     url: targetUrl,
+     tool: 'ark',
+     title: data.title || `${host.doc.title || 'Tankekarta'} · Live-Ark`
+    }
    })
   );
   if (unhandled && typeof globalThis.open === 'function') globalThis.open(targetUrl, '_blank', 'noopener');
   host.showToast(data.reused ? 'Live-Ark 1:1 aktiv.' : 'Synkad 1:1 med Live-Ark ✓');
   return data;
- } catch {
-  host.showToast('Kunde inte nå servern för Live-Ark.');
+ } catch (err) {
+  const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+  host.showToast(`Kunde inte nå servern för Live-Ark${reason}`);
   return null;
  }
 }

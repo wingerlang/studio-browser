@@ -15,7 +15,7 @@ import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
-import {attachToolStyles} from '../../suite/styleLoader.mjs';
+import {coalesceHostToast, readCsrfHeaders} from '../../suite/toastCoalescer.mjs';
 import {ConceptToolElement, defineCustomElementOnce} from '../../suite/toolElementBase.mjs';
 import {
  applyStudioTheme,
@@ -388,15 +388,16 @@ export class EmergensMindmap extends ConceptToolElement {
 
  showToast(msg) {
   if (!this.wrapEl || !msg) return;
+  const coalesced = coalesceHostToast(this, msg);
   let el = /** @type {HTMLElement | null} */ (this.wrapEl.querySelector('.mm-toast'));
   if (!el) {
    el = document.createElement('div');
    el.className = 'mm-toast';
    this.wrapEl.append(el);
   }
-  el.textContent = msg;
+  el.textContent = coalesced.text;
   el.hidden = false;
-  this.announceLive(msg);
+  this.announceLive(coalesced.text);
   clearTimeout(this._toastTimer);
   this._toastTimer = setTimeout(() => {
    if (el.isConnected) el.hidden = true;
@@ -449,6 +450,10 @@ export class EmergensMindmap extends ConceptToolElement {
   if (tkt) h.authorization = `Bearer ${tkt}`;
   if (adm) h['x-admin-key'] = adm;
   return h;
+ }
+
+ csrfHeaders() {
+  return readCsrfHeaders(document);
  }
 
  ensureGraphCatalog(force = false) {

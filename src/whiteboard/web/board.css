@@ -370,6 +370,83 @@ input, textarea, select { user-select: text; }
  font-size: 11.5px; color: color-mix(in srgb, var(--card-ink, var(--note-ink)) 78%, transparent); min-height: 18px; flex-wrap: wrap;
 }
 .note-meta .author { flex: 1 1 90px; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; text-align: left; }
+.note-meta .author.author-person-chip {
+ flex: 0 1 auto;
+ margin-left: auto;
+ display: inline-flex;
+ align-items: center;
+ gap: 5px;
+ padding: 1px 4px 1px 2px;
+ border-radius: 999px;
+ border: 1px solid color-mix(in srgb, var(--ac, #64748b) 35%, transparent);
+ background: color-mix(in srgb, var(--ac, #64748b) 10%, rgba(255, 255, 255, 0.35));
+ color: inherit;
+ font: inherit;
+ cursor: pointer;
+ transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+}
+.note.ticket .note-meta .author.author-person-chip,
+.note.pinned .note-meta .author.author-person-chip {
+ background: color-mix(in srgb, var(--ac, #64748b) 16%, var(--surface-2));
+ color: var(--ink);
+}
+.note-meta .author.author-person-chip:hover,
+.note-meta .author.author-person-chip:focus-visible {
+ border-color: var(--accent);
+ background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.55));
+ transform: translateY(-1px);
+ outline: none;
+}
+.author-initials {
+ width: 18px;
+ height: 18px;
+ border-radius: 999px;
+ background: var(--ac, #64748b);
+ color: #ffffff;
+ display: inline-grid;
+ place-items: center;
+ font-size: 9.5px;
+ font-weight: 800;
+ letter-spacing: 0.02em;
+ flex-shrink: 0;
+}
+.author-full {
+ max-width: 120px;
+ overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap;
+ font-size: 11px;
+ font-weight: 600;
+ padding-right: 3px;
+}
+.author-co {
+ font-size: 10px;
+ font-weight: 700;
+ opacity: 0.78;
+ padding-right: 3px;
+}
+button.ticket-sender {
+ cursor: pointer;
+ font-family: inherit;
+ transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+button.ticket-sender:hover,
+button.claim.ev-person-trigger:hover {
+ border-color: var(--accent);
+ filter: brightness(1.06);
+}
+button.claim.ev-person-trigger {
+ border: 0;
+ font: inherit;
+ cursor: pointer;
+}
+.b-person-row.ev-person-trigger {
+ cursor: pointer;
+ border-radius: 8px;
+}
+.b-person-row.ev-person-trigger:hover .b-person-meta strong {
+ color: var(--accent);
+}
 .claim {
  display: inline-flex; align-items: center; gap: 4px; background: var(--pc); color: #fff;
  font-weight: 650; padding: 1px 7px; border-radius: var(--r-xs); white-space: nowrap;
@@ -1186,13 +1263,19 @@ input:focus, select:focus, textarea:focus, .btn:focus-visible, .mini:focus-visib
 .inserter-card b { font-size: 13.5px; }
 .inserter-card small { font-size: 12px; color: var(--muted); }
 
-.toasts { position: absolute; left: 50%; top: 72px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; z-index: 60; pointer-events: none; }
-.toast { display: inline-flex; align-items: center; gap: 10px; background: var(--cta); color: var(--cta-ink); padding: 8px 14px; border-radius: var(--r-md); font-weight: 600; font-size: 13px; box-shadow: var(--shadow-lg); animation: drop 0.22s cubic-bezier(0.2, 1.3, 0.4, 1); max-width: 90vw; }
+.toasts { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; z-index: 60; pointer-events: none; }
+.toast { display: inline-flex; align-items: center; gap: 8px; background: color-mix(in srgb, var(--surface, #0f172a) 92%, transparent); color: var(--ink, #f8fafc); border: 1px solid var(--line-strong, rgba(148, 163, 184, 0.28)); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); padding: 6px 13px; border-radius: 999px; font-weight: 500; font-size: 12.5px; line-height: 1.3; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.45); animation: toastRise 0.2s cubic-bezier(0.22, 1, 0.36, 1); max-width: min(90vw, 34rem); }
+.toast-dot { width: 6px; height: 6px; border-radius: 999px; background: #10b981; flex-shrink: 0; }
+.toast-warn .toast-dot { background: #f59e0b; }
+.toast-count { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--accent, #38bdf8) 18%, transparent); color: var(--accent, #38bdf8); border: 1px solid color-mix(in srgb, var(--accent, #38bdf8) 36%, transparent); }
+.toast.bump { animation: toastBump 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .toast.has-action { pointer-events: auto; }
-.toast-action { border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.16); color: inherit; font: inherit; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: var(--r-sm); cursor: pointer; text-decoration: none; white-space: nowrap; transition: background 0.12s ease; }
-.toast-action:hover { background: rgba(255, 255, 255, 0.28); }
-.toast-warn { background: #b54708; color: #fff; }
-.toast.out { opacity: 0; transform: translateY(-8px); transition: opacity 0.22s ease-out, transform 0.22s ease-out; }
+.toast-action { border: 1px solid var(--line-strong, rgba(148, 163, 184, 0.32)); background: color-mix(in srgb, var(--accent, #38bdf8) 16%, transparent); color: var(--ink, #f8fafc); font: inherit; font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px; cursor: pointer; text-decoration: none; white-space: nowrap; transition: background-color 0.14s ease, border-color 0.14s ease; }
+.toast-action:hover { background: color-mix(in srgb, var(--accent, #38bdf8) 28%, transparent); border-color: var(--accent, #38bdf8); }
+.toast-warn { border-color: rgba(245, 158, 11, 0.42); }
+.toast.out { opacity: 0; transform: translateY(6px); transition: opacity 0.2s ease-out, transform 0.2s ease-out; }
+@keyframes toastRise { from { transform: translateY(8px) scale(0.97); opacity: 0; } }
+@keyframes toastBump { 0% { transform: scale(1); } 45% { transform: scale(1.035); } 100% { transform: scale(1); } }
 
 .burst {
  position: absolute; z-index: 55; font-size: 18px; pointer-events: none; translate: -50% -50%;

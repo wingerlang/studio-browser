@@ -17,6 +17,7 @@
  * @property {((opts: { tool: string, title?: string, template?: string, visibility?: string }) => Promise<Record<string, unknown> | null>) | null} createDocument
  * @property {((documentId: string, pinned: boolean) => void | Promise<void>) | null} togglePinDocument
  * @property {((documentId: string) => void | Promise<void>) | null} recordVisit
+ * @property {(() => Record<string, unknown> | null) | null} [getEntityContext]
  */
 
 /** @type {Readonly<HostAdapterConfig>} */
@@ -34,7 +35,8 @@ const DEFAULT_HOST_ADAPTER = Object.freeze({
  openDocument: null,
  createDocument: null,
  togglePinDocument: null,
- recordVisit: null
+ recordVisit: null,
+ getEntityContext: null
 });
 
 /** @type {HostAdapterConfig} */
@@ -62,7 +64,8 @@ export function configureHostAdapter(overrides = {}) {
   ...(overrides.openDocument === null || typeof overrides.openDocument === 'function' ? {openDocument: overrides.openDocument} : {}),
   ...(overrides.createDocument === null || typeof overrides.createDocument === 'function' ? {createDocument: overrides.createDocument} : {}),
   ...(overrides.togglePinDocument === null || typeof overrides.togglePinDocument === 'function' ? {togglePinDocument: overrides.togglePinDocument} : {}),
-  ...(overrides.recordVisit === null || typeof overrides.recordVisit === 'function' ? {recordVisit: overrides.recordVisit} : {})
+  ...(overrides.recordVisit === null || typeof overrides.recordVisit === 'function' ? {recordVisit: overrides.recordVisit} : {}),
+  ...(overrides.getEntityContext === null || typeof overrides.getEntityContext === 'function' ? {getEntityContext: overrides.getEntityContext} : {})
  };
  return getHostAdapter();
 }

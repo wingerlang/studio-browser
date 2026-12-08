@@ -9,7 +9,7 @@ import {
  resolveClipboardEntryForPaste,
  writeClipboardEntryToNative
 } from '../../suite/clipboardHistory.mjs';
-import {regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
+import {parseQrToken, regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
 import {toolFullName} from '../../suite/tokens.mjs';
@@ -42,17 +42,34 @@ export function copySelectedDeckFreeBlocks(el, e = null, {overrideBlockIds = nul
  const items = selectedFree.map(fb => {
   const node = el.shell?.querySelector?.(`[data-free-block="${fb.id}"]`);
   const r = node?.getBoundingClientRect?.();
+  const parsedQr = parseQrToken(String(fb.text || '').trim());
+  const shareInfo = parsedQr
+   ? resolveShareInfo({
+      roomId: el.roomId,
+      tool: 'deck',
+      server: el.server,
+      shareUrl: el.getAttribute?.('share-url') || '',
+      code: el.getAttribute?.('room-code') || ''
+     })
+   : null;
   return {
-   kind: fb.kind || 'text',
+   kind: parsedQr ? 'qr' : fb.kind || 'text',
    text: fb.text || '',
+   ...(parsedQr
+    ? {
+       title: parsedQr.label || el.doc?.title || 'QR-kod',
+       qrUrl: parsedQr.isCurrentRoom ? 'room' : parsedQr.safeTarget || 'room',
+       qrCode: parsedQr.isCurrentRoom ? shareInfo?.code || '' : ''
+      }
+    : {}),
    imageUrl: fb.imageUrl || '',
    color: fb.color || '',
    align: fb.align || 'left',
    rotation: fb.rotation || 0,
    x: Math.round(((Number(fb.x) || 0) / 100) * stageSize.w),
    y: Math.round(((Number(fb.y) || 0) / 100) * stageSize.h),
-   w: Math.round(r?.width > 0 ? r.width : fb.w || (fb.kind === 'image' ? 280 : 240)),
-   h: Math.round(r?.height > 0 ? r.height : fb.h || (fb.kind === 'image' ? 180 : 120))
+   w: Math.round(r?.width > 0 ? r.width : fb.w || (fb.kind === 'image' ? 280 : parsedQr ? 220 : 240)),
+   h: Math.round(r?.height > 0 ? r.height : fb.h || (fb.kind === 'image' ? 180 : parsedQr ? 250 : 120))
   };
  });
  const entry = pushCanvasSelection(items, {sourceTool: 'deck', sourceTitle: slide.title || 'Slide', coordUnit: 'px', stageSize});

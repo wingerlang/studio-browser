@@ -127,21 +127,21 @@ export declare function buildNotesPersonLinkOps(doc: any, candidates: any, decis
     viewMode?: string | undefined;
 }): ({
     rows?: undefined;
+    items?: undefined;
     type: string;
     pageId: any;
     blockId: any;
     text: string;
-    items?: undefined;
 } | {
-    text?: undefined;
     rows?: undefined;
+    text?: undefined;
     type: string;
     pageId: any;
     blockId: any;
     items: any;
 } | {
-    text?: undefined;
     items?: undefined;
+    text?: undefined;
     type: string;
     pageId: any;
     blockId: any;

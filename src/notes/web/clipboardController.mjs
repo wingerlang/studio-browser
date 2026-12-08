@@ -7,7 +7,7 @@ import {
  resolveClipboardEntryForPaste,
  writeClipboardEntryToNative
 } from '../../suite/clipboardHistory.mjs';
-import {regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
+import {parseQrToken, regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
 import {canAddNotes, canEditNotes} from '../model.mjs';
 
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
@@ -131,6 +131,8 @@ export function serializeBlockPlainText(blk) {
   return [h, ...rs].filter(Boolean).join('\n');
  }
  if (blk.kind === 'image') return blk.imageUrl || blk.text || '';
+ if (blk.kind === 'qr')
+  return `[[qr:${String(blk.qrUrl || 'room').replace(/[|\]]/g, '')}|${String(blk.title || 'Skanna för att gå med').replace(/[|\]]/g, '')}]]`;
  return safeCell(blk.text);
 }
 
@@ -158,6 +160,9 @@ export function cloneNotesBlockForPaste(rawBlock) {
  if (Array.isArray(rawBlock?.headers)) out.headers = rawBlock.headers.map(h => String(h ?? ''));
  if (Array.isArray(rawBlock?.rows)) out.rows = rawBlock.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []));
  if (rawBlock?.imageUrl) out.imageUrl = String(rawBlock.imageUrl);
+ if (rawBlock?.title !== undefined) out.title = String(rawBlock.title);
+ if (rawBlock?.qrUrl !== undefined) out.qrUrl = String(rawBlock.qrUrl);
+ if (rawBlock?.qrCode !== undefined) out.qrCode = String(rawBlock.qrCode);
  if (rawBlock?.level) out.level = rawBlock.level;
  return out;
 }
@@ -207,6 +212,15 @@ export function buildNotesBlocksFromEntry(entry) {
     });
    } else if (it.kind === 'checklist' && Array.isArray(it.items)) {
     out.push(cloneNotesBlockForPaste({kind: 'checklist', items: it.items}));
+   } else if (it.kind === 'qr') {
+    out.push({
+     id: makeId(),
+     kind: 'qr',
+     title: safeCell(it.title || 'Skanna för att gå med'),
+     qrUrl: safeCell(it.qrUrl || 'room') || 'room',
+     ...(it.qrCode ? {qrCode: safeCell(it.qrCode)} : {}),
+     text: ''
+    });
    } else if (it.kind === 'image' && it.imageUrl) {
     out.push({
      id: makeId(),
@@ -216,7 +230,16 @@ export function buildNotesBlocksFromEntry(entry) {
     });
    } else {
     const txt = [it.title, it.text].filter(Boolean).join('\n');
-    if (txt)
+    const parsedQr = txt ? parseQrToken(txt.trim()) : null;
+    if (parsedQr) {
+     out.push({
+      id: makeId(),
+      kind: 'qr',
+      title: safeCell(parsedQr.label || 'Skanna för att gå med'),
+      qrUrl: parsedQr.isCurrentRoom ? 'room' : safeCell(parsedQr.safeTarget || 'room') || 'room',
+      text: ''
+     });
+    } else if (txt)
      out.push({
       id: makeId(),
       kind: it.kind === 'heading' ? 'heading' : 'paragraph',
@@ -227,6 +250,18 @@ export function buildNotesBlocksFromEntry(entry) {
   if (out.length) return out;
  }
  const txt = regenerateLiveWidgetIdsInText(entry.plainText || entry.preview || '');
+ const parsedQr = txt ? parseQrToken(txt.trim()) : null;
+ if (parsedQr) {
+  return [
+   {
+    id: makeId(),
+    kind: 'qr',
+    title: parsedQr.label || 'Skanna för att gå med',
+    qrUrl: parsedQr.isCurrentRoom ? 'room' : parsedQr.safeTarget || 'room',
+    text: ''
+   }
+  ];
+ }
  return txt ? [{id: makeId(), kind: 'paragraph', text: txt}] : [];
 }
 

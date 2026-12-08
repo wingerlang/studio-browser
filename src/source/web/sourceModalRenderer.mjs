@@ -4,6 +4,7 @@ import {UNBOUND_DRAFT_LABEL} from '../../core/conceptLifecycle.mjs';
 import {sanitizeImageUrl, sanitizeUrl} from '../../core/sanitize.mjs';
 import {sourceToCsv, sourceToHtml, sourceToMarkdown} from '../report.mjs';
 import {KIND_ICONS, KIND_LABELS} from './sourceMediaController.mjs';
+import {renderSourceSqliteModalNode} from './sourceSqliteModal.mjs';
 
 export function el(doc, tag, attrs = {}, children = []) {
  const node = doc.createElement(tag);
@@ -524,6 +525,7 @@ export function renderSourceModalNode(doc, host, categories = []) {
    ])
   );
  }
+ if (mk === 'sqlite-connect') return renderSourceSqliteModalNode(doc, host);
  return null;
 }
 

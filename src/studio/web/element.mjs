@@ -8,6 +8,7 @@ import {openDemoGalleryModal} from '../../suite/demoGalleryModal.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
 import {getHostAdapter} from '../../suite/hostAdapter.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
+import {coalesceHostToast} from '../../suite/toastCoalescer.mjs';
 import {ConceptToolElement, defineCustomElementOnce} from '../../suite/toolElementBase.mjs';
 import {
  applyStudioTheme,
@@ -325,8 +326,9 @@ export class EmergensStudio extends ConceptToolElement {
  }
 
  showToast(msg) {
-  this.toastMsg = msg;
-  if (msg) this.announceLive(msg);
+  const coalesced = msg ? coalesceHostToast(this, msg) : {text: ''};
+  this.toastMsg = coalesced.text;
+  if (coalesced.text) this.announceLive(coalesced.text);
   clearTimeout(this.toastTimer);
   this.toastTimer = setTimeout(() => {
    this.toastMsg = '';

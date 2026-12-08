@@ -15,6 +15,21 @@ import {embedMatchesParticipant, noteMatchesParticipant} from './participantsDra
 const esc = escHtml;
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
+export function resolveBoardQrNoteInfo(el, note) {
+ const fallback = resolveShareInfo({
+  roomId: el.boardId,
+  tool: 'whiteboard',
+  server: el.server,
+  shareUrl: el.getAttribute('share-url') || '',
+  code: el.getAttribute('room-code') || ''
+ });
+ const rawUrl = String(note?.qrUrl || '').trim();
+ const isRoomLinked = !rawUrl || rawUrl === 'room';
+ const qrUrl = isRoomLinked ? el.meta?.joinUrl || fallback.joinUrl : rawUrl;
+ const qrCode = String(note?.qrCode || '').trim() || (isRoomLinked ? el.meta?.code || fallback.code : '');
+ return {qrUrl, qrCode, isRoomLinked};
+}
+
 function buildNoteBodyHtml(el, n, lock, placeholder, displayAuthor, now, singleTimer) {
  if (n.masked)
   return `<div class="note-text secret"><span class="squiggle"></span><span class="squiggle short"></span><span class="squiggle"></span><em>${icon('eyeOff', 12)} ${esc(displayAuthor)} skriver i hemlighet</em></div>`;
@@ -23,16 +38,9 @@ function buildNoteBodyHtml(el, n, lock, placeholder, displayAuthor, now, singleT
   return `<div class="note-collapsed-row"><div class="note-title-preview">${esc(firstLine)}</div>${lock.ok ? `<button type="button" class="note-expand-inline" data-act="collapse" aria-label="Expandera kort" title="Expandera kort">${icon('maximize', 13)}</button>` : ''}</div>`;
  }
  if (n.kind === 'qr') {
-  const fallback = resolveShareInfo({
-   roomId: el.boardId,
-   tool: 'whiteboard',
-   server: el.server,
-   shareUrl: el.getAttribute('share-url') || '',
-   code: el.getAttribute('room-code') || ''
-  });
-  const qrUrl = n.qrUrl || el.meta?.joinUrl || fallback.joinUrl;
-  const qrCode = n.qrCode || el.meta?.code || fallback.code;
-  return `<button type="button" class="b-qr-wrap" data-open-qr aria-label="Visa QR-kod i stort" title="Klicka för stor QR-kod &amp; länk">${renderUnifiedQrCardHtml({joinUrl: qrUrl, code: qrCode, label: n.title || '', hostHint: formatQrHostHint(qrUrl), size: 172, compact: true})}</button>`;
+  const {qrUrl, qrCode} = resolveBoardQrNoteInfo(el, n);
+  const qrSize = Math.max(120, Math.min(340, Math.round((Number(n.w) || 210) - 24)));
+  return `<div class="b-qr-wrap" data-qr-card="${esc(n.id)}" data-qr-url="${esc(qrUrl)}" data-qr-code="${esc(qrCode)}" title="Dra för att flytta · Dubbelklicka för stor QR-kod &amp; länk">${renderUnifiedQrCardHtml({joinUrl: qrUrl, code: qrCode, label: n.title || '', hostHint: formatQrHostHint(qrUrl), size: qrSize, compact: true})}</div>`;
  }
  if (n.kind === 'image' && n.imageUrl)
   return `<img class="b-image-card-img" src="${esc(n.imageUrl)}" alt="${esc(safeStr(n.title || 'Bild'))}"><div class="b-image-cap">${esc(safeStr(n.title || n.text || 'Bild'))}</div>`;
@@ -40,7 +48,8 @@ function buildNoteBodyHtml(el, n, lock, placeholder, displayAuthor, now, singleT
   const pName = safeStr(n.personName || n.title || n.text || 'Person');
   const pRole = safeStr(n.personRole || n.text || '');
   const pEmail = safeStr(n.personEmail || '');
-  return `<div class="b-person-row"><span class="b-person-av">${esc(initials(pName))}</span><div class="b-person-meta"><strong>${esc(pName)}</strong>${pRole ? `<small>${esc(pRole)}</small>` : ''}${pEmail ? `<small>${esc(pEmail)}</small>` : ''}</div></div>`;
+  const pLookup = pEmail || pName;
+  return `<div class="b-person-row ev-person-trigger" data-ev-person="${esc(pLookup)}" data-person-chip="${esc(pLookup)}" data-person-name="${esc(pName)}" tabindex="0"><span class="b-person-av">${esc(initials(pName))}</span><div class="b-person-meta"><strong>${esc(pName)}</strong>${pRole ? `<small>${esc(pRole)}</small>` : ''}${pEmail ? `<small>${esc(pEmail)}</small>` : ''}</div></div>`;
  }
  if (n.kind === 'shortcut') {
   return `<div class="ticket-title">${esc(safeStr(n.title || n.shortcut?.label || 'Genväg'))}</div>${n.text ? `<div class="note-text" style="font-size:12.5px;opacity:.8">${esc(n.text)}</div>` : ''}<button type="button" class="b-shortcut-btn" data-open-shortcut="${n.id}" title="Öppna källa">↗ Öppna ${esc(safeStr(n.shortcut?.targetTool || 'flik'))}</button>`;
@@ -114,14 +123,20 @@ function buildNoteTools(el, n, s, lock, sp, mine, sectionLeft, commentCount) {
  );
  if (n.kind === 'image' && n.imageUrl)
   tools.push(`<button type="button" data-act="enlarge" aria-label="Förstora bild" title="Förstora bild (dubbelklick)">${icon('maximize', 14)}</button>`);
+ if (n.kind === 'qr')
+  tools.push(
+   `<button type="button" data-act="enlarge-qr" aria-label="Visa QR-kod i stort" title="Visa QR-kod &amp; länk i stort">${icon('maximize', 14)}</button>`
+  );
  tools.push(`<button type="button" data-act="copy" aria-label="Kopiera objekt" title="Kopiera objekt till Urklippshistorik">⧉</button>`);
- if (n.kind !== 'heading' && n.kind !== 'text' && n.kind !== 'qr')
+ if (n.kind !== 'heading' && n.kind !== 'text')
   tools.push(`<button type="button" data-act="react" aria-label="Reagera" title="Reagera">${icon('smile', 14)}</button>`);
  if (lock.ok) {
-  if (n.kind !== 'qr') tools.push(`<button type="button" data-act="edit" aria-label="Redigera text" title="Redigera">${icon('pencil', 14)}</button>`);
+  tools.push(
+   `<button type="button" data-act="edit" aria-label="${n.kind === 'qr' ? 'Redigera QR-kod' : 'Redigera text'}" title="${n.kind === 'qr' ? 'Redigera titel &amp; länk' : 'Redigera'}">${icon('pencil', 14)}</button>`
+  );
   if (s.colorMode === 'free' || el.isAdmin)
    tools.push(`<button type="button" data-act="color" aria-label="Byt färg" title="Färg">${icon('palette', 14)}</button>`);
-  if (n.kind !== 'heading' && n.kind !== 'text' && n.kind !== 'qr') {
+  if (n.kind !== 'heading' && n.kind !== 'text') {
    tools.push(
     `<button type="button" data-act="collapse" class="${n.collapsed ? 'on' : ''}" aria-label="${n.collapsed ? 'Expandera kort' : 'Komprimera kort'}" title="${n.collapsed ? 'Expandera kort' : 'Komprimera kort'}">${icon(n.collapsed ? 'maximize' : 'layers', 14)}</button>`
    );
@@ -131,7 +146,7 @@ function buildNoteTools(el, n, s, lock, sp, mine, sectionLeft, commentCount) {
    tools.push(
     `<button type="button" data-act="ticket" aria-label="${n.kind === 'ticket' ? 'Gör till lapp' : 'Gör till ticket'}" title="${n.kind === 'ticket' ? 'Gör till lapp' : 'Gör till ticket'}">${icon(n.kind === 'ticket' ? 'stickyNote' : 'ticket', 14)}</button>`
    );
-  if (el.isAdmin && n.kind !== 'heading' && n.kind !== 'text' && n.kind !== 'qr')
+  if (el.isAdmin && n.kind !== 'heading' && n.kind !== 'text')
    tools.push(
     `<button type="button" data-act="pin" class="${n.pinned ? 'on' : ''}" aria-label="${n.pinned ? 'Lossa' : 'Nåla fast'}" title="${n.pinned ? 'Lossa' : 'Nåla fast (låst för deltagare)'}">${icon('pin', 14)}</button>`
    );
@@ -366,6 +381,7 @@ export function renderBoardNotes(el) {
   const hasRichLive =
    (typeof n.text === 'string' && (n.text.includes('[[') || n.text.includes('@'))) ||
    (typeof n.title === 'string' && (n.title.includes('[[') || n.title.includes('@')));
+  const authorDisplayMode = el.authorDisplayOverride || el.doc?.settings?.authorDisplay || 'initials';
   const sig = [
    n,
    commentCount,
@@ -377,6 +393,7 @@ export function renderBoardNotes(el) {
    s.claimMode,
    s.picksHidden,
    s.colorMode,
+   authorDisplayMode,
    el.lens,
    twin?.otherId,
    totalPts,
@@ -463,9 +480,13 @@ export function renderBoardNotes(el) {
     ? `<div class="pts-bar" role="group" aria-label="Poängröstning"><button type="button" class="pts-btn" data-act="pts" data-delta="-10" ${myPts >= 10 ? '' : 'disabled'}>-10</button><span class="pts-val" title="Dina poäng här">${myPts}p</span><button type="button" class="pts-btn" data-act="pts" data-delta="10" ${ptsLeft >= 10 ? '' : 'disabled'}>+10</button><button type="button" class="pts-btn" data-act="pts" data-delta="25" ${ptsLeft >= 25 ? '' : 'disabled'}>+25</button></div>`
     : '';
   const claimPeer = n.claimedBy && rtPeers ? [...rtPeers.values()].find(p => p.id === n.claimedBy.id) : null;
-  const claimLabel = n.claimedBy ? (isAnon && n.claimedBy.id !== el.me.id ? 'Anonym' : n.claimedBy.id === el.me.id ? 'Din' : n.claimedBy.name) : '';
+  const claimShowAnon = Boolean(isAnon && n.claimedBy?.id !== el.me.id);
+  const claimLabel = n.claimedBy ? (claimShowAnon ? 'Anonym' : n.claimedBy.id === el.me.id ? 'Din' : n.claimedBy.name) : '';
+  const claimKey = n.claimedBy ? String(n.claimedBy.id || n.claimedBy.name || '') : '';
   const claim = n.claimedBy
-   ? `<span class="claim" style="--pc:${isAnon ? '#64748b' : (claimPeer?.color ?? '#52525b')}" title="Ansvarig: ${esc(isAnon && n.claimedBy.id !== el.me.id ? 'Anonym' : n.claimedBy.name)}">${icon('lock', 10)} ${esc(claimLabel)}</span>`
+   ? claimShowAnon
+    ? `<span class="claim" style="--pc:#64748b" title="Ansvarig: Anonym">${icon('lock', 10)} Anonym</span>`
+    : `<button type="button" class="claim ev-person-trigger" data-ev-person="${esc(claimKey)}" data-person-chip="${esc(claimKey)}" data-person-name="${esc(n.claimedBy.name)}" style="--pc:${esc(sanitizeCssColor(claimPeer?.color ?? '#52525b', '#52525b'))}" title="Ansvarig: ${esc(n.claimedBy.name)}">${icon('lock', 10)} ${esc(claimLabel)}</button>`
    : '';
   const cmtPill = commentCount
    ? `<button type="button" class="cmt-pill" data-act="comment" title="Öppna kommentarer">${icon('messageSquare', 10)} ${commentCount}</button>`
@@ -479,10 +500,21 @@ export function renderBoardNotes(el) {
       : '';
   const authorColor = isAnon
    ? '#64748b'
-   : (rtPeers ? [...rtPeers.values()].find(p => p.id === n.authorId || p.name === n.authorName)?.color : null) || colorFor(n.authorId || displayAuthor);
+   : (rtPeers ? [...rtPeers.values()].find(p => p.id === n.authorId || p.name === n.authorName)?.color : null) ||
+     colorFor(String(n.authorId || displayAuthor || n.id || ''));
+  const showFullAuthor = (el.authorDisplayOverride || el.doc?.settings?.authorDisplay || 'initials') === 'full';
+  const authorInit = isAnon ? '?' : initials(displayAuthor);
+  const authorLookup = String(n.authorEmail || n.authorId || displayAuthor || '');
+  const safeAuthorColor = esc(sanitizeCssColor(authorColor, '#64748b'));
+  const authorChipHtml =
+   n.kind === 'heading' || n.kind === 'text' || n.kind === 'ticket' || n.kind === 'qr'
+    ? ''
+    : isAnon
+      ? `<span class="author author-anon" title="Anonym">Anonym</span>`
+      : `<button type="button" class="author author-person-chip ev-person-trigger" data-ev-person="${esc(authorLookup)}" data-person-chip="${esc(authorLookup)}" data-person-name="${esc(displayAuthor)}" style="--ac:${safeAuthorColor}" title="${esc(displayAuthor)}${coCount > 0 ? ` (+${coCount})` : ''}" aria-label="Personkort för ${esc(displayAuthor)}"><span class="author-initials">${esc(authorInit)}</span>${showFullAuthor ? `<span class="author-full">${esc(displayAuthor)}</span>` : ''}${coCount > 0 ? `<span class="author-co">+${coCount}</span>` : ''}</button>`;
   const ticketHead =
    n.kind === 'ticket'
-    ? `<div class="ticket-head"><span class="ticket-no">#${ticketNo.get(n.id)}</span><span class="ticket-sender" title="Avsändare: ${esc(displayAuthor)}"><span class="ticket-sender-dot" style="--sc:${esc(sanitizeCssColor(authorColor, '#64748b'))}"></span><span>${esc(displayAuthor)}${coCount > 0 ? ` +${coCount}` : ''}</span></span></div>`
+    ? `<div class="ticket-head"><span class="ticket-no">#${ticketNo.get(n.id)}</span>${isAnon ? `<span class="ticket-sender" title="Avsändare: Anonym"><span class="ticket-sender-dot" style="--sc:#64748b"></span><span>Anonym</span></span>` : `<button type="button" class="ticket-sender ev-person-trigger" data-ev-person="${esc(authorLookup)}" data-person-chip="${esc(authorLookup)}" data-person-name="${esc(displayAuthor)}" title="Avsändare: ${esc(displayAuthor)}${coCount > 0 ? ` (+${coCount})` : ''}" aria-label="Personkort för ${esc(displayAuthor)}"><span class="ticket-sender-dot" style="--sc:${safeAuthorColor}"></span><span>${esc(showFullAuthor ? displayAuthor : authorInit)}${coCount > 0 ? ` +${coCount}` : ''}</span></button>`}</div>`
     : '';
   const mergePill = n.mergedFromTab
    ? `<span class="merge-origin-pill" title="Sammanslagen från fliken ${esc(n.mergedFromTab)}">Från ${esc(n.mergedFromTab)}</span>`
@@ -495,7 +527,7 @@ export function renderBoardNotes(el) {
   el._setNodeHtml(
    node,
    `${shapeBg}${ticketHead}${bodyHtml}
-<footer class="note-meta">${n.hidden && !n.masked ? `<span class="chip ghost">${icon('eyeOff', 11)} Bara du ser texten</span>` : ''}${n.liveRef ? `<span class="pulse-vote-chip" title="Live-länkad — uppdateras automatiskt från anteckning">⚡ Live</span>` : ''}${Number(n.pulseVotes) > 0 ? `<span class="pulse-vote-chip" title="Röster från ${esc(toolFullName('pulse'))}">⚡ ${Number(n.pulseVotes)}</span>` : ''}${limitBadgeHtml}${budgetChipHtml}${mergePill}${claim}${picks}${ptsBar}${twinPill}${cmtPill}${itemMetaHtml}<span class="author" title="${esc(displayAuthor)}${coCount > 0 ? ` (+${coCount})` : ''}">${n.kind === 'heading' || n.kind === 'text' || n.kind === 'ticket' || n.kind === 'qr' ? '' : `${esc(displayAuthor)}${coCount > 0 ? ` +${coCount}` : ''}`}</span></footer>
+<footer class="note-meta">${n.hidden && !n.masked ? `<span class="chip ghost">${icon('eyeOff', 11)} Bara du ser texten</span>` : ''}${n.liveRef ? `<span class="pulse-vote-chip" title="Live-länkad — uppdateras automatiskt från anteckning">⚡ Live</span>` : ''}${Number(n.pulseVotes) > 0 ? `<span class="pulse-vote-chip" title="Röster från ${esc(toolFullName('pulse'))}">⚡ ${Number(n.pulseVotes)}</span>` : ''}${limitBadgeHtml}${budgetChipHtml}${mergePill}${claim}${picks}${ptsBar}${twinPill}${cmtPill}${itemMetaHtml}${authorChipHtml}</footer>
 ${reactions ? `<div class="reactions">${reactions}</div>` : ''}
 ${editor ? `<div class="typing" style="--pc:${isAnon ? '#64748b' : esc(sanitizeCssColor(editor.color, '#64748b'))}">${icon('pencil', 11)} ${esc(isAnon ? 'Någon skriver…' : `${editor.name} skriver…`)}</div>` : ''}
 ${tools.length ? `<div class="note-tools" role="toolbar" aria-label="Lappverktyg">${tools.join('')}</div>` : ''}

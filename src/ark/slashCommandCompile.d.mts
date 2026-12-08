@@ -9,11 +9,11 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
     today?: null | undefined;
 }): {
     sheetId?: undefined;
-    key?: undefined;
     ops?: undefined;
     ok: boolean;
     error: any;
     command?: undefined;
+    key?: undefined;
     uiAction?: undefined;
     uiPayload?: undefined;
     insertText?: undefined;
@@ -27,9 +27,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
     ops: any[];
     uiAction: string | null;
     uiPayload: {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         name?: undefined;
         targetValue: string;
         lens?: undefined;
@@ -37,9 +37,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId?: undefined;
     } | {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name: string;
         lens?: undefined;
@@ -47,8 +47,8 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId?: undefined;
     } | {
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
         targetValue?: undefined;
         name?: undefined;
         title: string;
@@ -57,8 +57,8 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId?: undefined;
     } | {
-        title?: undefined;
         mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         count: number;
@@ -67,9 +67,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId?: undefined;
     } | {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         lens: string | null;
@@ -77,9 +77,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId?: undefined;
     } | {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         lens?: undefined;
@@ -87,8 +87,8 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed: string;
         demoId?: undefined;
     } | {
-        title?: undefined;
         count?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         lens?: undefined;
@@ -97,9 +97,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         mode: string;
         demoId?: undefined;
     } | {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         lens?: undefined;
@@ -107,9 +107,9 @@ export declare function compileSlashCommand(doc: any, commandOrId: any, { sheetI
         seed?: undefined;
         demoId: string;
     } | {
-        title?: undefined;
-        mode?: undefined;
         count?: undefined;
+        mode?: undefined;
+        title?: undefined;
         targetValue?: undefined;
         name?: undefined;
         lens?: undefined;

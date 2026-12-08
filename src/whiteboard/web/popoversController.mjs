@@ -195,6 +195,7 @@ export function toggleBoardPrefsPop(el) {
  const enterMode = el.getEnterMode();
  const themePref = el.getThemePreference();
  const blurOthers = el.getPersonalBlur();
+ const authorDisplay = el.authorDisplayOverride || el.doc?.settings?.authorDisplay || 'initials';
  const soundOn = isSoundEnabled();
  el._setNodeHtml(
   pop,
@@ -212,6 +213,12 @@ export function toggleBoardPrefsPop(el) {
    .join('')}
  </select>
 </label>
+<label class="pref-row">Författare på kort
+ <select name="authorDisplay">
+  <option value="initials" ${authorDisplay === 'initials' ? 'selected' : ''}>Initialer (standard)</option>
+  <option value="full" ${authorDisplay === 'full' ? 'selected' : ''}>Fullständigt namn</option>
+ </select>
+</label>
 <label class="check"><input type="checkbox" name="personalBlur" ${blurOthers ? 'checked' : ''}> Blurra andras lappar (bara för mig)</label>
 <label class="check"><input type="checkbox" name="soundOn" ${soundOn ? 'checked' : ''}> Ljudeffekter (opt-in)</label>`
  );
@@ -224,6 +231,17 @@ export function toggleBoardPrefsPop(el) {
  /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=enterMode]')).onchange = e =>
   el.setEnterMode(/** @type {HTMLSelectElement} */ (e.target).value);
  /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=themePref]')).onchange = e => el.setTheme(/** @type {HTMLSelectElement} */ (e.target).value);
+ /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=authorDisplay]')).onchange = e => {
+  const mode = /** @type {HTMLSelectElement} */ (e.target).value === 'full' ? 'full' : 'initials';
+  el.authorDisplayOverride = mode;
+  try {
+   globalThis.localStorage?.setItem?.('emergens.board.authorDisplay', mode);
+  } catch {
+   // Ignoreras
+  }
+  if (el.isAdmin && el.doc) void el.op({type: 'board.settings', patch: {authorDisplay: mode}});
+  el.queueRender();
+ };
  /** @type {HTMLInputElement} */ (pop.querySelector('input[name=personalBlur]')).onchange = e =>
   el.setPersonalBlur(/** @type {HTMLInputElement} */ (e.target).checked);
  /** @type {HTMLInputElement} */ (pop.querySelector('input[name=soundOn]')).onchange = e => {

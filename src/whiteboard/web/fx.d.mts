@@ -1,15 +1,16 @@
 /**
  * @param {HTMLElement} root
  * @param {string} text
- * @param {{ tone?: string, ms?: number, actionLabel?: string, actionHref?: string, onAction?: (() => void) | null }} [opts]
+ * @param {{ tone?: string, ms?: number, actionLabel?: string, actionHref?: string, onAction?: (() => void) | null, key?: string }} [opts]
  */
-export declare function toast(root: HTMLElement, text: string, { tone, ms, actionLabel, actionHref, onAction }?: {
+export declare function toast(root: HTMLElement, text: string, { tone, ms, actionLabel, actionHref, onAction, key }?: {
     tone?: string;
     ms?: number;
     actionLabel?: string;
     actionHref?: string;
     onAction?: (() => void) | null;
-}): HTMLDivElement;
+    key?: string;
+}): any;
 /**
  * Emojis som sprutar ut från en punkt (skärmkoordinater i root).
  * @param {HTMLElement} root

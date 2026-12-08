@@ -411,10 +411,11 @@ export function updateBoardCursors(el, cursors) {
 export async function openBoardLiveArkProjection(el) {
  if (!el?.boardId) return null;
  try {
+  const csrf = typeof el.csrfHeaders === 'function' ? el.csrfHeaders() : {};
   const res = await fetch(`${el.server}/api/live-projection`, {
    method: 'POST',
    credentials: 'same-origin',
-   headers: el.graphHeaders(),
+   headers: {...el.graphHeaders(), ...csrf, Accept: 'application/json'},
    body: JSON.stringify({
     sourceTool: 'whiteboard',
     sourceRoomId: el.boardId,
@@ -424,7 +425,8 @@ export async function openBoardLiveArkProjection(el) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
-   toast(el.boardEl, data?.error || 'Kunde inte starta live-Ark.', {tone: 'warn'});
+   const reason = data?.error || data?.message || (res.status === 419 ? 'Sessionen har gått ut (CSRF).' : `HTTP ${res.status}`);
+   toast(el.boardEl, `Kunde inte starta live-Ark: ${reason}`, {tone: 'warn', ms: 5500});
    return null;
   }
   if (data.adminKey && data.arkId && typeof STORE?.setItem === 'function') {
@@ -437,7 +439,14 @@ export async function openBoardLiveArkProjection(el) {
      bubbles: true,
      composed: true,
      cancelable: true,
-     detail: {roomUuid: data.arkId, roomId: data.arkId, url: targetUrl, tool: 'ark', title: `${el.doc?.title || 'Board'} · Live-Ark`}
+     detail: {
+      roomUuid: data.arkId,
+      roomId: data.arkId,
+      uuid: data.arkId,
+      url: targetUrl,
+      tool: 'ark',
+      title: data.title || `${el.doc?.title || 'Board'} · Live-Ark`
+     }
     })
    );
    if (unhandled && typeof globalThis.open === 'function') globalThis.open(targetUrl, '_blank', 'noopener');
@@ -449,8 +458,9 @@ export async function openBoardLiveArkProjection(el) {
   });
   openTarget();
   return data;
- } catch {
-  toast(el.boardEl, 'Kunde inte nå servern för live-Ark.', {tone: 'warn'});
+ } catch (err) {
+  const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+  toast(el.boardEl, `Kunde inte nå servern för live-Ark${reason}`, {tone: 'warn', ms: 5500});
   return null;
  }
 }

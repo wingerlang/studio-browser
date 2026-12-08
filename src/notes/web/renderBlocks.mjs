@@ -2,10 +2,27 @@
 
 import {describeLayerBadge} from '../../core/layerSecurity.mjs';
 import {renderItemMetaBadgesHtml} from '../../suite/itemMetaBar.mjs';
+import {formatQrHostHint, renderUnifiedQrCardHtml, resolveShareInfo} from '../../suite/share.mjs';
 import {escHtml, suiteName, toolShortName} from '../../suite/tokens.mjs';
 import {humanizeNotesText} from '../report.mjs';
 
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
+
+export function resolveNotesQrBlockInfo(el, b) {
+ const fallback = resolveShareInfo({
+  roomId: el.roomId,
+  tool: 'notes',
+  server: el.server,
+  shareUrl: el.getAttribute?.('share-url') || '',
+  code: el.getAttribute?.('room-code') || ''
+ });
+ const rawUrl = String(b?.qrUrl || '').trim();
+ const isRoomLinked = !rawUrl || rawUrl === 'room';
+ const qrUrl = isRoomLinked ? fallback.joinUrl : rawUrl;
+ const qrCode = String(b?.qrCode || '').trim() || (isRoomLinked ? fallback.code : '');
+ const label = String(b?.title || 'Skanna för att gå med').trim();
+ return {qrUrl, qrCode, label, isRoomLinked};
+}
 
 export function renderNotesBlockHtml(el, pageId, b, editable) {
  let inner = '';
@@ -134,6 +151,18 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
    `;
  } else if (b.kind === 'embed') {
   inner = `<div class="n-embed-surface" data-embed-mount="${escHtml(b.id)}" data-embed-page="${escHtml(pageId)}" data-embed-tool="${escHtml(b.embedTool || 'ark')}" data-embed-room="${escHtml(b.embedRoomId || '')}" data-embed-title="${escHtml(b.embedTitle || '')}"></div>`;
+ } else if (b.kind === 'qr') {
+  const qr = resolveNotesQrBlockInfo(el, b);
+  inner = `<div class="n-qr-block" data-n-qr-blk="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">
+    <button type="button" class="n-qr-card-btn" data-n-qr-enlarge="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Klicka för att visa stor QR-kod &amp; länk">
+     ${renderUnifiedQrCardHtml({joinUrl: qr.qrUrl, code: qr.qrCode, label: qr.label, hostHint: formatQrHostHint(qr.qrUrl), size: 156, compact: true})}
+    </button>
+    <div class="n-qr-block-tools">
+     <button type="button" class="n-btn" style="padding:3px 8px;font-size:11px" data-n-qr-enlarge="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">⤢ Förstora</button>
+     <button type="button" class="n-btn" style="padding:3px 8px;font-size:11px" data-copy-block="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">⧉ Kopiera QR-objekt</button>
+     ${editable ? `<button type="button" class="n-btn" style="padding:3px 8px;font-size:11px" data-n-qr-edit="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">✎ Redigera</button>` : ''}
+    </div>
+   </div>`;
  }
 
  const liveSourceLabel = b.liveRef ? [toolShortName(b.liveRef.sourceTool) || b.liveRef.sourceTool, b.liveRef.sourceTitle].filter(Boolean).join(' · ') : '';
@@ -173,6 +202,7 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
       <button type="button" data-slash-convert="bullets" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">• Punktlista</button>
       <button type="button" data-slash-convert="table" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">📊 Tabell</button>
       <button type="button" data-slash-convert="data_source" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">⚡ Live Datakälla</button>
+      <button type="button" data-slash-convert="qr" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">▣ QR-kod (/qr)</button>
       <button type="button" data-slash-finder data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">🔗 Länka rum / innehåll (/link)</button>
      </div>
     `

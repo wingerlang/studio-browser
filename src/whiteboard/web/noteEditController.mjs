@@ -1,14 +1,70 @@
 // Inline-redigering av lappar, rubriker, tickets och sektioner för Concept | Board (0 .innerHTML).
 
+import {parseQrToken} from '../../suite/liveWidgets.mjs';
 import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {buildBoardSampleOps} from '../../suite/sampleGenerators.mjs';
 import {isEmbeddedBoardHost} from './boardConstants.mjs';
+import {dom, openModal} from './panelDom.mjs';
+
+function openBoardQrEditModal(el, note) {
+ const rawUrl = String(note.qrUrl || '').trim();
+ const isRoomLinked = !rawUrl || rawUrl === 'room';
+ const titleInp = dom('input', {type: 'text', value: note.title || '', placeholder: 'Skanna för att gå med', maxlength: 120});
+ const linkMode = dom('input', {type: 'checkbox', checked: isRoomLinked});
+ const urlInp = dom('input', {
+  type: 'url',
+  value: isRoomLinked ? '' : rawUrl,
+  placeholder: 'https://… (valfri egen länk)',
+  disabled: isRoomLinked
+ });
+ const codeInp = dom('input', {type: 'text', value: note.qrCode || '', placeholder: 'Valfri kort kod', maxlength: 64});
+ linkMode.addEventListener('change', () => {
+  urlInp.disabled = linkMode.checked;
+ });
+ const form = dom(
+  'form',
+  {className: 'qr-edit-form', style: 'display:flex;flex-direction:column;gap:10px'},
+  dom('label', {className: 'field'}, dom('span', 'Etikett / rubrik'), titleInp),
+  dom('label', {className: 'check', style: 'display:flex;align-items:center;gap:8px;font-size:12.5px'}, linkMode, ' Peka alltid på detta rum (live)'),
+  dom('label', {className: 'field'}, dom('span', 'Egen webbadress (om ej detta rum)'), urlInp),
+  dom('label', {className: 'field'}, dom('span', 'Kod (valfri)'), codeInp),
+  dom(
+   'div',
+   {className: 'row end', style: 'gap:8px;margin-top:4px'},
+   dom('button', {type: 'button', className: 'btn', 'data-qr-cancel': true}, 'Avbryt'),
+   dom('button', {type: 'submit', className: 'btn primary'}, 'Spara QR-kort')
+  )
+ );
+ const {el: modalEl, close} = openModal(el, [dom('h2', 'Redigera QR-objekt'), form], {label: 'Redigera QR-objekt'});
+ form.querySelector('[data-qr-cancel]')?.addEventListener('click', () => close());
+ form.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const nextUrl = linkMode.checked ? 'room' : String(urlInp.value || '').trim() || 'room';
+  const parsedToken = parseQrToken(nextUrl);
+  const resolvedUrl = parsedToken ? (parsedToken.isCurrentRoom ? 'room' : parsedToken.safeTarget) : nextUrl;
+  await el.op({
+   type: 'note.update',
+   id: note.id,
+   patch: {
+    title: String(titleInp.value || '').trim(),
+    qrUrl: resolvedUrl,
+    qrCode: String(codeInp.value || '').trim()
+   }
+  });
+  close();
+ });
+ titleInp.focus();
+}
 
 export function startBoardEdit(el, id, {fresh = false} = {}) {
  if (el.editing && el.editing !== id) stopBoardEdit(el);
  const node = el.noteEls.get(id);
  const note = el.doc?.notes[id];
  if (!node || !note) return;
+ if (note.kind === 'qr') {
+  openBoardQrEditModal(el, note);
+  return;
+ }
  el.editing = id;
  el.rt?.presence({editing: id});
  const body = node.querySelector('.note-text');

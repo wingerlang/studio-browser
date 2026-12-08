@@ -2,6 +2,7 @@
 
 import {escHtml} from '../core/sanitize.mjs';
 import {qrSvg} from '../qr/qr.mjs';
+import {pushCanvasSelection, writeClipboardEntryToNative} from './clipboardHistory.mjs';
 import {getHostAdapter} from './hostAdapter.mjs';
 import {syncOverlayThemeMode} from './themes.mjs';
 import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay, trackOpenSuiteModal} from './toolElementBase.mjs';
@@ -150,6 +151,7 @@ export function openShareQrModal(
   </div>
   <div class="suite-qr-dialog-actions">
    <button type="button" class="suite-qr-btn" data-sqr="present">⤢ Visa i helskärm</button>
+   <button type="button" class="suite-qr-btn" data-sqr="copy-qr-object" title="Kopiera som live QR-objekt för Board, Notes eller Deck">⧉ Kopiera QR-objekt</button>
   </div>
   ${extraHtml}
  `;
@@ -242,6 +244,17 @@ export function openShareQrModal(
    setTimeout(() => {
     if (btn.isConnected) btn.textContent = 'Kopiera länk';
    }, 1600);
+  } else if (act === 'copy-qr-object') {
+   const entry = pushCanvasSelection([{kind: 'qr', title, text: '', qrUrl: safeUrl || 'room', qrCode: safeCode, x: 0, y: 0, w: 220, h: 250}], {
+    sourceTool: 'suite',
+    sourceTitle: title
+   });
+   if (entry) writeClipboardEntryToNative(entry, null);
+   btn.textContent = 'QR-objekt kopierat ✓';
+   onCopied?.('qr', safeUrl);
+   setTimeout(() => {
+    if (btn.isConnected) btn.textContent = '⧉ Kopiera QR-objekt';
+   }, 1800);
   } else if (act === 'copy-code' && safeCode) {
    globalThis.navigator?.clipboard?.writeText?.(safeCode);
    btn.textContent = 'Kopierad ✓';

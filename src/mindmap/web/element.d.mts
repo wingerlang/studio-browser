@@ -276,6 +276,7 @@ export declare class EmergensMindmap extends ConceptToolElement {
     graphHeaders(): {
         'content-type': string;
     };
+    csrfHeaders(): Record<string, string>;
     ensureGraphCatalog(force?: boolean): {
         constants: any;
         ranges: any[];

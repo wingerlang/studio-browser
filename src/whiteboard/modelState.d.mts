@@ -228,6 +228,7 @@ export type Settings = {
     theme?: string | null;
     anonymous?: boolean;
     blurOthers?: boolean;
+    authorDisplay?: 'initials' | 'full';
     tabs?: Array<{
         id: string;
         title: string;
@@ -301,7 +302,7 @@ export type BoardState = {
  *  timePoll: null | {startedAt: number, endsAt: number, votes: Record<string, 'more' | 'next'>},
  *  lastFx?: Record<string, unknown> | null,
  *  frozen: boolean, maxNotesPerUser: number,
- *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean,
+ *  font?: string, theme?: string | null, anonymous?: boolean, blurOthers?: boolean, authorDisplay?: 'initials' | 'full',
  *  tabs?: Array<{id: string, title: string, hidden?: boolean, members?: string[]}>
  * }} Settings
  */
@@ -402,4 +403,5 @@ export declare const SETTINGS_SCHEMA: {
     theme: (v: any) => string | null | undefined;
     anonymous: BooleanConstructor;
     blurOthers: BooleanConstructor;
+    authorDisplay: (v: any) => any;
 };

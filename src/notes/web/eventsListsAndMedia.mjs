@@ -2,10 +2,13 @@
 
 import {flashCopiedElement, pushClipboardEntry} from '../../suite/clipboardHistory.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
+import {parseQrToken} from '../../suite/liveWidgets.mjs';
+import {openShareQrModal} from '../../suite/share.mjs';
 import {startCornerResize} from '../../suite/resize.mjs';
 import {toggleSelection} from '../../suite/tokens.mjs';
 import {canAddNotes, canEditNotes} from '../model.mjs';
 import {looksLikeChecklist, parseChecklistText, resolveListBackspaceAction} from '../parsers.mjs';
+import {resolveNotesQrBlockInfo} from './renderBlocks.mjs';
 import {claimNotesBind, querySelfAndAll} from './sync.mjs';
 
 const TRANSFER_MIME = 'application/x-emergens-studio';
@@ -200,6 +203,99 @@ export function bindNotesListAndBlockActions(el, s, pageToTransferItems) {
   const page = el.doc?.pages?.[node.dataset.pageId];
   const blk = page?.blocks?.find(b => b.id === node.dataset.nImgEnlarge);
   if (blk?.imageUrl) openMediaViewer(el.root, {src: blk.imageUrl, title: blk.text || page?.title || 'Bild', caption: blk.text || ''});
+ });
+ onClick('[data-n-qr-enlarge]', (node, e) => {
+  e.stopPropagation();
+  const page = el.doc?.pages?.[node.dataset.pageId];
+  const blk = page?.blocks?.find(b => b.id === node.dataset.nQrEnlarge);
+  if (!blk) return;
+  const qr = resolveNotesQrBlockInfo(el, blk);
+  openShareQrModal(el.shell || el.root, {
+   title: qr.label || 'QR-kod',
+   joinUrl: qr.qrUrl,
+   code: qr.qrCode,
+   themeSourceEl: el.shell
+  });
+ });
+ onClick('[data-n-qr-edit]', (node, e) => {
+  e.stopPropagation();
+  const page = el.doc?.pages?.[node.dataset.pageId];
+  const blk = page?.blocks?.find(b => b.id === node.dataset.nQrEdit);
+  if (!blk || !el.shell) return;
+  el.shell.querySelector('.n-qr-edit-backdrop')?.remove();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'n-modal-backdrop n-qr-edit-backdrop';
+  const card = document.createElement('div');
+  card.className = 'n-modal';
+  const titleEl = document.createElement('h3');
+  titleEl.textContent = 'Redigera QR-objekt';
+  const form = document.createElement('form');
+  form.style.cssText = 'display:flex;flex-direction:column;gap:10px;margin-top:10px';
+  const labelTitle = document.createElement('label');
+  labelTitle.textContent = 'Etikett';
+  const inpTitle = document.createElement('input');
+  inpTitle.type = 'text';
+  inpTitle.value = blk.title || 'Skanna för att gå med';
+  labelTitle.append(inpTitle);
+  const chkRow = document.createElement('label');
+  chkRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:12.5px';
+  const inpRoom = document.createElement('input');
+  inpRoom.type = 'checkbox';
+  const curUrl = String(blk.qrUrl || '').trim();
+  const isRoom = !curUrl || curUrl === 'room';
+  inpRoom.checked = isRoom;
+  chkRow.append(inpRoom, document.createTextNode(' Peka alltid på detta rum (live)'));
+  const labelUrl = document.createElement('label');
+  labelUrl.textContent = 'Egen länk (om ej detta rum)';
+  const inpUrl = document.createElement('input');
+  inpUrl.type = 'url';
+  inpUrl.value = isRoom ? '' : curUrl;
+  inpUrl.placeholder = 'https://…';
+  inpUrl.disabled = isRoom;
+  inpRoom.addEventListener('change', () => {
+   inpUrl.disabled = inpRoom.checked;
+  });
+  labelUrl.append(inpUrl);
+  const labelCode = document.createElement('label');
+  labelCode.textContent = 'Kod (valfri)';
+  const inpCode = document.createElement('input');
+  inpCode.type = 'text';
+  inpCode.value = blk.qrCode || '';
+  labelCode.append(inpCode);
+  const rowBtns = document.createElement('div');
+  rowBtns.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:6px';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'n-btn';
+  cancelBtn.textContent = 'Avbryt';
+  cancelBtn.onclick = () => backdrop.remove();
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'submit';
+  saveBtn.className = 'n-btn primary';
+  saveBtn.textContent = 'Spara QR-kort';
+  rowBtns.append(cancelBtn, saveBtn);
+  form.append(labelTitle, chkRow, labelUrl, labelCode, rowBtns);
+  form.onsubmit = ev => {
+   ev.preventDefault();
+   const rawNext = inpRoom.checked ? 'room' : String(inpUrl.value || '').trim() || 'room';
+   const parsed = parseQrToken(rawNext);
+   el.sendOp({
+    type: 'block:update',
+    pageId: node.dataset.pageId,
+    blockId: blk.id,
+    title: String(inpTitle.value || '').trim(),
+    qrUrl: parsed ? (parsed.isCurrentRoom ? 'room' : parsed.safeTarget) : rawNext,
+    qrCode: String(inpCode.value || '').trim()
+   });
+   backdrop.remove();
+  };
+  backdrop.addEventListener('click', ev => {
+   if (ev.target === backdrop) backdrop.remove();
+  });
+  card.append(titleEl, form);
+  backdrop.append(card);
+  el.shell.append(backdrop);
+  inpTitle.focus();
  });
  onClick('[data-n-img-align]', (btn, e) => {
   e.stopPropagation();

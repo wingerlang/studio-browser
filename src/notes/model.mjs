@@ -10,7 +10,7 @@ import {resolveConcurrentEmptyBlockEdit} from './collabGuard.mjs';
 
 export const NOTES_TEMPLATES = ['blank', 'meeting_notes', 'project_keep'];
 export const NOTES_VIEW_MODES = ['keep', 'notebook'];
-export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'bullets', 'table', 'data_source', 'embed', 'image'];
+export const NOTES_BLOCK_KINDS = ['heading', 'paragraph', 'checklist', 'bullets', 'table', 'data_source', 'embed', 'image', 'qr'];
 
 export function createNotesState({
  id = `n_${Date.now().toString(36)}`,
@@ -289,6 +289,12 @@ function normalizeBlockData(b) {
   else delete out.h;
   if (NOTES_BLOCK_ALIGNS.includes(out.align)) out.align = out.align;
   else delete out.align;
+ } else if (out.kind === 'qr') {
+  out.title = safeStr(out.title || 'Skanna för att gå med').slice(0, 120);
+  out.qrUrl = safeStr(out.qrUrl || 'room').slice(0, 512) || 'room';
+  if (out.qrCode) out.qrCode = safeStr(out.qrCode).slice(0, 64);
+  else delete out.qrCode;
+  out.text = safeStr(out.text);
  } else if (out.kind === 'checklist') out.items = normalizeChecklistItems(out.items, '');
  else if (out.kind === 'bullets') out.items = normalizeBulletItems(out.items, '');
  else if (out.kind === 'table' || out.kind === 'data_source') {
@@ -577,6 +583,11 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
     if (w !== null) block.w = w;
     if (h !== null) block.h = h;
     if (NOTES_BLOCK_ALIGNS.includes(op.align)) block.align = op.align;
+   } else if (kind === 'qr') {
+    block.title = safeStr(op.title || 'Skanna för att gå med').slice(0, 120);
+    block.qrUrl = safeStr(op.qrUrl || 'room').slice(0, 512) || 'room';
+    if (op.qrCode) block.qrCode = safeStr(op.qrCode).slice(0, 64);
+    block.text = safeStr(op.text);
    }
    const idx = typeof op.index === 'number' ? Math.max(0, Math.min(page.blocks.length, op.index)) : page.blocks.length;
    page.blocks.splice(idx, 0, block);
@@ -628,10 +639,21 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    if ((op.kind === 'paragraph' || op.kind === 'heading') && op.items === undefined) {
     delete block.items;
    }
+   if (block.kind === 'qr') {
+    block.title = safeStr(block.title || 'Skanna för att gå med').slice(0, 120);
+    block.qrUrl = safeStr(block.qrUrl || 'room').slice(0, 512) || 'room';
+   }
    if (op.sourceConfig) block.sourceConfig = {...(block.sourceConfig || {}), ...op.sourceConfig};
    if (op.embedTool !== undefined) block.embedTool = safeStr(op.embedTool);
    if (op.embedRoomId !== undefined) block.embedRoomId = safeStr(op.embedRoomId);
    if (op.imageUrl !== undefined) block.imageUrl = sanitizeNoteImageUrl(op.imageUrl);
+   if (op.title !== undefined) block.title = safeStr(op.title).slice(0, 120);
+   if (op.qrUrl !== undefined) block.qrUrl = safeStr(op.qrUrl).slice(0, 512) || 'room';
+   if (op.qrCode !== undefined) {
+    const cleanCode = safeStr(op.qrCode).slice(0, 64);
+    if (cleanCode) block.qrCode = cleanCode;
+    else delete block.qrCode;
+   }
    if (op.w !== undefined) {
     const w = sanitizeBlockDim(op.w, 120, 1200);
     if (w !== null) block.w = w;

@@ -482,6 +482,7 @@ export function renderSourceWorkspaceNodes(doc, host) {
      {class: 'src-seg', role: 'group', 'aria-label': 'Visningsläge'},
      SOURCE_VIEW_MODES.map(m => el(doc, 'button', {type: 'button', class: mode === m ? 'on' : '', 'data-mode-set': m, text: VIEW_MODE_LABELS[m]}))
     ),
+    host.canMutate ? el(doc, 'button', {type: 'button', class: 'src-btn sm', 'data-open-modal': 'sqlite-connect', text: '🗄️ Databas / SQLite'}) : null,
     host.canMutate
      ? el(doc, 'div', {class: 'src-add-wrap'}, [
         el(doc, 'button', {type: 'button', class: 'src-btn primary', 'data-toggle-add': true, text: '+ Lägg till'}),
@@ -496,6 +497,7 @@ export function renderSourceWorkspaceNodes(doc, host) {
             el(doc, 'button', {type: 'button', 'data-open-kind': 'decision', text: '⚖ Nytt Beslut'}),
             el(doc, 'button', {type: 'button', 'data-open-kind': 'card', text: '✦ Nytt kort / anteckning'}),
             el(doc, 'button', {type: 'button', 'data-sync-folder': true, text: '📁 Synka lokal mapp…'}),
+            el(doc, 'button', {type: 'button', 'data-open-modal': 'sqlite-connect', text: '🗄️ Koppla databas / SQLite'}),
             el(doc, 'button', {type: 'button', 'data-open-modal': 'ingest', text: '⚡ Ta emot JSON / Webhook'})
            ])
          : null

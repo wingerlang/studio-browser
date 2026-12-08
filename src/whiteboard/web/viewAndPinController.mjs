@@ -1,6 +1,6 @@
 // Vy, zoom, tema, skärmnålar och följ-läge för Concept | Board (0 .innerHTML).
 
-import {applyStudioTheme, normalizeStudioThemeId, renderThemeBackdrop} from '../../suite/tokens.mjs';
+import {applyStudioTheme, getStudioTheme, normalizeStudioThemeId, renderThemeBackdrop} from '../../suite/tokens.mjs';
 import {isEmbeddedBoardHost, STORE} from './boardConstants.mjs';
 import {toast} from './fx.mjs';
 import {collectParticipants} from './participantsDrawer.mjs';
@@ -46,6 +46,7 @@ export function setBoardTheme(el, pref) {
 
 export function applyBoardTheme(el, {force = false} = {}) {
  const resolved = el.getThemePreference();
+ el._personCardCtrl?.setThemeMode?.(getStudioTheme(resolved).mode === 'light' ? 'light' : 'dark');
  if (!force && el._appliedThemeId === resolved) return;
  el._appliedThemeId = resolved;
  applyStudioTheme(el, resolved);

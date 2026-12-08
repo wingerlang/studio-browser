@@ -404,7 +404,7 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     renderConnectHint(): void;
     applyPhase(index: any, phases: any): Promise<void>;
     renderPhaseBanner(): void;
-    spotlightTop(): Promise<HTMLDivElement | undefined>;
+    spotlightTop(): Promise<any>;
     nextSpotlight(): Promise<any>;
     renderSpotlight(): void;
     renderTimePoll(): void;

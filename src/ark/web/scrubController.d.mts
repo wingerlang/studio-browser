@@ -8,10 +8,10 @@ export declare function formatScrubRaw(nextNum: any, origRaw?: string, colType?:
 /** Kontrollerar om en cell kan scrubbas med Alt+drag (inklusive Zero-Leak-spärr). */
 export declare function canScrubCell(doc: any, sheetId: any, key: any, evaluatedCells?: null): {
     mode?: undefined;
-    key?: undefined;
     ok: boolean;
     blocked: boolean;
     reason: string | undefined;
+    key?: undefined;
     colType?: undefined;
     origRaw?: undefined;
     startValue?: undefined;

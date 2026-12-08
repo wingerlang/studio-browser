@@ -13,11 +13,11 @@ export declare function compileFillDsl(input: any, { doc, sheetId, startCol, sta
     startCol?: number | undefined;
     startRow?: number | undefined;
 }): {
+    ops?: undefined;
+    summary?: undefined;
     ok: boolean;
     error: string;
-    ops?: undefined;
     cellCount?: undefined;
-    summary?: undefined;
     bounds?: undefined;
 } | {
     error?: undefined;

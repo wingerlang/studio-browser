@@ -87,6 +87,16 @@ export const NOTE_OPS = {
   if (p.title !== undefined) next.title = clampText(safeStr(p.title), 120);
   if (p.text !== undefined) next.text = clampText(safeStr(p.text), LIMITS.text);
   if (p.kind !== undefined && NOTE_KINDS.has(p.kind)) next.kind = p.kind;
+  if (p.qrUrl !== undefined) {
+   const cleanQr = clampText(safeStr(p.qrUrl).trim(), 512);
+   if (cleanQr) next.qrUrl = cleanQr;
+   else delete next.qrUrl;
+  }
+  if (p.qrCode !== undefined) {
+   const cleanCode = clampText(safeStr(p.qrCode).trim(), 64);
+   if (cleanCode) next.qrCode = cleanCode;
+   else delete next.qrCode;
+  }
   if (p.headers !== undefined || p.rows !== undefined || next.kind === 'table') {
    if (p.headers !== undefined || p.rows !== undefined || !Array.isArray(next.headers)) {
     const tbl = sanitizeBoardTable(p.headers ?? next.headers, p.rows ?? next.rows);
@@ -171,6 +181,8 @@ export const NOTE_OPS = {
    p.headers !== undefined ||
    p.rows !== undefined ||
    p.kind !== undefined ||
+   p.qrUrl !== undefined ||
+   p.qrCode !== undefined ||
    p.tags !== undefined;
   if (contentTouched && actor?.id) {
    next.contributorIds = [...new Set([...(Array.isArray(note.contributorIds) ? note.contributorIds : [note.authorId].filter(Boolean)), actor.id])];

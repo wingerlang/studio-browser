@@ -30,8 +30,8 @@ export declare function renderMiniChartSvgDom(dataset: MiniChartDataset | null, 
 export declare function attachLivingProseController(el: any, opts?: {}): {
     session: {
         setValue: (targetOrToken: any, nextValue: any) => {
-            value?: undefined;
             docId?: undefined;
+            value?: undefined;
             sheetId?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
@@ -79,12 +79,13 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
             access: any;
         }[];
         resolveToken: (rawToken: any) => {
-            label?: undefined;
-            target?: undefined;
-            title?: undefined;
             unit?: undefined;
+            target?: undefined;
             docId?: undefined;
+            title?: undefined;
+            label?: undefined;
             sheetId?: undefined;
+            chartType?: undefined;
             range?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
@@ -97,11 +98,11 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
             max: number;
             step: number;
             dirty: boolean;
-            chartType?: undefined;
             dataset?: undefined;
             isArkNumeric?: undefined;
         } | {
             title?: undefined;
+            chartType?: undefined;
             range?: undefined;
             kind: string;
             ok: boolean;
@@ -119,19 +120,19 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
             unit: string;
             label: string;
             display: string;
-            chartType?: undefined;
             dataset?: undefined;
             isArkNumeric?: undefined;
         } | {
-            value?: undefined;
-            label?: undefined;
-            target?: undefined;
             unit?: undefined;
+            target?: undefined;
+            docId?: undefined;
+            value?: undefined;
             step?: undefined;
             min?: undefined;
             max?: undefined;
-            docId?: undefined;
+            label?: undefined;
             sheetId?: undefined;
+            dirty?: undefined;
             range?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
@@ -149,16 +150,16 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
                 isEmpty: boolean;
             };
             display: string | undefined;
-            dirty?: undefined;
             isArkNumeric?: undefined;
         } | {
-            value?: undefined;
-            label?: undefined;
-            target?: undefined;
             unit?: undefined;
+            target?: undefined;
+            value?: undefined;
             step?: undefined;
             min?: undefined;
             max?: undefined;
+            label?: undefined;
+            dirty?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
             kind: string;
@@ -171,22 +172,21 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
             title: string;
             dataset: Record<string, any>;
             display: string;
-            dirty?: undefined;
             isArkNumeric?: undefined;
         } | {
-            label?: undefined;
-            target?: undefined;
-            title?: undefined;
             unit?: undefined;
+            target?: undefined;
+            docId?: undefined;
+            title?: undefined;
             step?: undefined;
             min?: undefined;
             max?: undefined;
-            docId?: undefined;
+            label?: undefined;
             sheetId?: undefined;
+            chartType?: undefined;
             range?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
-            chartType?: undefined;
             dataset?: undefined;
             kind: string;
             ok: boolean;
@@ -329,12 +329,13 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
         };
     };
     resolveTokenForRender: (raw: any) => {
-        label?: undefined;
-        target?: undefined;
-        title?: undefined;
         unit?: undefined;
+        target?: undefined;
         docId?: undefined;
+        title?: undefined;
+        label?: undefined;
         sheetId?: undefined;
+        chartType?: undefined;
         range?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
@@ -347,11 +348,11 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
         max: number;
         step: number;
         dirty: boolean;
-        chartType?: undefined;
         dataset?: undefined;
         isArkNumeric?: undefined;
     } | {
         title?: undefined;
+        chartType?: undefined;
         range?: undefined;
         kind: string;
         ok: boolean;
@@ -369,19 +370,19 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
         unit: string;
         label: string;
         display: string;
-        chartType?: undefined;
         dataset?: undefined;
         isArkNumeric?: undefined;
     } | {
-        value?: undefined;
-        label?: undefined;
-        target?: undefined;
         unit?: undefined;
+        target?: undefined;
+        docId?: undefined;
+        value?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
-        docId?: undefined;
+        label?: undefined;
         sheetId?: undefined;
+        dirty?: undefined;
         range?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
@@ -399,16 +400,16 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
             isEmpty: boolean;
         };
         display: string | undefined;
-        dirty?: undefined;
         isArkNumeric?: undefined;
     } | {
-        value?: undefined;
-        label?: undefined;
-        target?: undefined;
         unit?: undefined;
+        target?: undefined;
+        value?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
+        label?: undefined;
+        dirty?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
         kind: string;
@@ -421,22 +422,21 @@ export declare function attachLivingProseController(el: any, opts?: {}): {
         title: string;
         dataset: Record<string, any>;
         display: string;
-        dirty?: undefined;
         isArkNumeric?: undefined;
     } | {
-        label?: undefined;
-        target?: undefined;
-        title?: undefined;
         unit?: undefined;
+        target?: undefined;
+        docId?: undefined;
+        title?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
-        docId?: undefined;
+        label?: undefined;
         sheetId?: undefined;
+        chartType?: undefined;
         range?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
-        chartType?: undefined;
         dataset?: undefined;
         kind: string;
         ok: boolean;

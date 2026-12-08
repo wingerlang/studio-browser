@@ -1608,14 +1608,15 @@ tr[data-row='0'] .a-cell.is-frozen-row {
  display: inline-flex;
  align-items: center;
  gap: 10px;
- padding: 8px 14px;
- border-radius: 8px;
- background: var(--surface-2);
+ padding: 6px 14px;
+ border-radius: 999px;
+ background: color-mix(in srgb, var(--surface-2) 92%, transparent);
  border: 1px solid var(--accent);
  color: var(--text);
  font-size: 12.5px;
- font-weight: 600;
- box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+ font-weight: 500;
+ backdrop-filter: blur(16px) saturate(140%);
+ box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
 }
 
 .a-toast-btn {

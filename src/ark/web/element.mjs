@@ -9,6 +9,7 @@ import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
+import {coalesceHostToast} from '../../suite/toastCoalescer.mjs';
 import {bridgeAddonsToCommandPalette} from '../../suite/toolAddonHost.mjs';
 import {
  applyStudioTheme,
@@ -694,10 +695,11 @@ export class EmergensArk extends ConceptToolElement {
 
  /** @this {EmergensArkHost} */
  showToast(msg, action = null) {
-  this.toastMsg = msg;
+  const coalesced = coalesceHostToast(this, msg);
+  this.toastMsg = coalesced.text;
   const actions = Array.isArray(action) ? action.filter(Boolean) : action ? [action] : [];
   this.toastAction = actions.length ? actions : null;
-  this.announceLive(msg);
+  this.announceLive(coalesced.text);
   clearTimeout(this.toastTimer);
   this.toastTimer = setTimeout(
    () => {

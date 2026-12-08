@@ -1,6 +1,7 @@
 // Kommandopalett, sökning, Magic Finder, live-widgets, rumskontext och skickning mellan verktyg.
 
 import {openDemoGalleryModal} from '../../suite/demoGalleryModal.mjs';
+import {readCsrfHeaders} from '../../suite/toastCoalescer.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {buildWidgetUpdateOp, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
 import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
@@ -440,7 +441,7 @@ export async function startLiveBoardProjection(host) {
  const roomId = host.roomId || host.doc?.id;
  if (!sheet || !roomId) return null;
  try {
-  const headers = {'content-type': 'application/json', Accept: 'application/json'};
+  const headers = {'content-type': 'application/json', Accept: 'application/json', ...readCsrfHeaders(document)};
   const tkt = host.getAttribute('ticket') || '';
   const adm = host.getAttribute('admin-key') || localStorage.getItem(`emergens.board.admin.${roomId}`) || '';
   if (tkt) headers.authorization = `Bearer ${tkt}`;
@@ -458,7 +459,8 @@ export async function startLiveBoardProjection(host) {
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
-   host.showToast(data?.error || 'Kunde inte starta Live-Board-synk.');
+   const reason = data?.error || data?.message || (res.status === 419 ? 'Sessionen har gått ut (CSRF).' : `HTTP ${res.status}`);
+   host.showToast(`Kunde inte starta Live-Board-synk: ${reason}`);
    return null;
   }
   if (data.adminKey && data.boardId) localStorage.setItem(`emergens.board.admin.${data.boardId}`, data.adminKey);
@@ -469,7 +471,14 @@ export async function startLiveBoardProjection(host) {
      bubbles: true,
      composed: true,
      cancelable: true,
-     detail: {roomUuid: data.boardId, roomId: data.boardId, url: targetUrl, tool: 'whiteboard', title: `${host.doc?.title || 'Ark'} · Live-Board`}
+     detail: {
+      roomUuid: data.boardId,
+      roomId: data.boardId,
+      uuid: data.boardId,
+      url: targetUrl,
+      tool: 'whiteboard',
+      title: data.title || `${host.doc?.title || 'Ark'} · Live-Board`
+     }
     })
    );
    if (unhandled && typeof globalThis.open === 'function') globalThis.open(targetUrl, '_blank', 'noopener');
@@ -480,8 +489,9 @@ export async function startLiveBoardProjection(host) {
   });
   openBoard();
   return data;
- } catch {
-  host.showToast('Kunde inte nå servern för Live-Board-synk.');
+ } catch (err) {
+  const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+  host.showToast(`Kunde inte nå servern för Live-Board-synk${reason}`);
   return null;
  }
 }

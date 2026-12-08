@@ -24,6 +24,7 @@ export type HostAdapterConfig = {
     }) => Promise<Record<string, unknown> | null>) | null;
     togglePinDocument: ((documentId: string, pinned: boolean) => void | Promise<void>) | null;
     recordVisit: ((documentId: string) => void | Promise<void>) | null;
+    getEntityContext?: (() => Record<string, unknown> | null) | null;
 };
 /**
  * Konfigurerar global host-adapter för värdspecifika endpoints och datakällor.

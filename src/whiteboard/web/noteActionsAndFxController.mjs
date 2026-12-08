@@ -3,10 +3,11 @@
 import {findOpenSpot, newId} from '../model.mjs';
 import {pushClipboardEntry} from '../../suite/clipboardHistory.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
-import {resolveShareInfo} from '../../suite/share.mjs';
+import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {computeChecklistHeight, computeTableHeight} from './boardConstants.mjs';
 import {burst, confetti, toast} from './fx.mjs';
 import {DEFAULT_PHASES, openComments, openTwinMerge} from './panels.mjs';
+import {resolveBoardQrNoteInfo} from './renderNotes.mjs';
 import {findOpenSpotInSection} from './spatialIntel.mjs';
 
 export function runBoardNoteAction(el, act, id, btn) {
@@ -37,23 +38,26 @@ export function runBoardNoteAction(el, act, id, btn) {
   case 'enlarge':
    if (note?.imageUrl) openMediaViewer(el.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
    return;
+  case 'enlarge-qr':
+   if (note?.kind === 'qr') {
+    const info = resolveBoardQrNoteInfo(el, note);
+    openShareQrModal(el.root, {
+     title: note.title || 'QR-kod',
+     joinUrl: info.qrUrl,
+     code: info.qrCode,
+     themeSourceEl: el.boardEl
+    });
+   }
+   return;
   case 'copy':
    if (note) {
-    const fallback =
-     note.kind === 'qr'
-      ? resolveShareInfo({
-         roomId: el.boardId,
-         tool: 'whiteboard',
-         server: el.server,
-         shareUrl: el.getAttribute('share-url') || '',
-         code: el.getAttribute('room-code') || ''
-        })
-      : null;
-    const qrUrl = note.kind === 'qr' ? note.qrUrl || el.meta?.joinUrl || fallback?.joinUrl || '' : '';
-    const qrCode = note.kind === 'qr' ? note.qrCode || el.meta?.code || fallback?.code || '' : '';
+    const qrInfo = note.kind === 'qr' ? resolveBoardQrNoteInfo(el, note) : null;
+    const rawQrSetting = note.kind === 'qr' ? String(note.qrUrl || '').trim() : '';
+    const qrUrl = note.kind === 'qr' ? (!rawQrSetting || rawQrSetting === 'room' ? 'room' : qrInfo.qrUrl) : '';
+    const qrCode = note.kind === 'qr' ? qrInfo.qrCode : '';
     const plain =
      note.kind === 'qr'
-      ? [note.title || 'QR-kod', qrCode ? `Kod: ${qrCode}` : '', qrUrl].filter(Boolean).join('\n')
+      ? [note.title || 'QR-kod', qrCode ? `Kod: ${qrCode}` : '', qrInfo.qrUrl].filter(Boolean).join('\n')
       : note.imageUrl || [note.title, note.text].filter(Boolean).join('\n');
     if (plain) void navigator.clipboard?.writeText?.(plain);
     pushClipboardEntry({

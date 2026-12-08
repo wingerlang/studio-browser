@@ -1,5 +1,7 @@
 // Vy- och modalrendering (rena HTML-strängar, 0 .innerHTML) för Concept | Notes.
 
+import {describeLayerBadge} from '../../core/layerSecurity.mjs';
+import {formatQrHostHint, renderUnifiedQrCardHtml} from '../../suite/share.mjs';
 import {
  describeSaveState,
  escHtml,
@@ -16,6 +18,7 @@ import {
 } from '../../suite/tokens.mjs';
 import {canAddNotes, canEditNotes, getChecklistProgress, getNotesPermissions} from '../model.mjs';
 import {humanizeNotesText, notesToHtml, notesToMarkdown} from '../report.mjs';
+import {renderNotesBlockHtml, resolveNotesQrBlockInfo} from './renderBlocks.mjs';
 
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
 
@@ -218,6 +221,10 @@ export function renderKeepCardPreviewHtml(el, page, editable) {
    if (b.kind === 'embed') {
     return `<div style="font-size:11.5px;opacity:0.8">🧩 Inbäddad ${escHtml(b.embedTool)}</div>`;
    }
+   if (b.kind === 'qr') {
+    const qr = resolveNotesQrBlockInfo(el, b);
+    return `<div class="n-card-qr-wrap" data-stop-card>${renderUnifiedQrCardHtml({joinUrl: qr.qrUrl, code: qr.qrCode, label: qr.label, hostHint: formatQrHostHint(qr.qrUrl), size: 108, compact: true})}</div>`;
+   }
    return '';
   })
   .join('');
@@ -395,6 +402,7 @@ export function renderPageEditorHtml(el, page, editable) {
       <button type="button" class="n-btn" data-add-blk="bullets" data-page-id="${escHtml(page.id)}">• Punktlista</button>
       <button type="button" class="n-btn" data-add-blk="table" data-page-id="${escHtml(page.id)}">+ Tabell</button>
       <button type="button" class="n-btn" data-add-blk="data_source" data-page-id="${escHtml(page.id)}">+ Live Datakälla</button>
+      <button type="button" class="n-btn" data-add-blk="qr" data-page-id="${escHtml(page.id)}">+ QR-kod</button>
      </div>
     `
       : ''

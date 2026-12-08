@@ -3,7 +3,7 @@
 import {canEdit, newId} from '../model.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText} from '../../notes/parsers.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
-import {regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
+import {parseQrToken, regenerateLiveWidgetIdsInText} from '../../suite/liveWidgets.mjs';
 import {
  isToolElementActiveForClipboard,
  normalizePasteGroup,
@@ -76,7 +76,14 @@ export function copySelectedBoardNotes(el, e = null, {overrideNoteIds = null, ov
    const rows = Array.isArray(n.rows) ? n.rows : [];
    readableText = [hdrs.join(' | '), ...rows.map(r => (Array.isArray(r) ? r.join(' | ') : ''))].filter(Boolean).join('\n');
   }
-  const qrMeta = n.kind === 'qr' ? {title: n.title || el.doc?.title || 'QR-kod', qrUrl: n.qrUrl || roomQrUrl, qrCode: n.qrCode || roomQrCode} : null;
+  const qrMeta =
+   n.kind === 'qr'
+    ? {
+       title: n.title || el.doc?.title || 'QR-kod',
+       qrUrl: !n.qrUrl || n.qrUrl === 'room' ? 'room' : n.qrUrl,
+       qrCode: n.qrCode || roomQrCode
+      }
+    : null;
   return {
    ...n,
    ...(qrMeta || {}),
@@ -138,6 +145,20 @@ export function handleBoardPasteEvent(el, e) {
  const trimmedRaw = String(raw || '').trim();
  if (!trimmedRaw) return;
  const center = el.lastCursor?.x !== undefined ? el.lastCursor : el.viewCenter();
+ const parsedQr = parseQrToken(trimmedRaw);
+ if (parsedQr) {
+  e.preventDefault();
+  e.stopPropagation();
+  void el.createNote({
+   x: center.x,
+   y: center.y,
+   kind: 'qr',
+   title: parsedQr.label || el.doc?.title || 'Skanna för att gå med',
+   qrUrl: parsedQr.isCurrentRoom ? 'room' : parsedQr.safeTarget || 'room',
+   edit: false
+  });
+  return;
+ }
  if (looksLikeChecklist(raw)) {
   e.preventDefault();
   e.stopPropagation();

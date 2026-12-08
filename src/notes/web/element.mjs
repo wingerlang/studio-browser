@@ -19,6 +19,7 @@ import {canVoteInLiveWidgets} from '../../suite/liveWidgets.mjs';
 import {attachSelectionReviewToolbar} from '../../suite/reviewToolbar.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
+import {coalesceHostToast} from '../../suite/toastCoalescer.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
 import {bridgeAddonsToCommandPalette} from '../../suite/toolAddonHost.mjs';
@@ -804,17 +805,18 @@ export class EmergensNotes extends ConceptToolElement {
  }
 
  showToast(msg) {
-  this.toastMsg = msg;
-  this.announceLive(msg);
+  const coalesced = coalesceHostToast(this, msg);
+  this.toastMsg = coalesced.text;
+  this.announceLive(coalesced.text);
   clearTimeout(this.toastTimer);
   const existing = /** @type {HTMLElement | null} */ (this.shell?.querySelector('.n-toast'));
   if (existing) {
-   existing.textContent = msg;
+   existing.textContent = coalesced.text;
    existing.hidden = false;
   } else if (this.shell) {
    const node = document.createElement('div');
    node.className = 'n-toast';
-   node.textContent = msg;
+   node.textContent = coalesced.text;
    this.shell.append(node);
   }
   this.toastTimer = setTimeout(() => {

@@ -6,6 +6,7 @@ import {createPptxImportDraft} from '../pptxImportPlanner.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {formatTimerMs, openMagicFinder, saveViewState} from '../../suite/tokens.mjs';
+import {coalesceHostToast} from '../../suite/toastCoalescer.mjs';
 import {DECK_MANIFEST} from '../manifest.mjs';
 import {computeAutoToc} from '../model.mjs';
 import {computeNudgeMoveBlocksOp, SMART_SLIDE_PRESETS} from './deckConstants.mjs';
@@ -520,8 +521,9 @@ export function updateDeckOnlineChips(el) {
 }
 
 export function showDeckToast(el, message, durationMs = 3200) {
- const text = String(message ?? '').trim();
- if (!text || !el.shell) return;
+ const rawText = String(message ?? '').trim();
+ if (!rawText || !el.shell) return;
+ const {text} = coalesceHostToast(el, rawText);
  el.announceLive(text);
  clearTimeout(el._toastTimer);
  let node = /** @type {HTMLElement | null} */ (el.shell.querySelector?.('.deck-toast'));

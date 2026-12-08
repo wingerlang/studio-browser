@@ -122,7 +122,12 @@ export function openShare(board) {
        dom('p', {className: 'muted small'}, 'Den som har länken kan styra boardet.')
       )
     : null,
-   dom('button', {type: 'button', className: 'btn ghost', 'data-present': true}, iconNode('maximize', 15), ' Visa i helskärm för rummet')
+   dom(
+    'div',
+    {className: 'row wrap', style: 'gap:8px'},
+    dom('button', {type: 'button', className: 'btn', 'data-place-qr': true}, iconNode('qrCode', 15), ' Lägg QR-kod på tavlan'),
+    dom('button', {type: 'button', className: 'btn ghost', 'data-present': true}, iconNode('maximize', 15), ' Visa i helskärm för rummet')
+   )
   )
  );
 
@@ -148,6 +153,17 @@ export function openShare(board) {
   if (what === 'link') copyBoardText(board, shortUrl, 'Länken');
   if (what === 'text') copyBoardText(board, teamsText, 'Inbjudan');
   if (what === 'admin') copyBoardText(board, adminUrl, 'Facilitatorlänken');
+  if (e.target.closest('[data-place-qr]')) {
+   void board.createNote({
+    kind: 'qr',
+    title: board.doc?.title || 'Skanna för att gå med',
+    qrUrl: 'room',
+    edit: false
+   });
+   el.closest('.modal-backdrop')?.remove?.();
+   toast(board.boardEl, 'Lade QR-kod på tavlan ✓');
+   return;
+  }
   if (e.target.closest('[data-present]')) {
    el.classList.add('present');
    el.requestFullscreen?.().catch(() => {});

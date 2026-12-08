@@ -11,16 +11,16 @@ export declare function fmtLivingNumber(n: any, maxDecimals?: number): string;
 export declare function resolveArkCellTarget(targetRaw: string, rawDocs?: Array<Record<string, unknown>>, { actor }?: {
     actor?: Record<string, unknown> | null;
 }): {
-    docId?: undefined;
     rangeName?: undefined;
+    docId?: undefined;
     sheetId?: undefined;
     docTitle?: undefined;
+    sheetName?: undefined;
+    cellKey?: undefined;
     ok: boolean;
     blocked: boolean;
     error: string;
     docRec?: undefined;
-    sheetName?: undefined;
-    cellKey?: undefined;
     isSingle?: undefined;
     rangeStr?: undefined;
     isFormula?: undefined;
@@ -57,8 +57,8 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
     onSendProposal?: null | undefined;
 }): {
     setValue: (targetOrToken: any, nextValue: any) => {
-        docId?: undefined;
         value?: undefined;
+        docId?: undefined;
         sheetId?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
@@ -106,15 +106,14 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
         access: any;
     }[];
     resolveToken: (rawToken: any) => {
-        unit?: undefined;
-        target?: undefined;
-        docId?: undefined;
         title?: undefined;
+        target?: undefined;
+        unit?: undefined;
         label?: undefined;
+        docId?: undefined;
         sheetId?: undefined;
-        chartType?: undefined;
-        range?: undefined;
         cellKey?: undefined;
+        range?: undefined;
         baseValue?: undefined;
         kind: string;
         ok: boolean;
@@ -125,11 +124,11 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
         max: number;
         step: number;
         dirty: boolean;
+        chartType?: undefined;
         dataset?: undefined;
         isArkNumeric?: undefined;
     } | {
         title?: undefined;
-        chartType?: undefined;
         range?: undefined;
         kind: string;
         ok: boolean;
@@ -147,21 +146,21 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
         unit: string;
         label: string;
         display: string;
+        chartType?: undefined;
         dataset?: undefined;
         isArkNumeric?: undefined;
     } | {
-        unit?: undefined;
         target?: undefined;
-        docId?: undefined;
-        value?: undefined;
+        unit?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
+        value?: undefined;
         label?: undefined;
+        docId?: undefined;
         sheetId?: undefined;
-        dirty?: undefined;
-        range?: undefined;
         cellKey?: undefined;
+        range?: undefined;
         baseValue?: undefined;
         kind: string;
         ok: boolean;
@@ -177,16 +176,16 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
             isEmpty: boolean;
         };
         display: string | undefined;
+        dirty?: undefined;
         isArkNumeric?: undefined;
     } | {
-        unit?: undefined;
         target?: undefined;
-        value?: undefined;
+        unit?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
+        value?: undefined;
         label?: undefined;
-        dirty?: undefined;
         cellKey?: undefined;
         baseValue?: undefined;
         kind: string;
@@ -199,21 +198,22 @@ export declare function createNotesSandboxSession({ getSourceDocs, getConstants,
         title: string;
         dataset: Record<string, any>;
         display: string;
+        dirty?: undefined;
         isArkNumeric?: undefined;
     } | {
-        unit?: undefined;
-        target?: undefined;
-        docId?: undefined;
         title?: undefined;
+        target?: undefined;
+        unit?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
         label?: undefined;
+        docId?: undefined;
         sheetId?: undefined;
-        chartType?: undefined;
-        range?: undefined;
         cellKey?: undefined;
+        range?: undefined;
         baseValue?: undefined;
+        chartType?: undefined;
         dataset?: undefined;
         kind: string;
         ok: boolean;

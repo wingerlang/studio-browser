@@ -1,41 +1,106 @@
-// Små effekter: toasts, konfetti, high-five, emoji-skurar och nedräkning.
+// Små effekter: toasts (ihopslagna & stilrena), konfetti, high-five, emoji-skurar och nedräkning.
+
+import {classifyToastGroup, formatCoalescedToast} from '../../suite/toastCoalescer.mjs';
 
 const reduceMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const MAX_VISIBLE_TOASTS = 2;
+const toastTimers = new WeakMap();
+const toastCounts = new WeakMap();
+const toastKeys = new WeakMap();
 
 /**
  * @param {HTMLElement} root
  * @param {string} text
- * @param {{ tone?: string, ms?: number, actionLabel?: string, actionHref?: string, onAction?: (() => void) | null }} [opts]
+ * @param {{ tone?: string, ms?: number, actionLabel?: string, actionHref?: string, onAction?: (() => void) | null, key?: string }} [opts]
  */
-export function toast(root, text, {tone = 'info', ms = undefined, actionLabel = '', actionHref = '', onAction = null} = {}) {
+export function toast(root, text, {tone = 'info', ms = undefined, actionLabel = '', actionHref = '', onAction = null, key = ''} = {}) {
  let stack = root.querySelector('.toasts');
  if (!stack) {
   stack = document.createElement('div');
   stack.className = 'toasts';
-  stack.setAttribute('role', 'status');
-  stack.setAttribute('aria-live', 'polite');
+  stack.setAttribute?.('role', 'status');
+  stack.setAttribute?.('aria-live', 'polite');
   root.append(stack);
  }
+ const hasClass = (node, clsName) =>
+  Boolean(
+   node?.classList?.contains?.(clsName) ||
+    String(node?.className || '')
+     .split(/\s+/)
+     .includes(clsName)
+  );
+ const listActiveToasts = container =>
+  typeof container?.querySelectorAll === 'function'
+   ? [...container.querySelectorAll('.toast:not(.out)')]
+   : [...(container?.children || [])].filter(node => hasClass(node, 'toast') && !hasClass(node, 'out'));
+
+ const cls = classifyToastGroup(text, key);
+ const durationMs = Number.isFinite(Number(ms)) ? Number(ms) : actionLabel ? 7500 : 3200;
+
+ const existing = !actionLabel
+  ? listActiveToasts(stack).find(node => (toastKeys.get(node) ?? node.dataset?.toastKey) === cls.key && !hasClass(node, 'has-action'))
+  : null;
+
+ if (existing) {
+  const prevState = toastCounts.get(existing) || {count: 1, items: cls.itemDelta, kind: cls.kind};
+  const nextCount = prevState.count + 1;
+  const nextItems = prevState.items + cls.itemDelta;
+  toastCounts.set(existing, {count: nextCount, items: nextItems, kind: cls.kind});
+  const formatted = formatCoalescedToast(cls.text, nextCount, nextItems, cls.kind);
+  const msgEl = existing.querySelector?.('.toast-msg') || [...(existing.children || [])].find(c => hasClass(c, 'toast-msg'));
+  if (msgEl) msgEl.textContent = formatted.text;
+  let badgeEl = existing.querySelector?.('.toast-count') || [...(existing.children || [])].find(c => hasClass(c, 'toast-count'));
+  if (formatted.badge) {
+   if (!badgeEl) {
+    badgeEl = document.createElement('span');
+    badgeEl.className = 'toast-count';
+    existing.append(badgeEl);
+   }
+   badgeEl.textContent = formatted.badge;
+  }
+  existing.classList?.remove?.('bump');
+  void existing.offsetWidth;
+  existing.classList?.add?.('bump');
+  const arm = toastTimers.get(existing);
+  arm?.(durationMs);
+  return existing;
+ }
+
+ const activeToasts = listActiveToasts(stack);
+ while (activeToasts.length >= MAX_VISIBLE_TOASTS) {
+  const oldest = activeToasts.shift();
+  if (oldest) oldest.remove?.();
+ }
+
  const el = document.createElement('div');
  el.className = `toast toast-${tone}${actionLabel ? ' has-action' : ''}`;
+ toastKeys.set(el, cls.key);
+ if (el.dataset) el.dataset.toastKey = cls.key;
+ toastCounts.set(el, {count: 1, items: cls.itemDelta, kind: cls.kind});
+
+ const dotEl = document.createElement('span');
+ dotEl.className = 'toast-dot';
+ dotEl.setAttribute?.('aria-hidden', 'true');
+ el.append(dotEl);
+
  const msgEl = document.createElement('span');
  msgEl.className = 'toast-msg';
- msgEl.textContent = text;
+ msgEl.textContent = cls.text;
  el.append(msgEl);
 
- const durationMs = Number.isFinite(Number(ms)) ? Number(ms) : actionLabel ? 7500 : 3200;
  let dismissTimer = null;
  const dismiss = () => {
   clearTimeout(dismissTimer);
   el.classList.add('out');
-  const t = setTimeout(() => el.remove(), 300);
+  const t = setTimeout(() => el.remove(), 220);
   t?.unref?.();
  };
- const armDismiss = () => {
+ const armDismiss = (customMs = durationMs) => {
   clearTimeout(dismissTimer);
-  dismissTimer = setTimeout(dismiss, durationMs);
+  dismissTimer = setTimeout(dismiss, customMs);
   dismissTimer?.unref?.();
  };
+ toastTimers.set(el, armDismiss);
 
  if (actionLabel) {
   const actEl = actionHref && !onAction ? document.createElement('a') : document.createElement('button');

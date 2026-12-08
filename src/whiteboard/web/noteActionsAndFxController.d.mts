@@ -75,5 +75,5 @@ export declare function applyBoardPhase(el: any, index: any, phases?: ({
     };
 })[]): Promise<void>;
 export declare function topBoardNotesForSpotlight(el: any): any[];
-export declare function spotlightTopBoardNote(el: any): Promise<HTMLDivElement | undefined>;
+export declare function spotlightTopBoardNote(el: any): Promise<any>;
 export declare function nextBoardSpotlightNote(el: any): Promise<any>;

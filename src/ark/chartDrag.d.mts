@@ -76,9 +76,9 @@ export declare function computeChartDragUpdate(doc: Record<string, any>, sheetId
     driverKey?: string | null;
     maxTimeMs?: number;
 }): {
+    op?: undefined;
     solvedInput?: undefined;
     achievedTarget?: undefined;
-    op?: undefined;
     ok: boolean;
     mode: string | null;
     targetKey: string;

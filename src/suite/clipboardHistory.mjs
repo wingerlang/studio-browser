@@ -992,6 +992,27 @@ function extractNoteCardItems(entry) {
  const imageUrl = String(
   entry.imageUrl || (Array.isArray(payload.blocks) ? payload.blocks.find(b => b?.kind === 'image' && b?.imageUrl)?.imageUrl : '') || ''
  ).trim();
+ const qrBlk = Array.isArray(payload.blocks) ? payload.blocks.find(b => b?.kind === 'qr') : null;
+ if (qrBlk && !title && !bodyText && !imageUrl) {
+  return [
+   {
+    dx: 0,
+    dy: 0,
+    w: 220,
+    h: 250,
+    kind: 'qr',
+    title: String(qrBlk.title || qrBlk.text || payload.title || 'QR-kod'),
+    text: '',
+    imageUrl: '',
+    qrUrl: String(qrBlk.qrUrl || 'room'),
+    ...(qrBlk.qrCode ? {qrCode: String(qrBlk.qrCode)} : {}),
+    color: String(payload.color || ''),
+    shape: 'rect',
+    align: 'left',
+    rotation: 0
+   }
+  ];
+ }
  if (!title && !bodyText && !imageUrl) return [];
  return [
   {
@@ -1101,18 +1122,21 @@ export function normalizePasteGroup(
     w: null,
     h: null,
     kind:
-     b.kind === 'table' || b.kind === 'data_source'
-      ? 'table'
-      : b.kind === 'checklist'
-        ? 'checklist'
-        : b.kind === 'heading'
-          ? 'heading'
-          : b.kind === 'image'
-            ? 'image'
-            : 'note',
-    title: b.kind === 'heading' ? String(b.text || '') : String(entry.sourceTitle || ''),
-    text: b.kind === 'heading' ? '' : String(b.text || ''),
+     b.kind === 'qr'
+      ? 'qr'
+      : b.kind === 'table' || b.kind === 'data_source'
+        ? 'table'
+        : b.kind === 'checklist'
+          ? 'checklist'
+          : b.kind === 'heading'
+            ? 'heading'
+            : b.kind === 'image'
+              ? 'image'
+              : 'note',
+    title: b.kind === 'qr' ? String(b.title || b.text || 'QR-kod') : b.kind === 'heading' ? String(b.text || '') : String(entry.sourceTitle || ''),
+    text: b.kind === 'heading' || b.kind === 'qr' ? '' : String(b.text || ''),
     imageUrl: String(b.imageUrl || ''),
+    ...(b.kind === 'qr' ? {qrUrl: String(b.qrUrl || 'room'), ...(b.qrCode ? {qrCode: String(b.qrCode)} : {})} : {}),
     color: '',
     shape: 'rect',
     align: 'left',

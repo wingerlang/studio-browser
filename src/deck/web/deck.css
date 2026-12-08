@@ -2937,14 +2937,15 @@
   bottom: 76px;
   transform: translateX(-50%);
   z-index: 60;
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: var(--stage-surface, rgba(15, 23, 42, 0.94));
-  border: 1px solid color-mix(in srgb, #f43f5e 55%, var(--stage-line));
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--stage-surface, rgba(15, 23, 42, 0.92));
+  border: 1px solid var(--stage-line-strong, rgba(148, 163, 184, 0.32));
   color: var(--stage-ink, #f8fafc);
   font-size: 12.5px;
   font-weight: 500;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
   pointer-events: none;
 }
 

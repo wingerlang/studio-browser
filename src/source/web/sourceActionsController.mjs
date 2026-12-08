@@ -15,6 +15,7 @@ import {
  uploadSingleMediaFile
 } from './sourceMediaController.mjs';
 import {renderKindFieldsNode} from './sourceModalRenderer.mjs';
+import {wireSourceSqliteModalEvents} from './sourceSqliteModal.mjs';
 
 function wireSourceFormEvents(host) {
  host.shell.querySelector('[data-form="bind-concept"]')?.addEventListener('submit', async e => {
@@ -352,6 +353,7 @@ export function wireSourceEvents(host, visibleItems = []) {
   btn.addEventListener('click', () => {
    host.addMenuOpen = false;
    if (btn.dataset.openModal === 'new-card') host.draftKind = 'card';
+   if (btn.dataset.openModal === 'sqlite-connect' && host._sqliteState) host._sqliteState.error = '';
    host.modalKind = btn.dataset.openModal;
    host.render();
   })
@@ -571,4 +573,5 @@ export function wireSourceEvents(host, visibleItems = []) {
   await host.op({type: 'source.delete', ids: [id]});
  });
  wireSourceFormEvents(host);
+ wireSourceSqliteModalEvents(host);
 }

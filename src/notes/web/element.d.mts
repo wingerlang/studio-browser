@@ -197,8 +197,8 @@ export declare class EmergensNotes extends ConceptToolElement {
                 blocked: boolean;
                 error: string | undefined;
             } | {
-                error?: undefined;
                 blocked?: undefined;
+                error?: undefined;
                 ok: boolean;
                 docId: any;
                 sheetId: any;
@@ -237,14 +237,15 @@ export declare class EmergensNotes extends ConceptToolElement {
                 access: any;
             }[];
             resolveToken: (rawToken: any) => {
-                title?: undefined;
                 target?: undefined;
                 unit?: undefined;
+                title?: undefined;
                 label?: undefined;
                 docId?: undefined;
                 sheetId?: undefined;
-                cellKey?: undefined;
+                chartType?: undefined;
                 range?: undefined;
+                cellKey?: undefined;
                 baseValue?: undefined;
                 kind: string;
                 ok: boolean;
@@ -255,11 +256,11 @@ export declare class EmergensNotes extends ConceptToolElement {
                 max: number;
                 step: number;
                 dirty: boolean;
-                chartType?: undefined;
                 dataset?: undefined;
                 isArkNumeric?: undefined;
             } | {
                 title?: undefined;
+                chartType?: undefined;
                 range?: undefined;
                 kind: string;
                 ok: boolean;
@@ -277,21 +278,21 @@ export declare class EmergensNotes extends ConceptToolElement {
                 unit: string;
                 label: string;
                 display: string;
-                chartType?: undefined;
                 dataset?: undefined;
                 isArkNumeric?: undefined;
             } | {
                 target?: undefined;
                 unit?: undefined;
-                step?: undefined;
+                value?: undefined;
                 min?: undefined;
                 max?: undefined;
-                value?: undefined;
+                step?: undefined;
                 label?: undefined;
                 docId?: undefined;
                 sheetId?: undefined;
-                cellKey?: undefined;
+                dirty?: undefined;
                 range?: undefined;
+                cellKey?: undefined;
                 baseValue?: undefined;
                 kind: string;
                 ok: boolean;
@@ -307,16 +308,16 @@ export declare class EmergensNotes extends ConceptToolElement {
                     isEmpty: boolean;
                 };
                 display: string | undefined;
-                dirty?: undefined;
                 isArkNumeric?: undefined;
             } | {
                 target?: undefined;
                 unit?: undefined;
-                step?: undefined;
+                value?: undefined;
                 min?: undefined;
                 max?: undefined;
-                value?: undefined;
+                step?: undefined;
                 label?: undefined;
+                dirty?: undefined;
                 cellKey?: undefined;
                 baseValue?: undefined;
                 kind: string;
@@ -329,22 +330,21 @@ export declare class EmergensNotes extends ConceptToolElement {
                 title: string;
                 dataset: Record<string, any>;
                 display: string;
-                dirty?: undefined;
                 isArkNumeric?: undefined;
             } | {
-                title?: undefined;
                 target?: undefined;
                 unit?: undefined;
-                step?: undefined;
                 min?: undefined;
                 max?: undefined;
+                title?: undefined;
+                step?: undefined;
                 label?: undefined;
                 docId?: undefined;
                 sheetId?: undefined;
-                cellKey?: undefined;
-                range?: undefined;
-                baseValue?: undefined;
                 chartType?: undefined;
+                range?: undefined;
+                cellKey?: undefined;
+                baseValue?: undefined;
                 dataset?: undefined;
                 kind: string;
                 ok: boolean;
@@ -487,14 +487,15 @@ export declare class EmergensNotes extends ConceptToolElement {
             };
         };
         resolveTokenForRender: (raw: any) => {
-            title?: undefined;
             target?: undefined;
             unit?: undefined;
+            title?: undefined;
             label?: undefined;
             docId?: undefined;
             sheetId?: undefined;
-            cellKey?: undefined;
+            chartType?: undefined;
             range?: undefined;
+            cellKey?: undefined;
             baseValue?: undefined;
             kind: string;
             ok: boolean;
@@ -505,11 +506,11 @@ export declare class EmergensNotes extends ConceptToolElement {
             max: number;
             step: number;
             dirty: boolean;
-            chartType?: undefined;
             dataset?: undefined;
             isArkNumeric?: undefined;
         } | {
             title?: undefined;
+            chartType?: undefined;
             range?: undefined;
             kind: string;
             ok: boolean;
@@ -527,21 +528,21 @@ export declare class EmergensNotes extends ConceptToolElement {
             unit: string;
             label: string;
             display: string;
-            chartType?: undefined;
             dataset?: undefined;
             isArkNumeric?: undefined;
         } | {
             target?: undefined;
             unit?: undefined;
-            step?: undefined;
+            value?: undefined;
             min?: undefined;
             max?: undefined;
-            value?: undefined;
+            step?: undefined;
             label?: undefined;
             docId?: undefined;
             sheetId?: undefined;
-            cellKey?: undefined;
+            dirty?: undefined;
             range?: undefined;
+            cellKey?: undefined;
             baseValue?: undefined;
             kind: string;
             ok: boolean;
@@ -557,16 +558,16 @@ export declare class EmergensNotes extends ConceptToolElement {
                 isEmpty: boolean;
             };
             display: string | undefined;
-            dirty?: undefined;
             isArkNumeric?: undefined;
         } | {
             target?: undefined;
             unit?: undefined;
-            step?: undefined;
+            value?: undefined;
             min?: undefined;
             max?: undefined;
-            value?: undefined;
+            step?: undefined;
             label?: undefined;
+            dirty?: undefined;
             cellKey?: undefined;
             baseValue?: undefined;
             kind: string;
@@ -579,22 +580,21 @@ export declare class EmergensNotes extends ConceptToolElement {
             title: string;
             dataset: Record<string, any>;
             display: string;
-            dirty?: undefined;
             isArkNumeric?: undefined;
         } | {
-            title?: undefined;
             target?: undefined;
             unit?: undefined;
-            step?: undefined;
             min?: undefined;
             max?: undefined;
+            title?: undefined;
+            step?: undefined;
             label?: undefined;
             docId?: undefined;
             sheetId?: undefined;
-            cellKey?: undefined;
-            range?: undefined;
-            baseValue?: undefined;
             chartType?: undefined;
+            range?: undefined;
+            cellKey?: undefined;
+            baseValue?: undefined;
             dataset?: undefined;
             kind: string;
             ok: boolean;

@@ -27,10 +27,10 @@ export declare function divideUnits(a: any, b: any): Record<string, number>;
  * Returnerar `{ ok, unit, code?, message? }`.
  */
 export declare function checkAdditiveUnits(a: any, b: any): {
+    message?: undefined;
     ok: boolean;
     unit: any;
     code?: undefined;
-    message?: undefined;
 } | {
     ok: boolean;
     code: string;

@@ -104,7 +104,7 @@ export declare class EmergensArk extends ConceptToolElement {
     _lastDocSig: string | undefined;
     _applyingLocalOp: boolean | undefined;
     _livePulseTimer: number | undefined;
-    toastMsg: any;
+    toastMsg: string | undefined;
     toastAction: any;
     toastTimer: number | null | undefined;
     _evictTabArmed: boolean | undefined;

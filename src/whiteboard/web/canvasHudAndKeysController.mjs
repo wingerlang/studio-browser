@@ -6,12 +6,13 @@ import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {extractSingleTimerToken} from '../../suite/liveWidgets.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
-import {resolveShareInfo} from '../../suite/share.mjs';
+import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {bindHistoryShortcuts, suiteName, toggleSelection} from '../../suite/tokens.mjs';
 import {computeChecklistHeight, computeTableHeight} from './boardConstants.mjs';
 import {toast} from './fx.mjs';
 import {handleBoardTimerClick, handleBoardTimerKeydown, handleBoardTimerSubmit} from './graphWidgetController.mjs';
 import {openInserter, openShare} from './panels.mjs';
+import {resolveBoardQrNoteInfo} from './renderNotes.mjs';
 
 const boundPinnedHudHosts = new WeakSet();
 const boundTableChecklistHosts = new WeakSet();
@@ -83,6 +84,15 @@ function handleNoteDblClick(el, note, allowImageViewer = false) {
  if (!note) return;
  const editable = () => Boolean(el?.doc && el?.me && canEdit(el.doc, note, el.me).ok);
  if (note.collapsed && editable()) return el.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
+ if (note.kind === 'qr') {
+  const info = resolveBoardQrNoteInfo(el, note);
+  return openShareQrModal(el.root, {
+   title: note.title || 'QR-kod',
+   joinUrl: info.qrUrl,
+   code: info.qrCode,
+   themeSourceEl: el.boardEl
+  });
+ }
  if (allowImageViewer && note.kind === 'image' && note.imageUrl) {
   return openMediaViewer(el.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
  }
@@ -108,7 +118,8 @@ function bindPinnedHudEvents(el) {
  boundPinnedHudHosts.add(el.pinnedHud);
  el.pinnedHud.addEventListener('dragstart', e => e.preventDefault());
  el.pinnedHud.addEventListener('pointerdown', e => {
-  if (e.target.closest('button:not([data-open-qr]), textarea, input, select, .popover, .timer-pop, .theme-pop')) return;
+  if (e.target.closest('button:not([data-open-qr]), .ev-person-trigger, .author-person-chip, textarea, input, select, .popover, .timer-pop, .theme-pop'))
+   return;
   if (e.button !== 0) return;
   el.hideStackPeek();
   const noteEl = e.target.closest('.note');

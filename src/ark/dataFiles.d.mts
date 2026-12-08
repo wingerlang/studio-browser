@@ -68,10 +68,10 @@ export declare function parseDataFileToArkSpec(text: string, { filename, format,
 }): {
     rows?: undefined;
     headers?: undefined;
-    sheetName?: undefined;
     ok: boolean;
     error: string;
     format?: undefined;
+    sheetName?: undefined;
     hasHeader?: undefined;
     columns?: undefined;
     rowCount?: undefined;

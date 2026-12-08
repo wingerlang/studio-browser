@@ -485,16 +485,18 @@
 }
 .s-toast {
  position: fixed;
- bottom: 14px;
- right: 14px;
+ bottom: 16px;
+ right: 16px;
  z-index: 90;
- background: #0f172a;
+ background: color-mix(in srgb, #0f172a 92%, transparent);
  color: #fff;
  border: 1px solid var(--accent);
- border-radius: 2px;
- padding: 8px 12px;
- font-size: 12px;
- font-weight: 600;
+ border-radius: 999px;
+ padding: 6px 14px;
+ font-size: 12.5px;
+ font-weight: 500;
+ backdrop-filter: blur(16px) saturate(140%);
+ box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
 }
 
 /* Split-screen distinct pane & tab colors */
