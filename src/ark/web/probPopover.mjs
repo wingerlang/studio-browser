@@ -1,6 +1,7 @@
 // Hjälpare för Monte Carlo-inspektorn (P10/P50/P90, fördelning och känslighet) i Concept | Ark.
 // Genererar en HTML-sträng utan DOM-mutering eller sidoeffekter.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {describeProbSpec, formatCompactProbNumber, renderProbInspectorSvg} from '../probabilistic.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 
@@ -54,7 +55,7 @@ export function renderProbInspectorPopoverHtml({sheet, cellKey: key, dist}) {
    <button type="button" class="a-fx-chip" data-prob-insert-fn="P10" title="Infoga =P10(${escHtml(key)}) i intilliggande cell">=P10</button>
    <button type="button" class="a-fx-chip" data-prob-insert-fn="P90" title="Infoga =P90(${escHtml(key)}) i intilliggande cell">=P90</button>
    <button type="button" class="a-fx-chip" data-prob-insert-fn="CHANS" title="Infoga =CHANS(${escHtml(key)}; &quot;&gt;0&quot;) i intilliggande cell">=CHANS</button>
-   <button type="button" class="a-btn" data-prob-reroll style="height:22px;padding:0 7px;margin-left:auto" title="Kör ny simulering med nytt frö">🎲 Slumpa om</button>
+   <button type="button" class="a-btn" data-prob-reroll style="height:22px;padding:0 7px;margin-left:auto" title="Kör ny simulering med nytt frö">${iconSvg('dice', {size: 12})}<span>Slumpa om</span></button>
   </div>
  </div>`;
 }

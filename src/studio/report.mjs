@@ -2,6 +2,7 @@
 
 import {arkToHtml, arkToMarkdown} from '../ark/report.mjs';
 import {deckToHtml, deckToMarkdown} from '../deck/report.mjs';
+import {messagesToHtml, messagesToMarkdown} from '../messages/report.mjs';
 import {mindmapToHtml, mindmapToMarkdown} from '../mindmap/report.mjs';
 import {notesToHtml, notesToMarkdown} from '../notes/report.mjs';
 import {pulseToHtml, pulseToMarkdown} from '../pulse/report.mjs';
@@ -15,6 +16,7 @@ function renderTabMarkdown(tab, tabDoc) {
  if (tab.tool === 'deck') return deckToMarkdown(tabDoc);
  if (tab.tool === 'pulse') return pulseToMarkdown(tabDoc);
  if (tab.tool === 'mindmap') return mindmapToMarkdown(tabDoc);
+ if (tab.tool === 'messages') return messagesToMarkdown(tabDoc);
  if (tab.tool === 'whiteboard') return reportToMarkdown(buildReport(tabDoc));
  return `## ${tab.title}\n`;
 }
@@ -38,6 +40,7 @@ export function studioToHtml(doc, tabDocsByRoom = {}) {
     else if (tab.tool === 'deck') inner = deckToHtml(tabDoc);
     else if (tab.tool === 'pulse') inner = pulseToHtml(tabDoc);
     else if (tab.tool === 'mindmap') inner = mindmapToHtml(tabDoc);
+    else if (tab.tool === 'messages') inner = messagesToHtml(tabDoc);
     else if (tab.tool === 'whiteboard') inner = reportToHtml(buildReport(tabDoc));
    }
    const bodyMatch = inner.match(/<body[^>]*>([\s\S]*?)<\/body>/i);

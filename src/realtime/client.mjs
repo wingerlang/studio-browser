@@ -22,8 +22,8 @@ export function setRealtimeConnector(connector) {
  customConnector = typeof connector === 'function' ? connector : null;
 }
 
-export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl = globalThis.WebSocket, cursorMs = 16}) {
- if (customConnector) return customConnector({url, room, hello, reducer, WebSocketImpl, cursorMs});
+/** Anslut alltid direkt via inbyggd WebSocket-klient (förbi `customConnector`), användbart för hybrid-adaptrar. */
+export function connectWebSocketRealtime({url, room, hello = {}, reducer, WebSocketImpl = globalThis.WebSocket, cursorMs = 16}) {
  const handlers = new Map();
  let ws = null;
  let status = 'connecting';
@@ -305,4 +305,9 @@ export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl =
    ws?.close();
   }
  };
+}
+
+export function connectRealtime({url, room, hello = {}, reducer, WebSocketImpl = globalThis.WebSocket, cursorMs = 16}) {
+ if (customConnector) return customConnector({url, room, hello, reducer, WebSocketImpl, cursorMs});
+ return connectWebSocketRealtime({url, room, hello, reducer, WebSocketImpl, cursorMs});
 }

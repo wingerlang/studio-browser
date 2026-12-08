@@ -9,11 +9,19 @@ import {analyzeSelectionPattern, inspectPatternFillAhead} from '../patterns.mjs'
 /** Sparar överskrivna värden och returnerar toast-knapp för undanflyttning. */
 export function recordOverwrittenAndBuildToastAction(host, sheet, changes) {
  const snap = captureOverwrittenSnapshot(sheet, changes, sheet?.id);
- if (!snap?.items?.length) return null;
- host.lastOverwritten = snap;
+ if (!snap?.items?.length) {
+  host._evictTabArmed = false;
+  return null;
+ }
+ host.lastOverwritten = {
+  ...snap,
+  anchorCol: host.activeCell?.col ?? 0,
+  anchorRow: host.activeCell?.row ?? 0
+ };
  host.lastEvictPlacement = null;
+ host._evictTabArmed = true;
  return {
-  label: `↪ Flytta undan ${snap.items.length}`,
+  label: `↪ Flytta undan ${snap.items.length} (Tab)`,
   act: 'evict-overwritten'
  };
 }
@@ -55,7 +63,8 @@ export function evictLastOverwritten(host, {cycle = false, mode = null} = {}) {
   flashCellKeys(host, res.placement.keys, 'evicted');
  }
  const placeLabel = res.mode === 'sheet' ? 'nytt blad' : res.mode === 'below' ? 'under' : 'till höger';
- const nextLabel = res.nextMode === 'below' ? '↻ Flytta under' : res.nextMode === 'sheet' ? '↻ Till nytt blad' : '↻ Flytta till höger';
+ const nextLabel = res.nextMode === 'below' ? '↻ Flytta under (Tab)' : res.nextMode === 'sheet' ? '↻ Till nytt blad (Tab)' : '↻ Flytta till höger (Tab)';
+ host._evictTabArmed = true;
  host.showToast(`Flyttade ${res.placement.keys.length} överskrivna värden ${placeLabel} (${res.placement.rangeRef}) · Ctrl+Z ångrar`, {
   label: nextLabel,
   act: 'evict-cycle'
@@ -157,7 +166,7 @@ export function runSemanticOrganize(host, requestedMode = null, {cycle = false} 
   acts.push({label: '⊞ Gör till tabell', act: 'organize-make-table'});
  }
  const fNote = plan.rewrittenFormulaCount ? ` · ${plan.rewrittenFormulaCount} formler uppdaterade` : '';
- host.showToast(`✨ Strukturerade som ${plan.label} (${plan.movedCount} celler${fNote}) · Ctrl+Z ångrar`, acts);
+ host.showToast(`Strukturerade som ${plan.label} (${plan.movedCount} celler${fNote}) · Ctrl+Z ångrar`, acts);
  host.render();
  return true;
 }
@@ -231,7 +240,7 @@ export function openPatternConfirmPopover(host, {pat, ahead, count = 5, asFormul
  const head = document.createElement('div');
  head.className = 'a-pc-head';
  const title = document.createElement('strong');
- title.textContent = `⚠ Skriver över data vid fortsättning (${pat.label})`;
+ title.textContent = `Skriver över data vid fortsättning (${pat.label})`;
  const closeX = document.createElement('button');
  closeX.type = 'button';
  closeX.className = 'a-btn';

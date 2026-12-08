@@ -58,10 +58,10 @@ export declare function buildEvictPlacementOps(doc: any, snapshot: any, { mode, 
     newSheetId?: null | undefined;
     previousPlacement?: null | undefined;
 }): {
+    mode?: undefined;
     ops?: undefined;
     ok: boolean;
     reason: string;
-    mode?: undefined;
     nextMode?: undefined;
     placement?: undefined;
 } | {
@@ -80,11 +80,11 @@ export declare function buildEvictPlacementOps(doc: any, snapshot: any, { mode, 
         }[];
         id?: undefined;
     } | {
+        sheetId?: undefined;
         changes?: undefined;
         type: string;
         id: string;
         name: string;
-        sheetId?: undefined;
     } | {
         name?: undefined;
         id?: undefined;

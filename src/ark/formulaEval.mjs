@@ -5,6 +5,7 @@ import {evalExpressionTokens} from './formulaExprEval.mjs';
 import {formatCellValue} from './formulaFormat.mjs';
 import {ArkFormulaError, cellKey, isArkError, parseCellKey} from './formulaRanges.mjs';
 import {tokenizeFormula} from './formulaTokens.mjs';
+import {resolveGroupEstimateEvalRecord} from './groupEstimate.mjs';
 
 /** Utvärdera hela arbetsboken med memoisering och direkt/indirekt cykelskydd. */
 export function evaluateWorkbook(doc, opts = {}) {
@@ -44,9 +45,24 @@ export function evaluateWorkbook(doc, opts = {}) {
   const cell = sheet?.cells?.[canon];
   if (opts.cellValueOverrides?.has(fullId)) {
    const ov = opts.cellValueOverrides.get(fullId);
-   const rec = {raw: cell?.raw ?? '', value: ov, display: '', error: null, numeric: ov, isFormula: false, isProbabilistic: true};
+   const num = typeof ov === 'number' && Number.isFinite(ov) ? ov : null;
+   const rec = {raw: cell?.raw ?? '', value: ov, display: '', error: null, numeric: num, isFormula: false, isProbabilistic: true};
    memo.set(fullId, rec);
    return rec;
+  }
+  const parsedKey = parseCellKey(canon);
+  const rawColMeta = parsedKey ? sheet?.columns?.[String(parsedKey.col)] || {} : {};
+  const colMeta = cell?.format && cell.format !== rawColMeta.type ? {...rawColMeta, decimals: undefined} : rawColMeta;
+  const colType = cell?.format || rawColMeta.type || 'text';
+  const rawVal = cell?.raw;
+  const rawStr = rawVal === undefined || rawVal === null ? '' : String(rawVal);
+
+  if (!rawStr.startsWith('=')) {
+   const geRec = resolveGroupEstimateEvalRecord(doc, sheet, canon, colType, colMeta, opts);
+   if (geRec) {
+    memo.set(fullId, geRec);
+    return geRec;
+   }
   }
   if (!cell || cell.raw === undefined || cell.raw === null || cell.raw === '') {
    const empty = {raw: '', value: '', display: '', error: null, numeric: null, isFormula: false};
@@ -54,14 +70,8 @@ export function evaluateWorkbook(doc, opts = {}) {
    return empty;
   }
 
-  const parsedKey = parseCellKey(canon);
-  const colMeta = parsedKey ? sheet.columns?.[String(parsedKey.col)] || {} : {};
-  const colType = colMeta.type || 'text';
-  const rawVal = cell.raw;
-  const rawStr = String(rawVal);
-
   if (!rawStr.startsWith('=')) {
-   const rec = evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMeta, now, opts});
+   const rec = evalStaticCell({doc, sid, canon, cell, rawVal, rawStr, colType, colMeta, now, opts});
    memo.set(fullId, rec);
    return rec;
   }
@@ -96,6 +106,7 @@ export function evaluateWorkbook(doc, opts = {}) {
    const error = isArkError(value) ? value : null;
    const numeric = typeof value === 'number' && Number.isFinite(value) ? value : null;
    const assertion = ctx.cellAssertion && typeof value === 'boolean' ? ctx.cellAssertion : null;
+   const probSpec = ctx.cellProbSpec || null;
    const display = opts.skipFormat
     ? ''
     : error
@@ -105,7 +116,16 @@ export function evaluateWorkbook(doc, opts = {}) {
          ? assertion.okLabel
          : `✕ ${assertion.message}`
         : formatCellValue(value, colType, colMeta);
-   const rec = {raw: rawStr, value, display, error, numeric, isFormula: true, ...(assertion ? {assertion} : {})};
+   const rec = {
+    raw: rawStr,
+    value,
+    display,
+    error,
+    numeric,
+    isFormula: true,
+    ...(assertion ? {assertion} : {}),
+    ...(probSpec ? {isProbabilistic: true, probSpec} : {})
+   };
    memo.set(fullId, rec);
    return rec;
   } catch (err) {
@@ -134,7 +154,8 @@ export function evaluateWorkbook(doc, opts = {}) {
  for (const sid of sheetOrder) {
   const sheet = sheets[sid];
   const cells = {};
-  for (const key of Object.keys(sheet.cells || {})) {
+  const keys = new Set([...Object.keys(sheet.cells || {}), ...Object.keys(sheet.groupEstimates || {})]);
+  for (const key of keys) {
    cells[key] = evalCell(sid, key);
   }
   outSheets[sid] = {id: sid, name: sheet.name, cells};

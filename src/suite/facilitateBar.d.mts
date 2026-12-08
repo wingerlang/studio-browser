@@ -22,6 +22,7 @@ export declare function describeFacilitatePill(state: FacilitateState | null, no
  *  getContext?: (() => Record<string, unknown>) | null,
  *  onChange?: ((state: FacilitateState | null, meta?: { source?: string }) => void) | null,
  *  onActions?: ((actions: FacilitateAction[], result: Record<string, unknown>) => void) | null,
+ *  onOpen?: (() => void) | null,
  *  now?: () => number
  * }} [options]
  */
@@ -37,6 +38,7 @@ export declare function createFacilitateBarController(options?: {
         source?: string;
     }) => void) | null;
     onActions?: ((actions: FacilitateAction[], result: Record<string, unknown>) => void) | null;
+    onOpen?: (() => void) | null;
     now?: () => number;
 }): {
     getState: () => import("../types/core.d.mts").FacilitateState | null;
@@ -100,6 +102,6 @@ export declare function createFacilitateBarController(options?: {
     };
     sync: () => void;
     mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
-    subscribe(fn: any): () => boolean;
+    subscribe: (fn: any) => () => boolean;
     destroy: () => void;
 };

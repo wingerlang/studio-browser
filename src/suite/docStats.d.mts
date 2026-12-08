@@ -39,6 +39,17 @@ export declare function recordLocalRevision(roomId: any, { tool, title, label, s
 export declare function listLocalRevisions(roomId: any): any[];
 /** Formaterar sparningsstatus och tidpunkt för idle-footer. */
 export declare function formatSaveStatusSummary(saveState: any, lastSavedAt: any): string;
+/** Formaterar kompakt målgrupps-/åtkomstetikett (Bara jag, Krets, Kontor, C3) för verktygets footer. */
+export declare function describeDocumentAudienceScope({ access, doc, officeFallback }?: {
+    access?: null | undefined;
+    doc?: null | undefined;
+    officeFallback?: string | undefined;
+}): {
+    scope: string;
+    icon: string;
+    label: string;
+    title: string;
+};
 /**
  * Öppnar den gemensamma `/about`-modalen som speglar live-info om nuvarande dokument.
  */

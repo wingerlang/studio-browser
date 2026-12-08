@@ -2,8 +2,9 @@
 
 import {computeDocumentStats, recordLocalRevision} from '../../suite/docStats.mjs';
 import {describeSaveState} from '../../suite/tokens.mjs';
-import {applyArkOp} from '../model.mjs';
-import {getArkTimeline, reconstructArkStateAtStep} from '../timeline.mjs';
+import {applyArkOp, canEditArk} from '../model.mjs';
+import {extractRestorableWorkbookSnapshot} from '../modelState.mjs';
+import {getArkTimeline, hasArkEditLog, reconstructArkStateAtStep} from '../timeline.mjs';
 
 /** Hoppar till angivet historiksteg i skrivskyddat tidsreseläge. */
 export function setTimelineStep(host, stepIndex, {stopPlay = false} = {}) {
@@ -19,6 +20,7 @@ export function setTimelineStep(host, stepIndex, {stopPlay = false} = {}) {
   host.editingKey = null;
   host.editingDraft = '';
  }
+ host.clearFxDirtyState?.();
  if (host.whatIf) {
   host.whatIf = null;
   host.whatIfPreviewDoc = null;
@@ -117,9 +119,46 @@ export function cycleTimelineSpeed(host) {
  syncTimelineBarUi(host);
 }
 
+/** Öppnar redigeringstidslinjen som popup när historik finns (T-1933 / Zero-Leak). */
+export function openTimelinePopup(host) {
+ const hasHistory = hasArkEditLog(host.doc);
+ if (!host.doc || !hasHistory) return false;
+ host.timelineOpen = true;
+ syncTimelineBarUi(host);
+ host.render();
+ return true;
+}
+
+/** Stänger redigeringstidslinjen (och lämnar tidsresa om aktiv). */
+export function closeTimelinePopup(host) {
+ host.timelineOpen = false;
+ if (host.isTimeTraveling?.()) {
+  exitTimeTravel(host);
+  return true;
+ }
+ syncTimelineBarUi(host);
+ host.render();
+ return true;
+}
+
+/** Växlar visning av redigeringstidslinjen. */
+export function toggleTimelinePopup(host) {
+ if (host.isTimeTraveling?.()) {
+  exitTimeTravel(host);
+  return false;
+ }
+ if (host.timelineOpen) return closeTimelinePopup(host);
+ return openTimelinePopup(host);
+}
+
 /** Lämnar tidsreseläget och återgår till nuvarande dokument. */
 export function exitTimeTravel(host) {
- if (!host.isTimeTraveling() && !host.timelinePreviewDoc) return;
+ const wasOpen = Boolean(host.timelineOpen);
+ host.timelineOpen = false;
+ if (!host.isTimeTraveling() && !host.timelinePreviewDoc) {
+  if (wasOpen) syncTimelineBarUi(host);
+  return;
+ }
  clearInterval(host._timelineTimer);
  host._timelineTimer = null;
  host.timelinePlaying = false;
@@ -127,23 +166,54 @@ export function exitTimeTravel(host) {
  host.timelinePreviewDoc = null;
  host.timelineChangedKeys = [];
  host.timelineSheetId = null;
+ host.clearFxDirtyState?.();
  host._evalDocRef = null;
  host._evalCache = null;
  host._demoCache = null;
+ syncTimelineBarUi(host);
  host.render();
  host.shell?.focus({preventScroll: true});
 }
 
-/** Synkroniserar bottenslidens UI med aktuellt tidslinjetillstånd. */
+/** Öppnar bekräftande modal för att återställa arbetsboken till aktivt tidsresesteg. */
+export function requestRestoreTimelineStep(host) {
+ if (!host.doc || !host.isTimeTraveling?.() || !host.timelinePreviewDoc) return false;
+ if (!canEditArk(host.doc, host.me)) return false;
+ const tl = getArkTimeline(host.doc);
+ const stepIndex = Math.max(0, Math.min(tl.totalSteps, host.timelineIndex ?? tl.totalSteps));
+ if (stepIndex >= tl.totalSteps) return false;
+ const snapshot = extractRestorableWorkbookSnapshot(host.timelinePreviewDoc);
+ if (!snapshot) return false;
+ if (host.timelinePlaying) {
+  clearInterval(host._timelineTimer);
+  host._timelineTimer = null;
+  host.timelinePlaying = false;
+ }
+ const entry = stepIndex > 0 ? tl.entries[stepIndex - 1] || null : null;
+ host._timelineRestoreDraft = {
+  stepIndex,
+  totalSteps: tl.totalSteps,
+  summary: entry?.summary || (stepIndex === 0 ? 'Utgångsläge före första registrerade redigeringen' : `Steg ${stepIndex}`),
+  by: entry?.by || 'Deltagare',
+  at: Number(entry?.at) || 0,
+  snapshot
+ };
+ host.modalKind = 'timeline-restore';
+ host.render();
+ return true;
+}
+
+/** Synkroniserar bottenslidens UI med aktuellt tidslinjetillstånd (dold som standard tills öppnad). */
 export function syncTimelineBarUi(host) {
  if (!host.timelineBar) return;
  const isWidget = host.getAttribute('mode') === 'widget';
- if (isWidget || !host.doc) {
+ const hasHistory = hasArkEditLog(host.doc);
+ const isReplay = host.isTimeTraveling();
+ if (isWidget || !host.doc || !hasHistory || (!host.timelineOpen && !isReplay)) {
   host.timelineBar.sync({visible: false});
   return;
  }
  const tl = getArkTimeline(host.doc);
- const isReplay = host.isTimeTraveling();
  const idx = isReplay ? Math.max(0, Math.min(tl.totalSteps, host.timelineIndex ?? tl.totalSteps)) : tl.totalSteps;
  const entry = isReplay && idx > 0 ? tl.entries[idx - 1] || null : null;
  host.timelineBar.sync({
@@ -153,6 +223,7 @@ export function syncTimelineBarUi(host) {
   isReplay,
   isPlaying: host.timelinePlaying,
   speed: host.timelineSpeed,
+  canEdit: canEditArk(host.doc, host.me),
   entry
  });
 }
@@ -160,6 +231,7 @@ export function syncTimelineBarUi(host) {
 /** Sparar dokumentet direkt (lokalt eller via realtidskanalen). */
 export async function saveArkNow(host) {
  if (host.editingKey) host.commitInlineEdit(true);
+ if (host._fxDirtyKey) host.commitFxEdit?.({keepFocusOnShell: true});
  if (!host.rt?.flushNow) {
   host.lastSavedAt = Date.now();
   if (host.doc) {
@@ -172,7 +244,7 @@ export async function saveArkNow(host) {
    });
   }
   updateSaveUi(host);
-  host.showToast('Sparat lokalt ✓');
+  host.showToast('Sparat lokalt');
   return true;
  }
  host.saveState = 'saving';

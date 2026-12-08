@@ -41,9 +41,10 @@ export declare function describeAccessPill(access: any): {
  *  getTicket?: () => string,
  *  getTitle?: () => string,
  *  getAccess?: () => Record<string, unknown> | null,
- *  getSaveState?: () => 'saved' | 'dirty' | 'saving',
+ *  getSaveState?: () => 'saved' | 'dirty' | 'saving' | 'local',
  *  getShareUrl?: (() => string) | null,
  *  isAdmin?: () => boolean,
+ *  canRename?: (() => boolean) | null,
  *  onRename?: ((title: string) => void) | null,
  *  onOpenDoc?: ((arg: string | { id: string, tool?: string, adminKey?: string }, tool?: string) => unknown | Promise<unknown>) | null,
  *  onImport?: (() => void) | null,
@@ -51,10 +52,17 @@ export declare function describeAccessPill(access: any): {
  *  onHistory?: (() => void) | null,
  *  onAccessChanged?: ((next: unknown) => void) | null,
  *  onToast?: ((msg: string) => void) | null,
- *  canShowInbox?: (() => boolean) | null
+ *  canShowInbox?: (() => boolean) | null,
+ *  getFacilitateState?: (() => import('../types/core.d.mts').FacilitateState | null | undefined) | null,
+ *  onFacilitateChange?: ((next: import('../types/core.d.mts').FacilitateState | null, meta?: { source?: string }) => void) | null,
+ *  onFacilitateAction?: ((action: import('../types/core.d.mts').FacilitateAction, result?: Record<string, unknown>) => void) | null,
+ *  onFacilitateActions?: ((actions: import('../types/core.d.mts').FacilitateAction[], result: Record<string, unknown>) => void) | null,
+ *  getFacilitateContext?: (() => Record<string, unknown>) | null,
+ *  facilitateCapabilities?: Parameters<typeof import('./docBarFacilitate.mjs').createDocBarFacilitateBridge>[0]['facilitateCapabilities'],
+ *  showFacilitate?: (() => boolean) | boolean | null
  * }} [opts]
  */
-export declare function createDocumentBarController({ mountEl, hostEl, popoverHostEl, tool, getRoomId, getServer, getAdminKey, getTicket, getTitle, getAccess, getSaveState, getShareUrl, isAdmin, onRename, onOpenDoc, onImport, onExport, onHistory, onAccessChanged, onToast, canShowInbox }?: {
+export declare function createDocumentBarController({ mountEl, hostEl, popoverHostEl, tool, getRoomId, getServer, getAdminKey, getTicket, getTitle, getAccess, getSaveState, getShareUrl, isAdmin, onRename, onOpenDoc, onImport, onExport, onHistory, onAccessChanged, onToast, canShowInbox, getFacilitateState, onFacilitateChange, onFacilitateAction, onFacilitateActions, getFacilitateContext, facilitateCapabilities, showFacilitate }?: {
     mountEl?: HTMLElement | null;
     hostEl?: HTMLElement | null;
     popoverHostEl?: HTMLElement | ShadowRoot | null;
@@ -65,9 +73,10 @@ export declare function createDocumentBarController({ mountEl, hostEl, popoverHo
     getTicket?: () => string;
     getTitle?: () => string;
     getAccess?: () => Record<string, unknown> | null;
-    getSaveState?: () => 'saved' | 'dirty' | 'saving';
+    getSaveState?: () => 'saved' | 'dirty' | 'saving' | 'local';
     getShareUrl?: (() => string) | null;
     isAdmin?: () => boolean;
+    canRename?: (() => boolean) | null;
     onRename?: ((title: string) => void) | null;
     onOpenDoc?: ((arg: string | {
         id: string;
@@ -80,11 +89,26 @@ export declare function createDocumentBarController({ mountEl, hostEl, popoverHo
     onAccessChanged?: ((next: unknown) => void) | null;
     onToast?: ((msg: string) => void) | null;
     canShowInbox?: (() => boolean) | null;
+    getFacilitateState?: (() => import('../types/core.d.mts').FacilitateState | null | undefined) | null;
+    onFacilitateChange?: ((next: import('../types/core.d.mts').FacilitateState | null, meta?: {
+        source?: string;
+    }) => void) | null;
+    onFacilitateAction?: ((action: import('../types/core.d.mts').FacilitateAction, result?: Record<string, unknown>) => void) | null;
+    onFacilitateActions?: ((actions: import('../types/core.d.mts').FacilitateAction[], result: Record<string, unknown>) => void) | null;
+    getFacilitateContext?: (() => Record<string, unknown>) | null;
+    facilitateCapabilities?: Parameters<typeof import('./docBarFacilitate.mjs').createDocBarFacilitateBridge>[0]['facilitateCapabilities'];
+    showFacilitate?: (() => boolean) | boolean | null;
 }): {
     sync: () => void;
     closeMenu: () => void;
     destroy: () => void;
     openPalette: (opts?: {}) => any;
+    openDocumentPicker: (dialogOpts?: {}) => {
+        close: () => void;
+        isClosed: () => boolean;
+        list: import("../types/suite.mjs").MountedConceptDocumentListHandle;
+        backdrop: any;
+    } | null;
     adapter: {
         toolUrl(id: any, targetTool?: string): string;
         listDocs(): Promise<any>;
@@ -122,4 +146,69 @@ export declare function createDocumentBarController({ mountEl, hostEl, popoverHo
         destroy: () => void;
         isOpen: () => boolean;
     };
+    facilitateBar: {
+        getState: () => import("../types/core.d.mts").FacilitateState | null;
+        setState: (next: any, source?: string) => import("../types/core.d.mts").FacilitateState | null;
+        getSummary: () => {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        };
+        isOpen: () => boolean;
+        open: () => boolean;
+        close: () => boolean;
+        toggle: () => boolean;
+        selectRecipe: (recipeId: any, opts?: {}) => import("../types/core.d.mts").FacilitateState | null;
+        startCustomTimer: (durationMs?: number) => import("../types/core.d.mts").FacilitateState | null;
+        toggleTimer: () => import("../types/core.d.mts").FacilitateState | null;
+        resetTimer: (durationMs?: undefined) => import("../types/core.d.mts").FacilitateState | null;
+        setPhase: (phaseIdOrIndex: any) => import("../types/core.d.mts").FacilitateState | null;
+        nextPhase: () => import("../types/core.d.mts").FacilitateState | null;
+        prevPhase: () => import("../types/core.d.mts").FacilitateState | null;
+        toggleVisibility: (key: any, forceVal?: undefined) => import("../types/core.d.mts").FacilitateState | null;
+        addRule: (ruleOrText: any) => any;
+        removeRule: (ruleId: any) => import("../types/core.d.mts").FacilitateState | null;
+        toggleRule: (ruleId: any) => import("../types/core.d.mts").FacilitateState | null;
+        tick: (extraContext?: {}, nowOverride?: undefined) => {
+            state: import("../types/core.d.mts").FacilitateState | null;
+            triggeredRules: never[];
+            actions: never[];
+            skippedActions: never[];
+            blockedRules: never[];
+            depthReached: number;
+            changed: boolean;
+        } | {
+            state: import("../types/core.d.mts").FacilitateState;
+            triggeredRules: string[];
+            actions: (import("../types/core.d.mts").FacilitateAction & {
+                ruleId: string;
+            })[];
+            skippedActions: {
+                ruleId: string;
+                action: import("../core/facilitate.mjs").FacilitateAction;
+                reason: string;
+                capability: string;
+            }[];
+            blockedRules: {
+                ruleId: string;
+                reason: string;
+                depth: number;
+            }[];
+            depthReached: number;
+            changed: boolean;
+        } | {
+            state: import("../types/core.d.mts").FacilitateState | null;
+            changed: boolean;
+            triggeredRules: never[];
+            actions: never[];
+            skippedActions: never[];
+            blockedRules: never[];
+        };
+        sync: () => void;
+        mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+        subscribe: (fn: any) => () => boolean;
+        destroy: () => void;
+    } | null;
 };

@@ -15,6 +15,7 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     minBound?: number;
     maxBound?: number;
 }): {
+    op?: undefined;
     ok: boolean;
     error: string;
     errorCode?: undefined;
@@ -28,11 +29,11 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     targetValue?: undefined;
     residual?: undefined;
     elapsedMs?: undefined;
-    op?: undefined;
     closestInput?: undefined;
     closestTarget?: undefined;
     iterations?: undefined;
 } | {
+    op?: undefined;
     ok: boolean;
     error: string | undefined;
     errorCode: string;
@@ -46,13 +47,12 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     targetValue?: undefined;
     residual?: undefined;
     elapsedMs?: undefined;
-    op?: undefined;
     closestInput?: undefined;
     closestTarget?: undefined;
     iterations?: undefined;
 } | {
-    error?: undefined;
     errorCode?: undefined;
+    error?: undefined;
     ok: boolean;
     sheetId: any;
     targetKey: string;
@@ -74,6 +74,7 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     closestInput?: undefined;
     closestTarget?: undefined;
 } | {
+    op?: undefined;
     errorCode?: undefined;
     sheetId?: undefined;
     targetKey?: undefined;
@@ -85,7 +86,6 @@ export declare function solveGoalSeek(doc: Record<string, any>, opts?: {
     targetValue?: undefined;
     residual?: undefined;
     elapsedMs?: undefined;
-    op?: undefined;
     ok: boolean;
     error: string;
     closestInput: number;

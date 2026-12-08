@@ -1,5 +1,6 @@
 // <emergens-whiteboard board="…" server="https://…"> – fristående webbkomponent.
 
+import {isFacilitateEditingLocked} from '../../core/facilitate.mjs';
 import {escHtml} from '../../core/sanitize.mjs';
 import '../../pulse/web/element.mjs';
 import {clearActiveClipboardTool, markActiveClipboardTool} from '../../suite/clipboardHistory.mjs';
@@ -9,9 +10,11 @@ import {resolveShareInfo} from '../../suite/share.mjs';
 import {renderSmartGuidesSvg} from '../../suite/smartGuides.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {createHistoryStack, getStudioTheme, getThemePaletteHexes, normalizeStudioThemeId} from '../../suite/tokens.mjs';
+import {bridgeAddonsToCommandPalette} from '../../suite/toolAddonHost.mjs';
 import {ConceptToolElement, defineCustomElementOnce} from '../../suite/toolElementBase.mjs';
-import {colorFor} from '../model.mjs';
+import {canEdit, colorFor} from '../model.mjs';
 import {playTone} from './audio.mjs';
+import {registerBoardAddons} from './boardAddons.mjs';
 import {DARK_TEXT_COLORS, LIGHT_TEXT_COLORS, STORE} from './boardConstants.mjs';
 import {bindBoardHudInputsAndKeys} from './canvasHudAndKeysController.mjs';
 import {bindBoardCanvasPointerAndWheel} from './canvasPointerController.mjs';
@@ -52,9 +55,10 @@ import {
  triggerBoardFx
 } from './noteActionsAndFxController.mjs';
 import {startBoardEdit, startBoardSectionEdit, startBoardTitleEdit, stopBoardEdit} from './noteEditController.mjs';
+import {openInserter} from './panels.mjs';
 import {
- closeBoardTopPopover,
  openBoardNotePopover,
+ closeBoardTopPopover,
  openBoardNoteStylePop,
  toggleBoardAnonPop,
  toggleBoardLensMenu,
@@ -62,6 +66,7 @@ import {
  toggleBoardThemePop,
  toggleBoardTimerPop
 } from './popoversController.mjs';
+import {collectParticipants} from './participantsDrawer.mjs';
 import {
  renderBoardConnectors,
  renderBoardConnBar,
@@ -79,7 +84,14 @@ import {
  renderBoardSpotlight,
  renderBoardTimePoll
 } from './renderParticipantsAndBanners.mjs';
-import {renderBoardCapsule, renderBoardCheckins, renderBoardClusters, renderBoardSections, renderBoardWatermark} from './renderSectionsAndClusters.mjs';
+import {
+ openBoardSectionMenu,
+ renderBoardCapsule,
+ renderBoardCheckins,
+ renderBoardClusters,
+ renderBoardSections,
+ renderBoardWatermark
+} from './renderSectionsAndClusters.mjs';
 import {
  handleBoardTopbarClick,
  renderBoardDock,
@@ -171,6 +183,7 @@ export class EmergensWhiteboard extends ConceptToolElement {
   this.doc = null;
   this.me = null;
   this.meta = null;
+  this.rt = null;
   this.selected = null;
   this.editing = null;
   this.editingTitle = false;
@@ -498,6 +511,19 @@ export class EmergensWhiteboard extends ConceptToolElement {
   this.world = this.$('.world');
   this.pinnedHud = this.$('.pinned-hud');
   this.ensureLiveRegion(this.root);
+  this.trackCleanup(registerBoardAddons());
+  this.trackCleanup(
+   bridgeAddonsToCommandPalette(this, () => ({
+    tool: 'whiteboard',
+    documentId: this.boardId || null,
+    canEdit: true,
+    audienceView: this.isAnonymizedView(),
+    capabilities: this.isAdmin ? ['facilitate'] : [],
+    doc: this.doc,
+    dispatchOp: op => this.op(op),
+    toast: msg => toast(this.boardEl, msg)
+   }))
+  );
   bindBoardWorkspaceShell(this, signal);
   this.start();
  }
@@ -514,15 +540,19 @@ export class EmergensWhiteboard extends ConceptToolElement {
    this.rt?.close();
    this.start();
   }
-  if (name === 'theme' && this.isConnected) {
-   this.localThemeOverride = null;
-   this.applyTheme();
-   const topbar = this.$?.('.topbar');
-   if (topbar) topbar._sig = null;
-   const dock = this.$?.('.dock');
-   if (dock) dock._sig = null;
-   this.renderTopbar();
-   this.renderDock();
+  if (name === 'theme' && old !== value) {
+   this.localThemeOverride = value === null ? null : normalizeStudioThemeId(value);
+   this.applyTheme({force: true});
+   if (this.isConnected) {
+    const topbar = this.$?.('.topbar');
+    if (topbar) topbar._sig = null;
+    const dock = this.$?.('.dock');
+    if (dock) dock._sig = null;
+    this.renderTopbar();
+    this.docBar?.sync();
+    this.renderDock();
+    if (this.doc?.notes) this.queueRender?.();
+   }
   }
   if (name === 'watermark' && this.isConnected) this.renderWatermark();
  }
@@ -737,6 +767,10 @@ export class EmergensWhiteboard extends ConceptToolElement {
  openSearch() {
   this._searchCtrl?.open();
  }
+ openFinder() {
+  if (!this.boardEl) return null;
+  return openInserter(this);
+ }
  copySelectedNotes(e = null, opts = {}) {
   return copySelectedBoardNotes(this, e, opts);
  }
@@ -784,7 +818,7 @@ export class EmergensWhiteboard extends ConceptToolElement {
   if (!this.doc || !this.me || this.doc.closedAt) return false;
   if (this.isAdmin) return true;
   const s = this.doc.settings || {};
-  return Boolean(s.allowMemberCreate && !s.frozen);
+  return Boolean(s.allowMemberCreate && !s.frozen && !this.doc?.facilitate?.locked);
  }
  closeTopPopover() {
   return closeBoardTopPopover(this);
@@ -831,7 +865,7 @@ export class EmergensWhiteboard extends ConceptToolElement {
  noteAction(act, id, btn) {
   return runBoardNoteAction(this, act, id, btn);
  }
- popover(kind, id, btn) {
+ openNotePopover(kind, id, btn) {
   openBoardNotePopover(this, kind, id, btn);
  }
  closePopover = e => {
@@ -936,6 +970,7 @@ export class EmergensWhiteboard extends ConceptToolElement {
   if (!this.following) return;
   this.following = null;
   this.renderTopbar();
+  this.docBar?.sync();
   this.renderTabs();
  }
  followTick() {
@@ -967,6 +1002,7 @@ export class EmergensWhiteboard extends ConceptToolElement {
   this.renderConnectors();
   this.renderClusters();
   this.renderTopbar();
+  this.docBar?.sync();
   this.renderTabs();
   this.renderParticipantsDrawer();
   this.renderPhaseBanner();
@@ -1135,18 +1171,36 @@ export class EmergensWhiteboard extends ConceptToolElement {
   renderBoardEmbeds(this);
  }
 
- applySuggestedEdit(review) {
-  if (!review?.targetId || typeof review.suggestedText !== 'string') return false;
-  const note = this.doc?.notes?.[review.targetId];
-  if (!note) return false;
+ async applySuggestedEdit(review) {
+  const canMutate = /** @type {{ canMutate?: () => boolean }} */ (/** @type {unknown} */ (this)).canMutate;
+  if (
+   !this.doc ||
+   !this.me ||
+   this.me.role === 'viewer' ||
+   (this.doc.closedAt && !this.isAdmin) ||
+   (isFacilitateEditingLocked(this.doc) && !this.isAdmin) ||
+   this.docAccess?.readOnly ||
+   this.hasAttribute?.('readonly') ||
+   (typeof canMutate === 'function' && !canMutate.call(this))
+  ) {
+   return false;
+  }
+  if (typeof review?.targetId !== 'string' || typeof review.suggestedText !== 'string') return false;
+  const note = this.doc.notes?.[review.targetId];
+  if (!note || !canEdit(this.doc, note, this.me).ok) return false;
   const selTxt = String(review.selectedText || '');
   const curText = String(note.text || '');
   const curTitle = String(note.title || '');
-  if (note.kind === 'ticket' && selTxt && !curText.includes(selTxt) && curTitle.includes(selTxt)) {
-   return Boolean(this.op({type: 'note.update', id: note.id, patch: {title: curTitle.replace(selTxt, review.suggestedText)}}));
+  const patch =
+   note.kind === 'ticket' && selTxt && !curText.includes(selTxt) && curTitle.includes(selTxt)
+    ? {title: curTitle.replace(selTxt, review.suggestedText)}
+    : {text: selTxt && curText.includes(selTxt) ? curText.replace(selTxt, review.suggestedText) : review.suggestedText};
+  try {
+   const res = await this.op({type: 'note.update', id: note.id, patch});
+   return Boolean(res) && (typeof res !== 'object' || res.ok !== false);
+  } catch {
+   return false;
   }
-  const nextText = selTxt && curText.includes(selTxt) ? curText.replace(selTxt, review.suggestedText) : review.suggestedText;
-  return Boolean(this.op({type: 'note.update', id: note.id, patch: {text: nextText}}));
  }
 }
 

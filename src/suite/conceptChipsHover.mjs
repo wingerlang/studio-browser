@@ -1,8 +1,10 @@
 // Hovringskortsbygge och containerhändelser för Concept-chips (utan .innerHTML-tilldelning).
 
-import {STATUS_STATES} from './liveWidgets.mjs';
+import {translateSwedishRoleLabel} from '../core/entityIdentity.mjs';
+import {STATUS_STATES, buildWorkflowHoverCardParts} from './liveWidgets.mjs';
+import {formatSwedishTenure, personInitials, resolvePersonRingColor, sanitizeAvatarUrl} from './entityPersonCardRenderer.mjs';
 import {escHtml, formatRelativeTimeSv} from './tokens.mjs';
-import {PERSON_CHIP_VIEWS, PERSON_CHIP_VIEW_LABELS, setClockChipViewMode} from './conceptChipsTokens.mjs';
+import {PERSON_CHIP_VIEWS, PERSON_CHIP_VIEW_LABELS, parseEntraBracketToken, setClockChipViewMode} from './conceptChipsTokens.mjs';
 import {classifyTokenToChip} from './conceptChipsClassify.mjs';
 
 /** @typedef {import('./conceptChipsTokens.mjs').ConceptChip} ConceptChip */
@@ -96,6 +98,7 @@ export function createContainerEventHandlers(ctx) {
  const onClick = e => {
   hoverIntent.cancel();
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) return;
+  if (e.target?.closest?.('[data-lp-slider]')) return;
   const chipEl = findChip(e);
   if (!chipEl) return;
   const pollBtn = findPollOptBtn(e);
@@ -202,20 +205,57 @@ export function buildHoverCardParts(
  const metaLines = [];
  let primaryBtn = '';
  let viewsHtml = '';
+ let liveHeaderHtml = '';
 
  if (info.kind === 'person') {
-  headerBadge = 'KOLLEGA · ENTRA';
+  headerBadge = 'LIVE-KORT · KOLLEGA';
   const p = info.meta || {};
   titleText = p.displayName || info.plain || info.display;
-  if (p.jobTitle || p.department) metaLines.push([p.jobTitle, p.department].filter(Boolean).join(' · '));
-  if (p.office || p.officeLocation) metaLines.push(`Kontor: ${p.office || p.officeLocation}`);
-  if (p.mail || p.email) metaLines.push(p.mail || p.email);
-  if (editable && onUpdateToken && !info.prop && (raw.startsWith('[[ref:entra:') || p.id || raw.startsWith('[@'))) {
+  const rawRole = p.roleTitle || p.roleLabel || p.role || p.jobTitle || '';
+  const roleLabel = translateSwedishRoleLabel(rawRole) || rawRole || '';
+  const email = String(p.mail || p.email || '').trim();
+  const safeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+  const office = String(p.officeName || p.office || p.officeLocation || '').trim();
+  const tenure = p.tenureLabel ? String(p.tenureLabel).trim() : p.hiredAt ? formatSwedishTenure(p.hiredAt, now) : '';
+  const ringClr = resolvePersonRingColor(p);
+  const avatarUrl = sanitizeAvatarUrl(p.avatarUrl || p.avatar || p.photoUrl || '');
+  const initials = personInitials(titleText, 3) || '?';
+  const subParts = [roleLabel, p.department && p.department !== office ? p.department : '', office].filter(Boolean);
+  liveHeaderHtml = `<div class="c-hc-person-head">
+   <span class="c-hc-avatar" style="--c-hc-ring:${escHtml(ringClr)}">
+    ${avatarUrl ? `<img class="c-hc-avatar-img" src="${escHtml(avatarUrl)}" alt="">` : ''}
+    <span class="c-hc-avatar-init">${escHtml(initials)}</span>
+   </span>
+   <div class="c-hc-person-meta">
+    <div class="c-hc-person-name">${escHtml(titleText)}</div>
+    ${subParts.length ? `<div class="c-hc-person-sub">${escHtml(subParts.join(' · '))}</div>` : ''}
+    ${safeEmail ? `<a class="c-hc-mail-link" href="mailto:${escHtml(safeEmail)}">${escHtml(safeEmail)}</a>` : ''}
+   </div>
+  </div>`;
+  if (tenure) metaLines.push(`Anställning: ${tenure}`);
+  const backlinkCount = typeof info.backlinkCount === 'number' ? info.backlinkCount : typeof p.backlinkCount === 'number' ? p.backlinkCount : 0;
+  if (backlinkCount > 0) metaLines.push(`${backlinkCount} ${backlinkCount === 1 ? 'omnämnande' : 'omnämnanden'} i arbetsytan`);
+  const parsedPersonRef = parseEntraBracketToken(raw);
+  const entityId = String(p.id || info.id || parsedPersonRef?.id || '').trim();
+  const entityBtn = entityId
+   ? `<button type="button" class="c-hc-btn primary" data-hc-entity="${escHtml(entityId.startsWith('person:') ? entityId : `person:${entityId}`)}">Öppna profil →</button>`
+   : '';
+  const mailBtn = safeEmail ? `<a class="c-hc-btn" href="mailto:${escHtml(safeEmail)}">✉ Mejl</a>` : '';
+  primaryBtn = `${entityBtn}${mailBtn}`;
+  if (
+   editable &&
+   onUpdateToken &&
+   !info.prop &&
+   (raw.startsWith('[[ref:entra:') || p.id || raw.startsWith('[@') || raw.startsWith('{{@') || raw.startsWith('@'))
+  ) {
    const activeView = info.view || 'handle';
+   const hideAv = Boolean(info.hideAvatar && activeView !== 'avatar');
    viewsHtml = `<div class="c-hc-views" role="group" aria-label="Visningsläge">${PERSON_CHIP_VIEWS.map(
     v =>
      `<button type="button" class="c-hc-view-btn${v === activeView ? ' is-active' : ''}" data-hc-person-view="${v}" aria-pressed="${v === activeView ? 'true' : 'false'}">${escHtml(PERSON_CHIP_VIEW_LABELS[v])}</button>`
-   ).join('')}</div>`;
+   ).join(
+    ''
+   )}<button type="button" class="c-hc-view-btn${hideAv ? ' is-active' : ''}" data-hc-person-avatar="toggle" aria-pressed="${hideAv ? 'true' : 'false'}" title="Visa eller dölj initialer bredvid namnet">Utan initialer</button></div>`;
   }
  } else if (info.kind === 'link') {
   headerBadge = `LÄNK · ${String(info.tool || 'DOKUMENT').toUpperCase()}`;
@@ -348,5 +388,8 @@ export function buildHoverCardParts(
   }
  }
 
- return {headerBadge, titleText, metaLines, primaryBtn, viewsHtml};
+ const wfParts = buildWorkflowHoverCardParts(info, {editable, pollVotable, onWidgetAction});
+ if (wfParts) return wfParts;
+
+ return {headerBadge, titleText, metaLines, primaryBtn, viewsHtml, liveHeaderHtml};
 }

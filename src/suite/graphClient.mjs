@@ -251,6 +251,7 @@ function mergeCatalogWithLocalDocs(catalog, queryDocs = []) {
   ranges: mergedRanges,
   entra: base.entra || [],
   streams: Array.isArray(base.streams) ? base.streams : [],
+  messages: Array.isArray(base.messages) ? base.messages : [],
   links,
   media: Array.isArray(base.media) ? base.media : [],
   samples: Array.isArray(base.samples) ? base.samples : buildSampleCatalogEntries()

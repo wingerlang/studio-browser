@@ -19,6 +19,11 @@ export const ARK_MANIFEST = defineToolManifest({
    risk: 'write',
    params: {all: 'boolean?', group: 'string?', seed: 'string?'}
   },
+  'ark:restoreSnapshot': {
+   description: 'Återställ arbetsboken till en sparad ögonblicksbild.',
+   risk: 'write',
+   params: {snapshot: 'object', targetStep: 'number?', reason: 'string?'}
+  },
   'sheet:add': {description: 'Lägg till ett nytt kalkylblad.', risk: 'write', params: {id: 'string?', name: 'string'}},
   'sheet:rename': {description: 'Byt namn på ett blad.', risk: 'write', params: {sheetId: 'string', name: 'string'}},
   'sheet:duplicate': {description: 'Duplicera ett befintligt kalkylblad.', risk: 'write', params: {sheetId: 'string', id: 'string?', name: 'string?'}},
@@ -77,7 +82,11 @@ export const ARK_MANIFEST = defineToolManifest({
    risk: 'write',
    params: {sheetId: 'string?', keys: 'string[]', patch: 'object'}
   },
-  'col:update': {description: 'Uppdatera kolumnrubrik, typ eller datastaplar.', risk: 'write', params: {sheetId: 'string?', col: 'number', patch: 'object'}},
+  'col:update': {
+   description: 'Uppdatera kolumnrubrik, typ, bredd eller datastaplar.',
+   risk: 'write',
+   params: {sheetId: 'string?', col: 'number?', cols: 'number[]?', widths: 'object?', patch: 'object?'}
+  },
   'row:update': {
    description: 'Uppdatera radhöjd för en eller flera rader.',
    risk: 'write',
@@ -110,6 +119,16 @@ export const ARK_MANIFEST = defineToolManifest({
    description: 'Ta bort ett namngivet cellintervall (via id eller name).',
    risk: 'destructive',
    params: {id: 'string?', sheetId: 'string?', name: 'string?'}
+  },
+  'target:lock': {
+   description: 'Lås en formelcell till ett önskat målvärde och böj vald elastisk indatacell automatiskt.',
+   risk: 'write',
+   params: {sheetId: 'string?', targetKey: 'string', targetValue: 'number', byKey: 'string?', minBound: 'number?', maxBound: 'number?'}
+  },
+  'target:unlock': {
+   description: 'Lås upp ett låst målvärde på bladet.',
+   risk: 'write',
+   params: {sheetId: 'string?', targetKey: 'string'}
   },
   'table:create': {
    description: 'Gör ett cellområde till en strukturerad sök- och sorteringsbar tabell.',
@@ -213,6 +232,41 @@ export const ARK_MANIFEST = defineToolManifest({
    description: 'Synka projicerade rader, celler och itemMeta atomiskt från liveProjection.',
    risk: 'write',
    params: {sheetId: 'string?', sheetPatch: 'object', binding: 'object?'}
+  },
+  'multiverse:collapse': {
+   description: 'Fäll ihop en multiversum-cell (A | B) till vald värld (a eller b).',
+   risk: 'write',
+   params: {sheetId: 'string?', key: 'string', branch: 'string'}
+  },
+  'groupEstimate:configure': {
+   description: 'Aktivera eller konfigurera multiplayer-gruppgissning på en cell.',
+   risk: 'write',
+   params: {
+    sheetId: 'string?',
+    key: 'string',
+    enabled: 'boolean?',
+    min: 'number?',
+    max: 'number?',
+    step: 'number?',
+    unit: 'string?',
+    label: 'string?',
+    revealed: 'boolean?'
+   }
+  },
+  'groupEstimate:submit': {
+   description: 'Skicka in deltagarens gissningsvärde i en gruppgissningscell.',
+   risk: 'write',
+   params: {sheetId: 'string?', key: 'string', value: 'number', actorId: 'string?', actorName: 'string?'}
+  },
+  'groupEstimate:reveal': {
+   description: 'Avslöja eller dölj insamlade gruppgissningar för en cell.',
+   risk: 'write',
+   params: {sheetId: 'string?', key: 'string', revealed: 'boolean'}
+  },
+  'groupEstimate:remove': {
+   description: 'Ta bort gruppgissning från en cell.',
+   risk: 'destructive',
+   params: {sheetId: 'string?', key: 'string'}
   },
   ...itemMetaManifestOps({sheetId: 'string?', key: 'string?', row: 'number?'})
  },

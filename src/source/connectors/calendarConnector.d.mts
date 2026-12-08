@@ -1,18 +1,33 @@
 import { addNode } from '../../core/node.mjs';
+import { applyCalendarHistoryBatch, buildCalendarDedupeKey, normalizeCalendarEventRecord, queryCalendarHistory, resolveCalendarRange, shouldIncludeCalendarEvent, syncHistoricalCalendarRange } from './calendarHistory.mjs';
+export { applyCalendarHistoryBatch, buildCalendarDedupeKey, normalizeCalendarEventRecord, queryCalendarHistory, resolveCalendarRange, shouldIncludeCalendarEvent, syncHistoricalCalendarRange };
 /**
  * Skapar en lokal, minnesbaserad kalender-delta-cache ägd av en specifik `ownerPrincipalId`.
- * @param {{ ownerPrincipalId?: string, staleMs?: number }} [opts]
+ * @param {{ ownerPrincipalId?: string, staleMs?: number, isOfficeCalendar?: boolean }} [opts]
  */
-export declare function createCalendarCache({ ownerPrincipalId, staleMs }?: {
+export declare function createCalendarCache({ ownerPrincipalId, staleMs, isOfficeCalendar }?: {
     ownerPrincipalId?: string;
     staleMs?: number;
+    isOfficeCalendar?: boolean;
 }): {
     ownerPrincipalId: string;
     staleMs: number;
+    isOfficeCalendar: boolean;
     /** @type {Map<string, any>} */
     eventsById: Map<string, any>;
     /** @type {Map<string, string>} */
     byICalUId: Map<string, string>;
+    /** @type {Map<string, string>} */
+    byDedupeKey: Map<string, string>;
+    /** @type {Set<string>} */
+    tombstones: Set<string>;
+    /** @type {Array<{ key: string, fromIso: string, toIso: string, syncedAt: string }>} */
+    indexedRanges: Array<{
+        key: string;
+        fromIso: string;
+        toIso: string;
+        syncedAt: string;
+    }>;
     deltaLink: null;
     lastSyncedAt: null;
     subscriptionId: null;
@@ -20,54 +35,88 @@ export declare function createCalendarCache({ ownerPrincipalId, staleMs }?: {
 /**
  * Normaliserar ett Microsoft Graph `/me/calendarView/delta`-objekt till kanonisk `CalendarEventProperties`-form.
  * @param {Record<string, any>} raw
- * @param {{ ownerPrincipalId?: string, entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
+ * @param {{ ownerPrincipalId?: string, entraPeople?: Array<Record<string, any>>, sourceKind?: string, isOfficeCalendar?: boolean, boundConceptId?: string | null, now?: number | string }} [opts]
  */
-export declare function normalizeGraphCalendarEvent(raw: Record<string, any>, { ownerPrincipalId, entraPeople, now }?: {
+export declare function normalizeGraphCalendarEvent(raw: Record<string, any>, opts?: {
     ownerPrincipalId?: string;
     entraPeople?: Array<Record<string, any>>;
+    sourceKind?: string;
+    isOfficeCalendar?: boolean;
+    boundConceptId?: string | null;
     now?: number | string;
 }): {
-    sensitivity?: undefined;
     externalId: string;
     iCalUId: string | null;
+    sourceKind: string;
+    dedupeKey: string;
     removed: boolean;
     subject?: undefined;
     startsAt?: undefined;
     endsAt?: undefined;
     location?: undefined;
     organizerPrincipalId?: undefined;
+    organizerEmail?: undefined;
+    organizerName?: undefined;
     attendeePrincipalIds?: undefined;
+    attendees?: undefined;
     responseStatus?: undefined;
     isPrivateInCalendar?: undefined;
+    sensitivity?: undefined;
+    visibilityPartition?: undefined;
+    isOfficeCalendar?: undefined;
+    boundConceptId?: undefined;
+    categories?: undefined;
+    recurring?: undefined;
+    seriesMasterId?: undefined;
 } | {
     externalId: string;
     iCalUId: string;
+    sourceKind: string;
+    dedupeKey: string;
     subject: string;
     startsAt: string;
     endsAt: string;
     location: string;
     organizerPrincipalId: any;
+    organizerEmail: string;
+    organizerName: string;
     attendeePrincipalIds: any[];
+    attendees: {
+        principalId: any;
+        email: string;
+        name: string;
+        responseStatus: any;
+        type: string;
+    }[];
     responseStatus: any;
     isPrivateInCalendar: boolean;
     sensitivity: string;
+    visibilityPartition: string;
+    isOfficeCalendar: boolean;
+    boundConceptId: string | null;
+    categories: string[];
+    recurring: boolean;
+    seriesMasterId: string | null;
     removed: boolean;
 } | null;
 /**
  * Applicerar ett Graph-delta-svar (upserts & tombstones) atomiskt på lokal kalendercache.
  * @param {ReturnType<typeof createCalendarCache>} cache
  * @param {Record<string, any>} deltaPayload
- * @param {{ entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
+ * @param {{ entraPeople?: Array<Record<string, any>>, sourceKind?: string, isOfficeCalendar?: boolean, now?: number | string }} [opts]
  */
-export declare function applyCalendarDelta(cache: ReturnType<typeof createCalendarCache>, deltaPayload: Record<string, any>, { entraPeople, now }?: {
+export declare function applyCalendarDelta(cache: ReturnType<typeof createCalendarCache>, deltaPayload: Record<string, any>, { entraPeople, sourceKind, isOfficeCalendar, now }?: {
     entraPeople?: Array<Record<string, any>>;
+    sourceKind?: string;
+    isOfficeCalendar?: boolean;
     now?: number | string;
 }): {
     upserted: number;
+    deduplicated: number;
     removed: number;
-    deltaLink: null;
+    deltaLink: any;
     nextLink: string | null;
-    totalCached: number;
+    totalCached: any;
 };
 /**
  * Kör inkrementell `/me/calendarView/delta`-synk via injicerad `fetcher` och följer `@odata.nextLink`-sidor.
@@ -122,7 +171,8 @@ export declare function handleCalendarWebhookNotification({ query, body, expecte
  * Projicerar cachad kalender på <20 ms för `viewerPrincipalId`.
  * Icke-förhandlingsbar invarians: privat kalender & personlig Outlook-cache är strikt `invisible` (0 bytes) för andra användare och gäster.
  */
-export declare function projectCalendarForPrincipal(cache: any, viewerPrincipalId: any, { from, to, isSharedOfficeCalendar, sharedAllowedPrincipalIds, now }?: {
+export declare function projectCalendarForPrincipal(cache: any, viewerPrincipalId: any, { from, to, isSharedOfficeCalendar, sharedAllowedPrincipalIds, audienceView, now }?: {
+    audienceView?: boolean | undefined;
     from?: null | undefined;
     isSharedOfficeCalendar?: boolean | undefined;
     now?: number | undefined;

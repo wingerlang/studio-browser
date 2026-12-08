@@ -4,6 +4,7 @@ import {flashCopiedElement} from '../../suite/clipboardHistory.mjs';
 import {cellKey, evaluateWorkbook, parseNumericInput, shiftFormulaReferences} from '../formula.mjs';
 import {canEditArk} from '../model.mjs';
 import {inferSeries1D} from '../patterns.mjs';
+import {smartResolveClickRange} from './chartRangePicker.mjs';
 
 /** Fryser markerade formelceller till fasta beräknade värden. */
 export function freezeSelectionToValues(host) {
@@ -230,7 +231,7 @@ export function updateFreezeDragGuide(host, e) {
   guide.className = 'a-freeze-guide-h';
   guide.style.top = `${stops[targetRows]}px`;
   wrap.append(guide);
-  pill.textContent = targetRows > 0 ? `❄️ Frys ${targetRows} ${targetRows === 1 ? 'rad' : 'rader'}` : '❄️ Lås upp frysta rader';
+  pill.textContent = targetRows > 0 ? `Frys ${targetRows} ${targetRows === 1 ? 'rad' : 'rader'}` : 'Lås upp frysta rader';
  } else {
   const relX = e.clientX - tRect.left;
   const stops = host.dragFreeze.colLeft || [44];
@@ -249,12 +250,13 @@ export function updateFreezeDragGuide(host, e) {
   guide.className = 'a-freeze-guide-v';
   guide.style.left = `${stops[bestIdx]}px`;
   wrap.append(guide);
-  pill.textContent = bestIdx > 0 ? `❄️ Frys ${bestIdx} ${bestIdx === 1 ? 'kolumn' : 'kolumner'}` : '❄️ Lås upp frysta kolumner';
+  pill.textContent = bestIdx > 0 ? `Frys ${bestIdx} ${bestIdx === 1 ? 'kolumn' : 'kolumner'}` : 'Lås upp frysta kolumner';
  }
  host.shell.append(pill);
 }
 
 export function resetTransientDragState(host) {
+ host.cancelCellScrub?.();
  host.isDraggingSel = false;
  host.isDraggingFill = false;
  host.isDraggingPointRef = false;
@@ -267,12 +269,18 @@ export function resetTransientDragState(host) {
  host.dragFreeze = null;
  clearFreezeDragGuide(host);
  host._suppressEditorBlurCommit = false;
+ host._suppressFxBlurCommit = false;
+ host._fxFocusedBeforeExpand = false;
  host._heldArrowKeys.clear();
- host._ctrlClickCandidate = null;
+ host._altTapClean = false;
  host.clearXrayHold();
 }
 
 export function handleGlobalPointerMove(host, e) {
+ if (host._scrubState) {
+  host.updateCellScrub?.(e);
+  return;
+ }
  if (host.dragFreeze) {
   updateFreezeDragGuide(host, e);
   return;
@@ -327,9 +335,6 @@ export function handleGlobalPointerMove(host, e) {
  if (host.isDraggingPointRef) {
   host.insertOrUpdateFormulaRef(col, row, true);
  } else if (host.isDraggingSel) {
-  if (host._ctrlClickCandidate && (col !== host._ctrlClickCandidate.col || row !== host._ctrlClickCandidate.row)) {
-   host._ctrlClickCandidate.moved = true;
-  }
   host.selFocus = {col, row};
   host.updateSelectionVisuals();
  } else if (host.isDraggingFill) {
@@ -338,6 +343,10 @@ export function handleGlobalPointerMove(host, e) {
 }
 
 export function handleGlobalPointerUp(host) {
+ if (host._scrubState) {
+  host.finishCellScrub?.();
+  return;
+ }
  if (host.chartDrag) {
   const d = host.chartDrag;
   host.chartDrag = null;
@@ -386,17 +395,65 @@ export function handleGlobalPointerUp(host) {
    const c2 = Math.max(host.chartPickAnchor.col, host.chartPickFocus.col);
    const r1 = Math.min(host.chartPickAnchor.row, host.chartPickFocus.row);
    const r2 = Math.max(host.chartPickAnchor.row, host.chartPickFocus.row);
-   const nextRange = `${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
-   if (nextRange !== ch.range) {
-    host.sendOp({
-     ...ch,
-     type: 'chart:upsert',
-     sheetId: sheet.id,
-     id: ch.id,
-     chartType: ch.type,
-     range: nextRange
-    });
-    host.showToast(`Diagrammets urval uppdaterat till ${nextRange} ✓`);
+   const isSingleCell = c1 === c2 && r1 === r2;
+   if (host.chartPickMode === 'add') {
+    const extra = Array.isArray(ch.extraSeries) ? [...ch.extraSeries] : [];
+    if (isSingleCell) {
+     const refKey = cellKey(c1, r1);
+     const rawRowLbl = c1 > 0 ? (sheet.cells?.[cellKey(c1 - 1, r1)]?.raw ?? sheet.cells?.[cellKey(0, r1)]?.raw) : '';
+     const label = String(rawRowLbl || refKey).trim() || refKey;
+     extra.push({kind: 'point', cell: refKey, label});
+     host.sendOp({
+      ...ch,
+      type: 'chart:upsert',
+      sheetId: sheet.id,
+      id: ch.id,
+      chartType: ch.type,
+      extraSeries: extra
+     });
+     host.showToast(`Cell ${refKey} tillagd i diagrammet ✓`);
+    } else {
+     const addRange = `${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
+     const hdrRaw = String(sheet.cells?.[cellKey(c1, r1)]?.raw || '').trim();
+     extra.push({kind: 'series', range: addRange, label: hdrRaw || addRange});
+     host.sendOp({
+      ...ch,
+      type: 'chart:upsert',
+      sheetId: sheet.id,
+      id: ch.id,
+      chartType: ch.type,
+      extraSeries: extra
+     });
+     host.showToast(`Serie ${addRange} tillagd i diagrammet ✓`);
+    }
+   } else {
+    let nextRange = `${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
+    let toastMsg = `Diagrammets urval uppdaterat till ${nextRange} ✓`;
+    if (isSingleCell) {
+     const evalCells = host.lastEvalCells || evaluateWorkbook(host.workingDoc()).sheets?.[sheet.id]?.cells || {};
+     const resolved = smartResolveClickRange(sheet, evalCells, c1, r1);
+     if (resolved?.range) {
+      nextRange = resolved.range;
+      if (resolved.kind === 'table') {
+       toastMsg = `Smart tabellurval valt (${nextRange}) ✓`;
+      } else if (resolved.kind === 'block') {
+       toastMsg = `Smart dataområde valt (${nextRange}) ✓`;
+      }
+     }
+    }
+    if (nextRange !== ch.range || ch.labelCol !== null || (Array.isArray(ch.valueCols) && ch.valueCols.length)) {
+     host.sendOp({
+      ...ch,
+      type: 'chart:upsert',
+      sheetId: sheet.id,
+      id: ch.id,
+      chartType: ch.type,
+      range: nextRange,
+      labelCol: null,
+      valueCols: null
+     });
+     host.showToast(toastMsg);
+    }
    }
   }
   host.chartPickAnchor = null;
@@ -425,26 +482,22 @@ export function handleGlobalPointerUp(host) {
    }
   }
  }
- if (host.isDraggingPointRef) host.isDraggingPointRef = false;
+ if (host.isDraggingPointRef) {
+  host.isDraggingPointRef = false;
+  if (host._pointingRef?.inputEl && host.root?.activeElement !== host._pointingRef.inputEl) {
+   host._pointingRef.inputEl.focus?.({preventScroll: true});
+  }
+ }
+ if (host._suppressFxBlurCommit || host._fxFocusedBeforeExpand) {
+  const clearFxTimer = setTimeout(() => {
+   host._suppressFxBlurCommit = false;
+   host._fxFocusedBeforeExpand = false;
+  }, 0);
+  if (typeof clearFxTimer === 'object' && clearFxTimer?.unref) clearFxTimer.unref();
+ }
  if (host.isDraggingSel) {
   host.isDraggingSel = false;
-  const cand = host._ctrlClickCandidate;
-  host._ctrlClickCandidate = null;
-  if (cand && !cand.moved) {
-   if (!cand.wasInSelection) {
-    host.setSelection(cand.col, cand.row, false);
-   } else if (cand.prevAnchor && cand.prevFocus && Array.isArray(cand.prevExtras) && host.extraSelections?.length > cand.prevExtras.length) {
-    host.selAnchor = cand.prevAnchor;
-    host.selFocus = cand.prevFocus;
-    host.extraSelections = cand.prevExtras;
-    host.updateSelectionVisuals();
-   }
-   host.handleCopyEvent(null);
-   const flashedTd = host.shell?.querySelector?.(`.a-cell[data-key="${cand.key}"]`) || cand.td;
-   flashCopiedElement(flashedTd);
-  } else {
-   host.broadcastCursor();
-  }
+  host.broadcastCursor();
  }
  if (host.isDraggingFill) {
   host.isDraggingFill = false;

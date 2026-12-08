@@ -26,6 +26,14 @@ export const ARK_FUNCTION_CATALOG = Object.freeze([
  {name: 'SUMIF', syntax: 'SUMIF(range; criteria; [sumRange])', desc: 'Engelskt alias för SUMMA.OM', category: 'Villkor', aliasOf: 'SUMMA.OM'},
  {name: 'ANTAL.OM', syntax: 'ANTAL.OM(område; villkor)', desc: 'Räknar celler som matchar villkor', category: 'Villkor'},
  {name: 'COUNTIF', syntax: 'COUNTIF(range; criteria)', desc: 'Engelskt alias för ANTAL.OM', category: 'Villkor', aliasOf: 'ANTAL.OM'},
+ {name: 'MEDEL.OM', syntax: 'MEDEL.OM(område; villkor; [medelområde])', desc: 'Medelvärde av celler som matchar villkor', category: 'Villkor'},
+ {name: 'AVERAGEIF', syntax: 'AVERAGEIF(range; criteria; [avgRange])', desc: 'Engelskt alias för MEDEL.OM', category: 'Villkor', aliasOf: 'MEDEL.OM'},
+ {name: 'MIN.OM', syntax: 'MIN.OM(område; villkor; [värdeområde])', desc: 'Minsta värdet bland celler som matchar villkor', category: 'Villkor'},
+ {name: 'MINIF', syntax: 'MINIF(range; criteria; [valueRange])', desc: 'Engelskt alias för MIN.OM', category: 'Villkor', aliasOf: 'MIN.OM'},
+ {name: 'MAX.OM', syntax: 'MAX.OM(område; villkor; [värdeområde])', desc: 'Största värdet bland celler som matchar villkor', category: 'Villkor'},
+ {name: 'MAXIF', syntax: 'MAXIF(range; criteria; [valueRange])', desc: 'Engelskt alias för MAX.OM', category: 'Villkor', aliasOf: 'MAX.OM'},
+ {name: 'UNIKA', syntax: 'UNIKA(område)', desc: 'Räknar antal unika värden i ett område', category: 'Statistik'},
+ {name: 'COUNTUNIQUE', syntax: 'COUNTUNIQUE(range)', desc: 'Engelskt alias för UNIKA', category: 'Statistik', aliasOf: 'UNIKA'},
  {name: 'AVRUNDA', syntax: 'AVRUNDA(tal; antal_siffror)', desc: 'Avrundar tal till angivna decimaler', category: 'Matte'},
  {name: 'ROUND', syntax: 'ROUND(num; digits)', desc: 'Engelskt alias för AVRUNDA', category: 'Matte', aliasOf: 'AVRUNDA'},
  {name: 'ABS', syntax: 'ABS(tal)', desc: 'Absolutbelopp utan tecken', category: 'Matte'},
@@ -224,6 +232,146 @@ export const ARK_FUNCTION_CATALOG = Object.freeze([
   desc: 'Engelskt alias för KOMMENTARER',
   category: 'Interaktion',
   aliasOf: 'KOMMENTARER'
+ },
+ {
+  name: 'MÖTESTID',
+  syntax: 'MÖTESTID(personRef; ["vecka"|"dag"|"månad"])',
+  desc: 'Summerar mötestimmar från Outlook-kalendern med ReBAC-sekretess',
+  category: 'Organisation & Tid',
+  popular: true
+ },
+ {
+  name: 'MEETING_HOURS',
+  syntax: 'MEETING_HOURS(personRef; ["week"|"day"|"month"])',
+  desc: 'Engelskt alias för MÖTESTID',
+  category: 'Organisation & Tid',
+  aliasOf: 'MÖTESTID'
+ },
+ {
+  name: 'TILLGÄNGLIG',
+  syntax: 'TILLGÄNGLIG(personEllerTeamRef; ["vecka"|"dag"|"månad"])',
+  desc: 'Beräknar ledig kapacitet i timmar utifrån arbetsvecka minus mötestid',
+  category: 'Organisation & Tid',
+  popular: true
+ },
+ {
+  name: 'AVAILABLE_HOURS',
+  syntax: 'AVAILABLE_HOURS(personOrTeamRef; ["week"|"day"|"month"])',
+  desc: 'Engelskt alias för TILLGÄNGLIG',
+  category: 'Organisation & Tid',
+  aliasOf: 'TILLGÄNGLIG'
+ },
+ {
+  name: 'TEAMSTORLEK',
+  syntax: 'TEAMSTORLEK(teamRef)',
+  desc: 'Räknar antal aktiva medlemmar i ett Entra-team eller kontor',
+  category: 'Organisation & Tid',
+  popular: true
+ },
+ {
+  name: 'TEAM_SIZE',
+  syntax: 'TEAM_SIZE(teamRef)',
+  desc: 'Engelskt alias för TEAMSTORLEK',
+  category: 'Organisation & Tid',
+  aliasOf: 'TEAMSTORLEK'
+ },
+ {
+  name: 'KLARA',
+  syntax: 'KLARA(Notes@Dokument; [rubrik])',
+  desc: 'Räknar avbockade [x]-checklistor i ett Notes-dokument (Zero-Leak)',
+  category: 'Notes',
+  popular: true
+ },
+ {
+  name: 'DONE',
+  syntax: 'DONE(Notes@Doc; [heading])',
+  desc: 'Engelskt alias för KLARA',
+  category: 'Notes',
+  aliasOf: 'KLARA'
+ },
+ {
+  name: 'ATT_GÖRA',
+  syntax: 'ATT_GÖRA(Notes@Dokument; [rubrik])',
+  desc: 'Räknar öppna [ ]-checklistor i ett Notes-dokument (Zero-Leak)',
+  category: 'Notes',
+  popular: true
+ },
+ {
+  name: 'TODO',
+  syntax: 'TODO(Notes@Doc; [heading])',
+  desc: 'Engelskt alias för ATT_GÖRA',
+  category: 'Notes',
+  aliasOf: 'ATT_GÖRA'
+ },
+ {
+  name: 'PULS',
+  syntax: 'PULS(Pulse@...; "fråga"; "fördelning"|"snitt"|"antal"|"p50")',
+  desc: 'Läser live Pulse-svar och matar Monte Carlo-fördelning i Ark',
+  category: 'Svit',
+  popular: true
+ },
+ {
+  name: 'PULSE',
+  syntax: 'PULSE(Pulse@...; "question"; "distribution"|"avg"|"count"|"p50")',
+  desc: 'Engelskt alias för PULS',
+  category: 'Svit',
+  aliasOf: 'PULS'
+ },
+ {
+  name: 'BOARD',
+  syntax: 'BOARD(Board@...; "Sektion"; "summa:budget"|"antal"|"röster"|"gillar")',
+  desc: 'Aggregerar live från Board-sektioner, lappar och itemMeta',
+  category: 'Svit',
+  popular: true
+ },
+ {
+  name: 'LINS',
+  syntax: 'LINS(dsl; ["antal"|"unika"|"totala"|"procent"|"mål"|"sammanfattning"])',
+  desc: 'Utvärderar en Concept-DSL-lins med Zero-Leak ReBAC',
+  category: 'Mål & Lins',
+  popular: true
+ },
+ {
+  name: 'LENS',
+  syntax: 'LENS(dsl; [metric])',
+  desc: 'Engelskt alias för LINS',
+  category: 'Mål & Lins',
+  aliasOf: 'LINS'
+ },
+ {
+  name: 'HÄNDELSER',
+  syntax: 'HÄNDELSER(dslEllerTagg; ["antal"|"unika"|"totala"|"senaste"|"sammanfattning"])',
+  desc: 'Räknar och summerar händelser från Concept-DSL med Zero-Leak ReBAC',
+  category: 'Mål & Lins',
+  popular: true
+ },
+ {
+  name: 'EVENTS',
+  syntax: 'EVENTS(dslOrTag; [metric])',
+  desc: 'Engelskt alias för HÄNDELSER',
+  category: 'Mål & Lins',
+  aliasOf: 'HÄNDELSER'
+ },
+ {
+  name: 'DELTAGARE',
+  syntax: 'DELTAGARE(dslEllerTagg; ["unika"|"totala"])',
+  desc: 'Räknar unika eller totala deltagare över matchade händelser',
+  category: 'Mål & Lins',
+  popular: true
+ },
+ {
+  name: 'PARTICIPANTS',
+  syntax: 'PARTICIPANTS(dslOrTag; ["unique"|"total"])',
+  desc: 'Engelskt alias för DELTAGARE',
+  category: 'Mål & Lins',
+  aliasOf: 'DELTAGARE'
+ },
+ {
+  name: 'ATTENDEES',
+  syntax: 'ATTENDEES(dslOrTag; ["unique"|"total"])',
+  desc: 'Engelskt alias för DELTAGARE',
+  category: 'Mål & Lins',
+  aliasOf: 'DELTAGARE'
  }
 ]);
 

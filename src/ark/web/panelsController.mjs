@@ -1,12 +1,15 @@
 // Kommandopalett, sökning, Magic Finder, live-widgets, rumskontext och skickning mellan verktyg.
 
+import {openDemoGalleryModal} from '../../suite/demoGalleryModal.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {buildWidgetUpdateOp, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
-import {resolveShareInfo} from '../../suite/share.mjs';
+import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
+import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {matchesSearchFilter, openMagicFinder} from '../../suite/tokens.mjs';
-import {openShareQrModal} from '../../suite/share.mjs';
+import {createDemoSandboxSession, resetDemoSandbox} from '../demoGallery.mjs';
 import {cellKey} from '../formula.mjs';
 import {extractArkRangeTable} from '../model.mjs';
+import {hasArkEditLog} from '../timeline.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
@@ -47,7 +50,7 @@ export function handleCommandCollect(host, e) {
   id: 'ark-send:notes-live',
   title: 'Länka markering till Notes (live)',
   subtitle: `Urval: ${host.selectionRangeRef()}`,
-  icon: '⚡',
+  icon: 'bolt',
   aliases: ['notes', 'anteckning', 'live'],
   run: () => sendSelectionTo(host, 'notes', 'live')
  });
@@ -63,18 +66,28 @@ export function handleCommandCollect(host, e) {
   id: 'ark:cycle-xray-lens',
   title: 'Växla Röntgenlins (Pilar / Härkomst / Känslighet / Död kod)',
   subtitle: 'Alt+Shift+X',
-  icon: '🩻',
+  icon: 'eye',
   aliases: ['rontgen', 'xray', 'harkomst', 'override', 'kanslighet', 'dodkod'],
   run: () => host.cycleXrayLens()
  });
  collector.addLiveAction?.({
   id: 'ark:semantic-organize',
-  title: '✨ Strukturera markerade celler',
+  title: 'Strukturera markerade celler',
   subtitle: `Urval: ${host.selectionRangeRef()} (/strukturera)`,
-  icon: '✨',
+  icon: 'sparkles',
   aliases: ['strukturera', 'ordna', 'stada', 'tidy', 'par', 'gruppera', 'transponera'],
   run: () => host.runSemanticOrganize()
  });
+ if (hasArkEditLog(host.doc)) {
+  collector.addLiveAction?.({
+   id: 'ark:toggle-timeline',
+   title: 'Visa eller dölj historiktidslinje (/tidslinje)',
+   subtitle: 'Alt+T',
+   icon: 'history',
+   aliases: ['tidslinje', 'historik', 'tidsresa', 'timeline'],
+   run: () => host.toggleTimelinePopup?.()
+  });
+ }
  collector.addLiveAction?.({
   id: 'ark:toggle-show-formulas',
   title: 'Visa/dölj formler (=) i cellerna',
@@ -101,6 +114,14 @@ export function handleCommandCollect(host, e) {
    run: () => host.evictLastOverwritten({cycle: Boolean(host.lastEvictPlacement)})
   });
  }
+ collector.addLiveAction?.({
+  id: 'ark:demo-gallery',
+  title: 'Concept Showcase · Demo-galleri (/demo)',
+  subtitle: '6 körbara offline-demos i isolerad sandlåda',
+  icon: 'sparkles',
+  aliases: ['demo', 'showcase', 'galleri'],
+  run: () => openDemoGallery(host)
+ });
  for (const t of [
   {tool: 'deck', label: 'Skicka markering till Deck'},
   {tool: 'whiteboard', label: 'Skicka markering till Board'},
@@ -119,7 +140,7 @@ export function handleCommandCollect(host, e) {
 
 export function getSearchPeople(host) {
  const map = new Map();
- const sheet = host.activeSheet();
+ const sheet = host.activeSheet?.();
  if (sheet) {
   for (const [colIdx, colMeta] of Object.entries(sheet.columns || {})) {
    if (colMeta?.type !== 'person') continue;
@@ -167,15 +188,18 @@ export function getRoomContextValue(host) {
   server: host.server,
   shareUrl: host.getAttribute('share-url') || ''
  });
- return {
-  doc: host.doc,
-  actorId: host.me?.id || host.me?.userId || host.me?.name || '',
-  actor: host.me || null,
-  onlineCount,
-  onlineParticipants: [...onlineMap.values()],
-  participants: getSearchPeople(host),
-  joinUrl: shareInfo.joinUrl
- };
+ return buildWorkspaceEmbedContext(
+  {
+   doc: host.doc,
+   actorId: host.me?.id || host.me?.userId || host.me?.name || '',
+   actor: host.me || null,
+   onlineCount,
+   onlineParticipants: [...onlineMap.values()],
+   participants: getSearchPeople(host),
+   joinUrl: shareInfo.joinUrl
+  },
+  host
+ );
 }
 
 export function handleLiveWidgetAction(host, act) {
@@ -245,7 +269,7 @@ export function applySearchState(host) {
  const f = host._searchCtrl.getState();
  host.shell.dataset.searchActive = active ? 'on' : 'off';
  host.shell.dataset.searchMode = f.mode || 'dim';
- const sheet = host.activeSheet();
+ const sheet = host.activeSheet?.();
  const evalCells = host.evaluatedSheet(sheet?.id).cells || {};
  const matchedEls = [];
  let total = 0;
@@ -325,7 +349,7 @@ export function openFinder(host) {
    return docs;
   },
   onInsert: async (prepared, mode) => {
-   const sheet = host.activeSheet();
+   const sheet = host.activeSheet?.();
    if (!sheet) return;
    const ops = transferItemsToTargetOps('ark', prepared, {
     targetDoc: host.doc,
@@ -335,13 +359,13 @@ export function openFinder(host) {
     liveLink: mode === 'live'
    });
    for (const op of ops) host.sendOp(op);
-   if (ops.length) host.showToast(mode === 'live' ? `⚡ Live-länkade data i ${sheet.name}!` : `Infogade data i ${sheet.name}!`);
+   if (ops.length) host.showToast(mode === 'live' ? `Live-länkade data i ${sheet.name}!` : `Infogade data i ${sheet.name}!`);
   }
  });
 }
 
 export function sendSelectionTo(host, targetTool, mode = null) {
- const sheet = host.activeSheet();
+ const sheet = host.activeSheet?.();
  if (!sheet) return;
  const rangeStr = host.selectionRangeRef();
  const bounds = host.selectionBounds();
@@ -412,7 +436,7 @@ export function sendSelectionTo(host, targetTool, mode = null) {
 
 /** Startar eller öppnar en 1:1 live-projektion mellan aktivt Ark-blad och Concept | Board. */
 export async function startLiveBoardProjection(host) {
- const sheet = host.activeSheet();
+ const sheet = host.activeSheet?.();
  const roomId = host.roomId || host.doc?.id;
  if (!sheet || !roomId) return null;
  try {
@@ -450,7 +474,7 @@ export async function startLiveBoardProjection(host) {
    );
    if (unhandled && typeof globalThis.open === 'function') globalThis.open(targetUrl, '_blank', 'noopener');
   };
-  host.showToast(data.reused ? 'Live-Board 1:1 aktiv.' : 'Synkad 1:1 med Live-Board ✓', {
+  host.showToast(data.reused ? 'Live-Board 1:1 aktiv.' : 'Synkad 1:1 med Live-Board', {
    label: 'Öppna Board ↗',
    onClick: openBoard
   });
@@ -460,4 +484,75 @@ export async function startLiveBoardProjection(host) {
   host.showToast('Kunde inte nå servern för Live-Board-synk.');
   return null;
  }
+}
+
+/** Öppnar Concept Showcase Demo-galleriet (ren DOM). */
+export function openDemoGallery(host) {
+ return openDemoGalleryModal(host.root, {
+  activeDemoId: host.demoSession?.id || null,
+  onSelectDemo: demoId => {
+   launchDemoSandbox(host, demoId);
+  }
+ });
+}
+
+/** Startar ett isolerat offline-demo i Arks sandlåda utan att påverka användarens dokument. */
+export function launchDemoSandbox(host, demoId) {
+ const session = createDemoSandboxSession(demoId);
+ if (!session?.docs?.ark) {
+  host.showToast('Kunde inte ladda valt demo.');
+  return false;
+ }
+ if (!host.demoSession && host.doc) {
+  host._demoReturnDoc = {doc: host.doc, saveState: host.saveState};
+ }
+ host.demoSession = session;
+ host.doc = session.docs.ark;
+ host.clearFxDirtyState?.();
+ host.saveState = 'local';
+ host._evalCache = null;
+ host._mcCache = null;
+ host._multiverseCache = null;
+ host._evalDocRef = null;
+ host.closeAllPopovers?.();
+ host.render();
+ host.showToast(`Demo-läge aktivt: ${session.bundle.title}`);
+ return true;
+}
+
+/** Återställer aktivt demo till deterministiskt utgångsläge. */
+export function resetDemoSandboxUi(host) {
+ if (!host.demoSession) return false;
+ resetDemoSandbox(host.demoSession);
+ host.doc = host.demoSession.docs.ark;
+ host.clearFxDirtyState?.();
+ host._evalCache = null;
+ host._mcCache = null;
+ host._multiverseCache = null;
+ host._evalDocRef = null;
+ host.render();
+ host.showToast('Demo återställt');
+ return true;
+}
+
+/** Avslutar demo-läget och återgår till användarens vanliga dokument. */
+export function closeDemoSandboxUi(host) {
+ if (!host.demoSession) return false;
+ const prev = host._demoReturnDoc;
+ host.demoSession = null;
+ host._demoReturnDoc = null;
+ host._evalCache = null;
+ host._mcCache = null;
+ host._multiverseCache = null;
+ host._evalDocRef = null;
+ if (prev?.doc) {
+  host.doc = prev.doc;
+  host.clearFxDirtyState?.();
+  host.saveState = prev.saveState || 'saved';
+  host.render();
+ } else {
+  host.initLocalDoc();
+ }
+ host.showToast('Stängde demo-läge');
+ return true;
 }

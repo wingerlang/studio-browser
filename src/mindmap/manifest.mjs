@@ -38,6 +38,8 @@ export const MINDMAP_MANIFEST = defineToolManifest({
    risk: 'write',
    params: {id: 'string', kind: 'string', action: 'string?'}
   },
+  'projection.bind': {description: 'Koppla tankekartan till ett live-Ark 1:1.', risk: 'write', params: {binding: 'object'}},
+  'projection.unbind': {description: 'Koppla loss en aktiv 1:1-projektion.', risk: 'destructive', params: {id: 'string?', targetRoomId: 'string?'}},
   ...itemMetaManifestOps({id: 'string'})
  },
  summarize(doc, {focusId = null} = {}) {

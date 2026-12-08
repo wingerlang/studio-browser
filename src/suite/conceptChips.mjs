@@ -1,7 +1,7 @@
 // Delade Concept-chips: fasad som re-exporterar token-, klassificerings- och renderingshjälpare samt binder chip-interaktion.
 
 import {createHoverIntent} from './hoverIntent.mjs';
-import {escHtml} from './tokens.mjs';
+import {escHtml, syncOverlayThemeMode} from './tokens.mjs';
 import {
  PERSON_CHIP_VIEWS,
  PERSON_CHIP_VIEW_LABELS,
@@ -46,7 +46,7 @@ export {
 };
 
 const LIVE_WIDGET_CHIP_SELECTOR =
- '.c-chip[data-chip-kind="poll"], .c-chip[data-chip-kind="status"], .c-chip[data-chip-kind="pick"], .c-chip[data-chip-kind="online"], .c-chip[data-chip-kind="progress"], .c-chip[data-chip-kind="dice"]';
+ '.c-chip[data-chip-kind="poll"], .c-chip[data-chip-kind="status"], .c-chip[data-chip-kind="pick"], .c-chip[data-chip-kind="online"], .c-chip[data-chip-kind="progress"], .c-chip[data-chip-kind="dice"], .c-chip[data-chip-kind="todo"], .c-chip[data-chip-kind="decision"], .c-chip[data-chip-kind="checkin"], .c-chip[data-chip-kind="goal"], .c-chip[data-chip-kind="view"], .c-chip[data-chip-kind="counter"], .c-chip[data-chip-kind="rating"], .c-chip[data-chip-kind="coin"], .c-chip[data-chip-kind="wheel"], .c-chip[data-chip-kind="rag"], .c-chip[data-chip-kind="stopwatch"], .c-chip[data-chip-kind="pomodoro"], .c-chip[data-chip-kind="approve"]';
 
 function syncWidgetChipDom(hostChip, nextInfo) {
  if (!hostChip || !nextInfo) return;
@@ -98,6 +98,7 @@ function syncWidgetChipDom(hostChip, nextInfo) {
  * utan att återskapa DOM-noder, omgivande textnoder eller markörposition i fokuserad `[contenteditable]`.
  * @param {HTMLElement | ShadowRoot} containerEl
  * @param {{
+ *  catalog?: unknown,
  *  getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | Record<string, Record<string, unknown>> | null,
  *  getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null,
  *  getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null,
@@ -138,14 +139,17 @@ export function syncLiveWidgetChipsInPlace(containerEl, {getWidgetState = null, 
  *  getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null,
  *  getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null,
  *  now?: (() => number) | number,
+ *  preserveContextTokens?: boolean,
+ *  resolveToken?: ((raw: string) => string) | null,
  *  hoverDelayMs?: number,
  *  hoverMaxSpeed?: number,
- *  onWidgetAction?: ((payload: Record<string, unknown>) => unknown) | null,
- *  onConvertToText?: ((payload: Record<string, unknown>) => unknown) | null,
- *  onUpdateToken?: ((payload: Record<string, unknown>) => unknown) | null,
+ *  onWidgetAction?: ((payload: Record<string, unknown> & { chipEl?: HTMLElement | null, id?: string, widgetId?: string, kind?: string, raw?: string, pageId?: string }) => unknown) | null,
+ *  onConvertToText?: ((payload: { parentEditable?: HTMLElement | null, chipEl?: HTMLElement | null, raw?: string, plain?: string, occurrence?: number }) => unknown) | null,
+ *  onUpdateToken?: ((payload: { parentEditable?: HTMLElement | null, chipEl?: HTMLElement | null, oldRaw?: string, newRaw?: string, occurrence?: number }) => unknown) | null,
  *  onNavigateRoom?: ((roomId: string) => unknown) | null,
  *  onOpenView?: ((payload: Record<string, unknown>) => unknown) | null,
- *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null
+ *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null,
+ *  onOpenEntity?: ((payload: { entityRef: string, raw?: string, titleText?: string, meta?: Record<string, unknown> | null }) => unknown) | null
  * }} [opts]
  */
 export function bindConceptChipInteractions(
@@ -158,6 +162,8 @@ export function bindConceptChipInteractions(
   getRoomTimer = null,
   getRoomContext = null,
   now = () => Date.now(),
+  preserveContextTokens = false,
+  resolveToken = null,
   hoverDelayMs = 240,
   hoverMaxSpeed = 180,
   onWidgetAction = null,
@@ -165,7 +171,8 @@ export function bindConceptChipInteractions(
   onUpdateToken = null,
   onNavigateRoom = null,
   onOpenView = null,
-  onPingPerson = null
+  onPingPerson = null,
+  onOpenEntity = null
  } = {}
 ) {
  if (!rootEl || typeof rootEl.addEventListener !== 'function') return () => {};
@@ -204,6 +211,23 @@ export function bindConceptChipInteractions(
   const lbl = hostChip.querySelector?.('.c-chip-lbl');
   if (lbl && nextInfo?.display !== undefined) lbl.textContent = nextInfo.display;
   hostChip.classList?.toggle?.('c-chip-compact', Boolean(nextInfo?.compact));
+  const hideAv = Boolean(nextInfo?.kind === 'person' && nextInfo?.hideAvatar && !nextInfo?.compact);
+  hostChip.classList?.toggle?.('c-chip-no-av', hideAv);
+  if (nextInfo?.kind === 'person') {
+   const av = hostChip.querySelector?.('.c-chip-av');
+   if (hideAv || nextInfo?.compact) {
+    av?.remove?.();
+   } else if (!av && typeof document?.createElement === 'function') {
+    const nextAv = document.createElement('span');
+    nextAv.className = 'c-chip-av';
+    nextAv.setAttribute('aria-hidden', 'true');
+    const nameStr = nextInfo?.meta?.displayName || nextInfo?.plain || nextInfo?.display || '';
+    const parts = String(nameStr).replace(/^@+/, '').trim().split(/\s+/).filter(Boolean);
+    nextAv.textContent = parts.length > 1 ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase() : (parts[0]?.slice(0, 2) || '?').toUpperCase();
+    if (lbl?.parentNode === hostChip) hostChip.insertBefore?.(nextAv, lbl);
+    else hostChip.prepend?.(nextAv);
+   }
+  }
   if (nextInfo?.compact && (nextInfo?.plain || fallbackPlain)) {
    const label = nextInfo.plain || fallbackPlain;
    hostChip.setAttribute?.('title', label);
@@ -225,20 +249,40 @@ export function bindConceptChipInteractions(
 
  const invokeWidgetAction = (chipEl, payload) => {
   if (!onWidgetAction) return;
+  const targetRaw = payload?.raw || chipEl?.dataset?.chipRaw || '';
+  const targetKind = payload?.kind || chipEl?.dataset?.chipKind || '';
+  const targetOcc = Number(chipEl?.dataset?.chipOcc || 0) || 0;
+  const hostCellKey = chipEl?.closest?.('[data-key]')?.dataset?.key || '';
+  const resolveTargetChip = () => {
+   if (chipEl?.isConnected) return chipEl;
+   const escKey = hostCellKey && typeof CSS?.escape === 'function' ? CSS.escape(hostCellKey) : hostCellKey;
+   const scopeRoot = hostCellKey ? rootEl.querySelector?.(`[data-key="${escKey}"]`) || rootEl : rootEl;
+   const candidates = /** @type {HTMLElement[]} */ ([...(scopeRoot?.querySelectorAll?.('.c-chip') || [])]);
+   return (
+    candidates.find(el => el.dataset?.chipRaw === targetRaw && Number(el.dataset?.chipOcc || 0) === targetOcc) ||
+    candidates.find(el => el.dataset?.chipRaw === targetRaw) ||
+    (targetKind ? candidates.find(el => el.dataset?.chipKind === targetKind) : null) ||
+    null
+   );
+  };
   const res = onWidgetAction(payload);
   const refresh = () => {
-   if (!chipEl?.isConnected) return;
+   const targetChip = resolveTargetChip();
+   if (!targetChip?.isConnected) return;
    const catalog = typeof getCatalog === 'function' ? getCatalog() : null;
-   const nextInfo = classifyTokenToChip(chipEl.dataset?.chipRaw || '', {
+   const nextInfo = classifyTokenToChip(targetChip.dataset?.chipRaw || '', {
     catalog,
     getWidgetState,
     getRoomTimer,
     getRoomContext,
-    widgetScope: resolveChipWidgetScope(chipEl),
+    widgetScope: resolveChipWidgetScope(targetChip),
     now: readNow()
    });
-   if (nextInfo) syncWidgetChipDom(chipEl, nextInfo);
-   if (activeChip === chipEl) showCardForChip(chipEl);
+   if (nextInfo) syncWidgetChipDom(targetChip, nextInfo);
+   if (activeChip === chipEl || activeChip === targetChip || !activeChip?.isConnected) {
+    activeChip = targetChip;
+    showCardForChip(targetChip);
+   }
   };
   if (res && typeof res === 'object' && 'then' in res && typeof res.then === 'function') {
    /** @type {Promise<unknown>} */ (res).then(refresh).catch(() => {});
@@ -266,7 +310,9 @@ export function bindConceptChipInteractions(
    getRoomTimer,
    getRoomContext,
    widgetScope: resolveChipWidgetScope(chipEl),
-   now: readNow()
+   now: readNow(),
+   preserveContextTokens,
+   resolveToken
   }) || {kind: chipEl.dataset.chipKind || 'person', raw, display: chipEl.textContent || '', plain};
 
   if (!card) {
@@ -274,18 +320,21 @@ export function bindConceptChipInteractions(
    card.className = 'c-hover-card';
    card.setAttribute('role', 'dialog');
    const preventFocusSteal = ev => {
+    ev.stopPropagation();
     if (!ev.target?.closest?.('input, textarea, select')) ev.preventDefault();
    };
    card.addEventListener('pointerdown', preventFocusSteal);
    card.addEventListener('mousedown', preventFocusSteal);
+   card.addEventListener('click', ev => ev.stopPropagation());
    card.addEventListener('pointerenter', () => clearTimeout(hideTimer));
    card.addEventListener('pointerleave', scheduleHide);
    (rootEl.nodeType === 11 ? rootEl : rootEl.ownerDocument?.body || document.body).appendChild(card);
   }
+  syncOverlayThemeMode(card, chipEl || rootEl);
 
   const editable = typeof canEdit === 'function' ? Boolean(canEdit(chipEl)) : Boolean(canEdit);
   const pollVotable = canVoteOnPoll(chipEl);
-  const {headerBadge, titleText, metaLines, primaryBtn, viewsHtml} = buildHoverCardParts(info, {
+  const {headerBadge, titleText, metaLines, primaryBtn, viewsHtml, liveHeaderHtml} = buildHoverCardParts(info, {
    raw,
    plain,
    chipEl,
@@ -303,9 +352,10 @@ export function bindConceptChipInteractions(
   const pingBtn = info.kind === 'person' && onPingPerson ? `<button type="button" class="c-hc-btn primary" data-hc-ping-open="1">💬 Skicka notis</button>` : '';
   const convertBtn = editable && onConvertToText ? `<button type="button" class="c-hc-btn" data-hc-convert="1">Konvertera till text</button>` : '';
 
+  card.classList.toggle('c-hover-card--live', Boolean(liveHeaderHtml || info.kind === 'person' || info.kind === 'link' || info.kind === 'stream'));
   card.innerHTML = `
    <div class="c-hc-head"><span>${escHtml(headerBadge)}</span></div>
-   <div class="c-hc-title">${escHtml(titleText)}</div>
+   ${liveHeaderHtml || `<div class="c-hc-title">${escHtml(titleText)}</div>`}
    ${metaLines.map(line => (line.startsWith('<img ') || line.startsWith('<div class="c-hc-qr-box">') ? line : `<div class="c-hc-meta">${escHtml(line)}</div>`)).join('')}
    ${viewsHtml}
    ${primaryBtn || pingBtn || editFormulaBtn || convertBtn ? `<div class="c-hc-actions">${primaryBtn}${pingBtn}${editFormulaBtn}${convertBtn}</div>` : ''}
@@ -353,7 +403,8 @@ export function bindConceptChipInteractions(
    onNavigateRoom,
    onOpenView,
    onConvertToText,
-   onPingPerson
+   onPingPerson,
+   onOpenEntity
   });
  };
 

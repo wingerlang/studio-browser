@@ -1,3 +1,5 @@
+export declare function computeDeckVisualSignature(doc: any): string;
+export declare function handleDeckCrdtMessage(el: any, msg: any): void;
 export declare function connectDeckRealtime(el: any): void;
 export declare function createNewDeckFromRescue(el: any): Promise<void>;
 export declare function handleDeckKeyDown(el: any, e: any): void;

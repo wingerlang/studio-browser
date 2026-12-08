@@ -3,7 +3,8 @@
 
 import {escHtml} from '../core/sanitize.mjs';
 import {isToolElementActiveForClipboard} from './clipboardHistory.mjs';
-import {trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {handleTopSuiteOverlayEscape, hasOpenSuiteOverlay, isTopSuiteOverlay, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 /**
  * Skapar kontroller för den globala AI-kommandopaletten (`Ctrl+J` / `Cmd+J`).
@@ -47,7 +48,7 @@ export function createAiCommandBarController({
   plan = null;
   errorMsg = '';
   busy = false;
-  if (overlayEl) trackOpenSuiteModal(overlayEl, false);
+  if (overlayEl) removeSuiteOverlay(overlayEl);
   overlayEl?.remove();
   overlayEl = null;
  }
@@ -57,7 +58,7 @@ export function createAiCommandBarController({
   isOpen = true;
   errorMsg = '';
   render();
-  if (overlayEl) trackOpenSuiteModal(overlayEl, true);
+  if (overlayEl) pushSuiteOverlay({el: overlayEl, kind: 'ai-command-bar', close});
   setTimeout(() => overlayEl?.querySelector('[data-ai-input]')?.focus?.(), 20);
  }
 
@@ -136,6 +137,7 @@ export function createAiCommandBarController({
   if (!host) return null;
   overlayEl = globalThis.document.createElement('div');
   overlayEl.className = 'suite-ai-backdrop';
+  syncOverlayThemeMode(overlayEl, host);
   overlayEl.addEventListener('pointerdown', e => {
    if (e.target === overlayEl) close();
   });
@@ -187,14 +189,16 @@ export function createAiCommandBarController({
    if (btn) btn.disabled = busy || !promptText.trim();
   });
   inp?.addEventListener('keydown', e => {
+   if (e.key === 'Escape') {
+    if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(overlayEl)) return;
+    handleTopSuiteOverlayEscape(e, overlayEl, close);
+    return;
+   }
    e.stopPropagation();
    if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     if (plan) void executePlan();
     else void runDryPlan();
-   } else if (e.key === 'Escape') {
-    e.preventDefault();
-    close();
    }
   });
   el.querySelector('[data-ai-submit]')?.addEventListener('click', () => {
@@ -227,8 +231,11 @@ export function createAiCommandBarController({
    e.stopPropagation();
    toggle();
   } else if (e.key === 'Escape' && isOpen) {
-   e.preventDefault();
-   close();
+   if (overlayEl?.isConnected === false) {
+    close();
+    return;
+   }
+   handleTopSuiteOverlayEscape(e, overlayEl, close);
   }
  };
  globalThis.addEventListener?.('keydown', onGlobalKeyDown, true);

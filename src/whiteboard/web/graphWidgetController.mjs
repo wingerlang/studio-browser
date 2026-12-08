@@ -4,6 +4,7 @@ import {canEdit, newId} from '../model.mjs';
 import {renderRichConceptHtml} from '../../suite/conceptChips.mjs';
 import {evalGraphExpression, fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
 import {buildWidgetUpdateOp, computeTimerStateDisplay, createTimerToken, extractSingleTimerToken, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
+import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
 import {evaluateSyncMathOrBuiltin} from '../../protocol/graph.mjs';
 import {toast} from './fx.mjs';
 import {collectParticipants} from './participantsDrawer.mjs';
@@ -88,15 +89,18 @@ export function getBoardRoomContextValue(el) {
  addOnline(el.me);
  const peers = Array.isArray(el.rt?.peers) ? el.rt.peers : [...(el.rt?.peers?.values?.() || [])];
  for (const p of peers) addOnline(p);
- return {
-  doc: el.doc,
-  actorId: el.me?.id || el.me?.userId || el.me?.name || '',
-  actor: el.me || null,
-  onlineCount,
-  onlineParticipants: [...onlineMap.values()],
-  participants: participants.map(p => ({id: p.id || p.name, name: p.name})),
-  roomUrl: el.getRoomUrl()
- };
+ return buildWorkspaceEmbedContext(
+  {
+   doc: el.doc,
+   actorId: el.me?.id || el.me?.userId || el.me?.name || '',
+   actor: el.me || null,
+   onlineCount,
+   onlineParticipants: [...onlineMap.values()],
+   participants: participants.map(p => ({id: p.id || p.name, name: p.name})),
+   roomUrl: el.getRoomUrl()
+  },
+  el
+ );
 }
 
 export function updateBoardOnlineChips(el) {

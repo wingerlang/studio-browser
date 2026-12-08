@@ -25,10 +25,10 @@ export declare function renderAssertPopoverHtml({ summary, canEdit }?: {
 }): string;
 /**
  * Kopplar klickhändelser inuti modellkontroll-popoveren.
- * @param {{ popEl: HTMLElement | null, onJumpCell?: (sheetId: string, key: string) => void, onQuickAdd?: () => void }} [opts]
+ * @param {{ popEl?: HTMLElement | null, onJumpCell?: (sheetId: string, key: string) => void, onQuickAdd?: () => void }} [opts]
  */
 export declare function wireAssertPopover({ popEl, onJumpCell, onQuickAdd }?: {
-    popEl: HTMLElement | null;
+    popEl?: HTMLElement | null;
     onJumpCell?: (sheetId: string, key: string) => void;
     onQuickAdd?: () => void;
 }): void;

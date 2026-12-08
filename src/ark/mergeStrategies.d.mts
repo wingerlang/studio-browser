@@ -11,6 +11,24 @@ export declare function collectMergeCells(sheet: any, bounds: {
     r2: number;
 }, evalCells?: Record<string, any> | null): any[];
 /**
+ * Krymper ett markerat cellområde till den minsta rektangeln som omsluter alla icke-tomma celler.
+ * Returnerar `null` om inga eller färre än två icke-tomma celler finns, eller om inget tomt yttre område finns att skära bort.
+ * @param {any} sheet
+ * @param {{c1: number, r1: number, c2: number, r2: number}} bounds
+ * @returns {{c1: number, r1: number, c2: number, r2: number} | null}
+ */
+export declare function computePopulatedMergeBounds(sheet: any, bounds: {
+    c1: number;
+    r1: number;
+    c2: number;
+    r2: number;
+}): {
+    c1: number;
+    r1: number;
+    c2: number;
+    r2: number;
+} | null;
+/**
  * Analyserar ett markerat område inför sammanslagning: avgör datatyp/kontext,
  * tar fram den smartaste rekommendationen och bygger valbara alternativ med förhandsvisning.
  * @param {any} sheet

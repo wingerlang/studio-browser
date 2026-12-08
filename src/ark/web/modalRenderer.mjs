@@ -1,5 +1,6 @@
 // Modaler (skicka, namngivet område, anonymisering, cellhistorik, exportrapport) och modalhändelser för Concept | Ark.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 import {anonymizeSheet, previewSheetAnonymization} from '../anonymize.mjs';
 import {cellKey} from '../formula.mjs';
@@ -20,7 +21,7 @@ export function renderModalHtml(host) {
     </div>
     <p style="margin:0;color:var(--muted);font-size:13px">Välj mottagare i arbetsytan. En enskild cell skickas som värde/KPI, ett område som tabell — med stöd för live-synk.</p>
     <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
-     <button type="button" class="a-btn primary" style="justify-content:center;height:40px" data-send-to="notes" data-send-mode="live">⚡ Live-länk till Notes</button>
+     <button type="button" class="a-btn primary" style="justify-content:center;height:40px" data-send-to="notes" data-send-mode="live">${iconSvg('bolt', {size: 14})}<span>Live-länk till Notes</span></button>
      <button type="button" class="a-btn" style="justify-content:center;height:40px" data-send-to="notes">Concept | Notes…</button>
      <button type="button" class="a-btn" style="justify-content:center;height:40px" data-send-to="deck">Concept | Deck</button>
      <button type="button" class="a-btn" style="justify-content:center;height:40px" data-send-to="whiteboard">Concept | Board</button>
@@ -43,8 +44,8 @@ export function renderModalHtml(host) {
       <option value="kpi">KPI-nyckeltal</option>
      </select>
      <select id="a-nr-vis" class="a-select" style="width:100%">
-      <option value="org">🏢 Intern (Org — blockeras alltid för QR-gäster)</option>
-      <option value="public-approved">🌐 Publikt godkänd</option>
+      <option value="org">Intern (Org — blockeras alltid för QR-gäster)</option>
+      <option value="public-approved">Publikt godkänd</option>
      </select>
      <button type="button" class="a-btn primary" data-save-nr style="justify-content:center">Spara område</button>
     </div>
@@ -63,7 +64,7 @@ export function renderModalHtml(host) {
   return `<div class="a-modal-backdrop" data-close-modal>
    <div class="a-modal" data-stop-modal>
     <div style="display:flex;justify-content:space-between;align-items:center">
-     <h3 style="margin:0">🎭 Anonymisera blad · ${escHtml(sh?.name || 'Blad')}</h3>
+     <h3 style="margin:0">${iconSvg('mask', {size: 15})} Anonymisera blad · ${escHtml(sh?.name || 'Blad')}</h3>
      <button type="button" class="a-btn" data-close-modal>Stäng</button>
     </div>
     <div style="font-size:12px;color:var(--muted)">${prev.totalChanges} celler pseudonymiseras konsekvent · ${prev.formulaCount} formler bevaras och räknas om automatiskt.</div>
@@ -71,8 +72,39 @@ export function renderModalHtml(host) {
      <table style="width:100%;font-size:12px;border-collapse:collapse">${rowsHtml || '<tr><td>Inga känsliga celler hittades i detta blad.</td></tr>'}</table>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
-     <button type="button" class="a-btn" data-anon-run="copy">📄 Spara anonym kopia (nytt blad)</button>
-     <button type="button" class="a-btn primary" data-anon-run="in-place" ${prev.totalChanges ? '' : 'disabled'}>🎭 Anonymisera blad (Ctrl+Z)</button>
+     <button type="button" class="a-btn" data-anon-run="copy">${iconSvg('fileText', {size: 13})}<span>Spara anonym kopia (nytt blad)</span></button>
+     <button type="button" class="a-btn primary" data-anon-run="in-place" ${prev.totalChanges ? '' : 'disabled'}>${iconSvg('mask', {size: 13})}<span>Anonymisera blad (Ctrl+Z)</span></button>
+    </div>
+   </div>
+  </div>`;
+ }
+ if (host.modalKind === 'timeline-restore') {
+  const draft = host._timelineRestoreDraft;
+  if (!draft) return '';
+  const timeStr = draft.at
+   ? new Date(draft.at).toLocaleString('sv-SE', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+     })
+   : '';
+  return `<div class="a-modal-backdrop" data-close-modal>
+   <div class="a-modal" data-stop-modal>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+     <h3 style="margin:0">${iconSvg('history', {size: 15})} Återgå till steg ${escHtml(String(draft.stepIndex))} av ${escHtml(String(draft.totalSteps))}?</h3>
+     <button type="button" class="a-btn" data-close-modal>Avbryt</button>
+    </div>
+    <p style="margin:0;color:var(--muted);font-size:13px">Arbetsboken återställs till det här läget. Nuvarande version sparas som en ny punkt i tidslinjen och kan ångras med Ctrl+Z.</p>
+    <div class="a-hist-item">
+     <div class="a-hist-meta"><strong>${escHtml(safeStr(draft.by || 'Deltagare'))}</strong><span style="font-family:ui-monospace,monospace">${escHtml(timeStr)}</span></div>
+     <div style="font-size:12.5px;color:var(--text)">${escHtml(safeStr(draft.summary || ''))}</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+     <button type="button" class="a-btn" data-close-modal>Avbryt</button>
+     <button type="button" class="a-btn primary" data-confirm-timeline-restore>Återgå hit</button>
     </div>
    </div>
   </div>`;
@@ -88,19 +120,22 @@ export function renderModalHtml(host) {
    .map(({entry, idx}) => {
     const timeStr = entry?.at
      ? new Date(entry.at).toLocaleString('sv-SE', {
-        dateStyle: 'short',
-        timeStyle: 'short'
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
        })
      : '';
     const byStr = safeStr(entry?.by).trim() || 'Användare';
     const fromStr = safeStr(entry?.from);
     const toStr = safeStr(entry?.to);
     return `<div class="a-hist-item">
-     <div class="a-hist-meta"><strong>${escHtml(byStr)}</strong><span>${escHtml(timeStr)}</span></div>
-     <div class="a-hist-diff">
-      <span class="a-hist-from">${fromStr !== '' ? escHtml(fromStr) : '(tom)'}</span>
-      <span>→</span>
-      <span class="a-hist-to">${toStr !== '' ? escHtml(toStr) : '(tom)'}</span>
+     <div class="a-hist-meta"><strong>${escHtml(byStr)}</strong><span class="a-hist-ts">${escHtml(timeStr)}</span></div>
+     <div class="a-hist-gitdiff">
+      <div class="a-hist-diff-line a-hist-diff-del"><span class="a-hist-gutter" aria-hidden="true">-</span><span class="a-hist-code">${fromStr !== '' ? escHtml(fromStr) : '<em class="a-hist-empty-val">(tom)</em>'}</span></div>
+      <div class="a-hist-diff-line a-hist-diff-add"><span class="a-hist-gutter" aria-hidden="true">+</span><span class="a-hist-code">${toStr !== '' ? escHtml(toStr) : '<em class="a-hist-empty-val">(tom)</em>'}</span></div>
      </div>
      <div class="a-hist-actions">
       <button type="button" class="a-btn" data-restore-cell-hist="${idx}" data-restore-side="from">Återställ till före</button>
@@ -112,7 +147,7 @@ export function renderModalHtml(host) {
   return `<div class="a-modal-backdrop" data-close-modal>
    <div class="a-modal a-cell-hist-modal" data-stop-modal>
     <div style="display:flex;justify-content:space-between;align-items:center">
-     <h3 style="margin:0">🕒 Cellhistorik · ${escHtml(sh?.name || 'Blad')}!${escHtml(key)}</h3>
+     <h3 style="margin:0">${iconSvg('history', {size: 15})} Cellhistorik · ${escHtml(sh?.name || 'Blad')}!${escHtml(key)}</h3>
      <button type="button" class="a-btn" data-close-modal>Stäng</button>
     </div>
     <div style="font-size:12px;color:var(--muted)">Nuvarande värde: <strong>${curRaw !== '' ? escHtml(curRaw) : '(tom)'}</strong> · ${rawHist.length} ändringar loggade</div>
@@ -173,6 +208,25 @@ export function wireModalEvents(host, s, sheet) {
   });
  });
  s.querySelector('[data-stop-modal]')?.addEventListener('click', e => e.stopPropagation());
+ s.querySelector('[data-confirm-timeline-restore]')?.addEventListener('click', () => {
+  const draft = host._timelineRestoreDraft;
+  host.modalKind = null;
+  host._timelineRestoreDraft = null;
+  if (!draft?.snapshot) {
+   host.render();
+   return;
+  }
+  host.exitTimeTravel?.();
+  const ok = host.sendOp({
+   type: 'ark:restoreSnapshot',
+   snapshot: draft.snapshot,
+   targetStep: draft.stepIndex,
+   summary: draft.summary
+  });
+  if (ok) {
+   host.showToast(`Återställde till steg ${draft.stepIndex} (Ctrl+Z ångrar)`);
+  }
+ });
  s.querySelectorAll('[data-restore-cell-hist]').forEach(btn => {
   btn.addEventListener('click', () => {
    const idx = Number(btn.dataset.restoreCellHist);

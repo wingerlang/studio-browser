@@ -12,6 +12,18 @@ export type HostAdapterConfig = {
         server?: string;
     } | string) => string) | null;
     createRoom: ((tool: string, title?: string) => Promise<unknown>) | null;
+    listDocuments: ((opts?: import('../types/suite.d.mts').ConceptDocumentFilterOptions) => Promise<ReadonlyArray<Record<string, unknown>>>) | null;
+    openDocument: ((item: import('../types/suite.d.mts').ConceptDocumentListItem, opts?: {
+        newTab?: boolean;
+    }) => void | Promise<unknown>) | null;
+    createDocument: ((opts: {
+        tool: string;
+        title?: string;
+        template?: string;
+        visibility?: string;
+    }) => Promise<Record<string, unknown> | null>) | null;
+    togglePinDocument: ((documentId: string, pinned: boolean) => void | Promise<void>) | null;
+    recordVisit: ((documentId: string) => void | Promise<void>) | null;
 };
 /**
  * Konfigurerar global host-adapter för värdspecifika endpoints och datakällor.

@@ -75,36 +75,23 @@ export declare function computeFormulaTaint(doc: Record<string, any>, sheetId: s
     taintedKeys: Set<any>;
 };
 /**
- * Evaluerar ett Ark-blad på servern och projicerar celler för `principalId` med formel-taint.
- * Obehöriga eller tainted celler skickar 0 bytes av råvärde eller formel, och `taintedKeys` röjer aldrig dolda celler.
+ * Evaluerar ett Ark-blad på servern och projicerar celler + lagerskydd för `principalId` med formel-taint.
  * @param {Record<string, any>} doc
  * @param {string} sheetId
  * @param {string} principalId
- * @param {Record<string, { labels?: string[], rules?: any[], inheritParent?: boolean, denyMode?: 'invisible' | 'redacted' }>} [cellSecurityByKey]
- * @param {{ directory?: any, labelRegistry?: any, declassifiedKeys?: Iterable<string>, sheetAccessAllowed?: boolean }} [opts]
+ * @param {Record<string, any>} [cellSecurityByKey]
+ * @param {{ directory?: any, labelRegistry?: any, declassifiedKeys?: Iterable<string>, sheetAccessAllowed?: boolean, audienceView?: boolean, placeId?: string | null, parentPlaceIds?: string[], resolver?: any }} [opts]
  */
-export declare function projectArkSheetForPrincipal(doc: Record<string, any>, sheetId: string, principalId: string, cellSecurityByKey?: Record<string, {
-    labels?: string[];
-    rules?: any[];
-    inheritParent?: boolean;
-    denyMode?: 'invisible' | 'redacted';
-}>, { directory, labelRegistry, declassifiedKeys, sheetAccessAllowed }?: {
+export declare function projectArkSheetForPrincipal(doc: Record<string, any>, sheetId: string, principalId: string, cellSecurityByKey?: Record<string, any>, opts?: {
     directory?: any;
     labelRegistry?: any;
     declassifiedKeys?: Iterable<string>;
     sheetAccessAllowed?: boolean;
-}): {
-    id: any;
-    name: any;
-    cells: {};
-    taintedKeys: any[];
-    cellHistory: {};
-    cellSecurity: {};
-    declassifiedKeys: any;
-    scenarios?: any;
-    cellMeta?: {} | undefined;
-    rowMeta?: {} | undefined;
-};
+    audienceView?: boolean;
+    placeId?: string | null;
+    parentPlaceIds?: string[];
+    resolver?: any;
+}): any;
 /**
  * Beräknar riktade impuls-kanter nedströms när en eller flera celler ändras
  * (för live animerad spänningsimpuls längs beroendepilar, inkl. transitiva kedjor som A1 -> B2 -> C3).

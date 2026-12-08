@@ -2,7 +2,7 @@
 // Flikar, split-screen (1/2/3/2x2/sidopanel), dra-för-att-dela, global docka och workspace-presets.
 
 export const STUDIO_LAYOUTS = ['1', '2-col', '3-col', '2x2', 'sidebar'];
-export const STUDIO_TOOLS = ['notes', 'whiteboard', 'pulse', 'mindmap', 'deck', 'ark', 'source'];
+export const STUDIO_TOOLS = ['notes', 'whiteboard', 'pulse', 'mindmap', 'deck', 'ark', 'source', 'messages'];
 
 export function getVisiblePaneCount(layout) {
  if (layout === '2-col' || layout === 'sidebar') return 2;

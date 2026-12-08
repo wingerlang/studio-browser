@@ -14,15 +14,20 @@ export function normalizeLiveRef(ref) {
  const sourceRoomId = safeStr(ref.sourceRoomId).trim();
  const sourcePageId = safeStr(ref.sourcePageId).trim();
  const sourceEntityId = safeStr(ref.sourceEntityId).trim();
- if (!sourceRoomId || (!sourcePageId && !sourceEntityId)) return null;
+ const sourceSheetId = safeStr(ref.sourceSheetId).trim();
+ const sourceKey = safeStr(ref.sourceKey).trim();
+ if (!sourceRoomId || (!sourcePageId && !sourceEntityId && !(sourceSheetId && sourceKey))) return null;
  const out = {
   sourceTool: safeStr(ref.sourceTool || 'notes').trim() || 'notes',
   sourceRoomId,
-  field: safeStr(ref.field || 'block').trim() || 'block'
+  field: safeStr(ref.field || (sourceKey ? 'cell' : 'block')).trim() || 'block'
  };
  if (sourcePageId) out.sourcePageId = sourcePageId;
  if (ref.sourceBlockId) out.sourceBlockId = safeStr(ref.sourceBlockId).trim();
  if (sourceEntityId) out.sourceEntityId = sourceEntityId;
+ if (sourceSheetId) out.sourceSheetId = sourceSheetId;
+ if (sourceKey) out.sourceKey = sourceKey;
+ if (ref.readOnly === true) out.readOnly = true;
  if (ref.sourceTitle) out.sourceTitle = safeStr(ref.sourceTitle).trim().slice(0, 120);
  if (ref.itemIndex !== undefined && ref.itemIndex !== null && Number.isInteger(Number(ref.itemIndex))) {
   out.itemIndex = Number(ref.itemIndex);
@@ -35,6 +40,47 @@ export function normalizeLiveRef(ref) {
  }
  if (ref.itemId) out.itemId = safeStr(ref.itemId).trim();
  return out;
+}
+
+/** Returnerar mängden kollapsade (dolda) kolumnindex på ett blad. */
+export function getHiddenColumnSet(sheet) {
+ const raw = Array.isArray(sheet?.hiddenColumnIndices) ? sheet.hiddenColumnIndices : [];
+ const set = new Set();
+ for (const idx of raw) {
+  const n = Math.trunc(Number(idx));
+  if (Number.isInteger(n) && n >= 0) set.add(n);
+ }
+ return set;
+}
+
+/** Sant om angivet kolumnindex är kollapsat/dolt för betraktaren. */
+export function isColumnHidden(sheet, colIdx) {
+ return getHiddenColumnSet(sheet).has(colIdx);
+}
+
+/** Returnerar sorterade synliga kolumnindex (bevarar stabila kolumnbokstäver som A, B, C, D, M, N, O). */
+export function getVisibleColumnIndices(sheet) {
+ const colCount = Math.max(1, Number(sheet?.colCount) || 10);
+ const hidden = getHiddenColumnSet(sheet);
+ const out = [];
+ for (let c = 0; c < colCount; c++) {
+  if (!hidden.has(c)) out.push(c);
+ }
+ return out;
+}
+
+/** Stegar förbi dolda kolumner åt angiven riktning (+1 / -1) eller närmaste synliga kolumn. */
+export function stepVisibleColumn(sheet, startCol, dir = 1) {
+ const colCount = Math.max(1, Number(sheet?.colCount) || 10);
+ const hidden = getHiddenColumnSet(sheet);
+ const step = dir < 0 ? -1 : 1;
+ let c = Math.max(0, Math.min(colCount - 1, Math.trunc(Number(startCol) || 0)));
+ while (c >= 0 && c < colCount && hidden.has(c)) c += step;
+ if (c >= 0 && c < colCount) return c;
+ // Om kanten nåddes, prova åt motsatt håll från ursprungsläget
+ let rev = Math.max(0, Math.min(colCount - 1, Math.trunc(Number(startCol) || 0))) - step;
+ while (rev >= 0 && rev < colCount && hidden.has(rev)) rev -= step;
+ return rev >= 0 && rev < colCount ? rev : 0;
 }
 
 export function nextId(prefix) {
@@ -64,7 +110,10 @@ export function makeSheet({
  declassifiedKeys = undefined,
  cellMeta = undefined,
  rowMeta = undefined,
- projectionBindings = undefined
+ lockedTargets = undefined,
+ groupEstimates = undefined,
+ projectionBindings = undefined,
+ allowReactions = false
 }) {
  return {
   id,
@@ -89,7 +138,10 @@ export function makeSheet({
   ...(Array.isArray(declassifiedKeys) && declassifiedKeys.length ? {declassifiedKeys} : {}),
   ...(cellMeta && typeof cellMeta === 'object' ? {cellMeta} : {}),
   ...(rowMeta && typeof rowMeta === 'object' ? {rowMeta} : {}),
-  ...(Array.isArray(projectionBindings) && projectionBindings.length ? {projectionBindings} : {})
+  ...(lockedTargets && typeof lockedTargets === 'object' ? {lockedTargets} : {}),
+  ...(groupEstimates && typeof groupEstimates === 'object' ? {groupEstimates} : {}),
+  ...(Array.isArray(projectionBindings) && projectionBindings.length ? {projectionBindings} : {}),
+  ...(allowReactions ? {allowReactions: true} : {})
  };
 }
 
@@ -304,7 +356,7 @@ export function createArkState({
 } = {}) {
  const now = Date.now();
  const base = {
-  kind: 'ark',
+  kind: /** @type {'ark'} */ ('ark'),
   id,
   title: safeStr(title).trim() || 'Concept | Ark',
   theme: safeStr(theme) || 'space',
@@ -370,4 +422,33 @@ export function applyArkPatch(doc, patch) {
  if (!patch || typeof patch !== 'object') return doc;
  if (patch.full) return patch.full;
  return {...doc, ...patch};
+}
+
+/**
+ * Extraherar en ren arbetsboks-snapshot utan `editLog` för tidsrese-återställning och atomisk ångra.
+ * @param {any} doc
+ * @returns {Record<string, any> | null}
+ */
+export function extractRestorableWorkbookSnapshot(doc) {
+ if (!doc || typeof doc !== 'object') return null;
+ const snap = {
+  title: safeStr(doc.title).trim() || 'Concept | Ark',
+  theme: safeStr(doc.theme) || 'space',
+  randomSeed: safeStr(doc.randomSeed).trim() || safeStr(doc.id) || 'ark_seed',
+  randomSeeds: structuredClone(doc.randomSeeds && typeof doc.randomSeeds === 'object' ? doc.randomSeeds : {}),
+  watermark: structuredClone(doc.watermark && typeof doc.watermark === 'object' ? doc.watermark : {preset: 'none', text: '', imageUrl: ''}),
+  timer: doc.timer ? structuredClone(doc.timer) : null,
+  permissions: structuredClone(doc.permissions && typeof doc.permissions === 'object' ? doc.permissions : {editMode: 'collab'}),
+  people: structuredClone(doc.people && typeof doc.people === 'object' ? doc.people : {}),
+  sheetOrder: Array.isArray(doc.sheetOrder) ? [...doc.sheetOrder] : Object.keys(doc.sheets || {}),
+  sheets: structuredClone(doc.sheets && typeof doc.sheets === 'object' ? doc.sheets : {}),
+  activeSheetId: doc.activeSheetId || null,
+  scenarios: structuredClone(doc.scenarios && typeof doc.scenarios === 'object' ? doc.scenarios : {}),
+  activeScenarioId: doc.activeScenarioId || null,
+  baseScenarioId: doc.baseScenarioId || null,
+  widgets: structuredClone(doc.widgets && typeof doc.widgets === 'object' ? doc.widgets : {}),
+  ruleTemplates: structuredClone(doc.ruleTemplates && typeof doc.ruleTemplates === 'object' ? doc.ruleTemplates : {})
+ };
+ if (doc.demoAnonymized !== undefined) snap.demoAnonymized = Boolean(doc.demoAnonymized);
+ return snap;
 }

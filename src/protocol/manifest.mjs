@@ -102,7 +102,10 @@ export function defineToolManifest({tool, version = 1, label = tool, summary = '
   if (!doc || typeof doc !== 'object') {
    return {tool, id: '', title: '', seq: 0, maxTokens, data: null, markdown: `# ${label}\n*(Inget dokument)*`};
   }
-  const built = typeof summarize === 'function' ? summarize(doc, {maxTokens, focusId}) : {title: doc.title};
+  const built =
+   typeof summarize === 'function'
+    ? summarize(doc, {maxTokens, focusId, actor: opts?.actor ?? null, audienceView: Boolean(opts?.audienceView)})
+    : {title: doc.title};
   const markdown = truncateSummaryText(built?.markdown || JSON.stringify(built?.data ?? built, null, 2), maxTokens);
   return {
    tool,

@@ -3,7 +3,8 @@
 import {escHtml} from '../core/sanitize.mjs';
 import {qrSvg} from '../qr/qr.mjs';
 import {getHostAdapter} from './hostAdapter.mjs';
-import {trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay, trackOpenSuiteModal} from './toolElementBase.mjs';
 
 const TOOL_PATHS = {
  whiteboard: 'b',
@@ -83,10 +84,12 @@ export function renderUnifiedQrCardHtml({joinUrl = '', code = '', label = '', ho
 
 /**
  * Öppnar en enhetlig, alltid kvadratisk och temaanpassad QR-modal med länk, rumskod och helskärmsvisning.
+ * @param {HTMLElement | ShadowRoot | null} container
+ * @param {{ title?: string, joinUrl?: string, code?: string, extraHtml?: string, extraText?: string, themeSourceEl?: Node | Element | ShadowRoot | null, onPresent?: (info: { joinUrl: string, code: string, title: string }) => void, onCopied?: (kind: 'url' | 'code', value: string) => void }} [opts]
  */
 export function openShareQrModal(
  container,
- {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', onPresent = undefined, onCopied = undefined} = {}
+ {title = 'Bjud in med QR & länk', joinUrl = '', code = '', extraHtml = '', themeSourceEl = null, onPresent = undefined, onCopied = undefined} = {}
 ) {
  if (!container) return () => {};
  const doc = container.ownerDocument || globalThis.document;
@@ -107,6 +110,7 @@ export function openShareQrModal(
 
  const overlay = doc.createElement('div');
  overlay.className = 'suite-qr-modal-backdrop';
+ syncOverlayThemeMode(overlay, themeSourceEl || container);
  overlay.setAttribute('role', 'dialog');
  overlay.setAttribute('aria-modal', 'true');
  overlay.setAttribute('aria-label', title);
@@ -164,6 +168,7 @@ export function openShareQrModal(
   cleanupActiveFs?.();
   const fs = doc.createElement('div');
   fs.className = 'suite-qr-fullscreen';
+  syncOverlayThemeMode(fs, themeSourceEl || container);
   fs.setAttribute('role', 'dialog');
   fs.setAttribute('aria-modal', 'true');
   fs.setAttribute('aria-label', `${title} i helskärm`);
@@ -176,27 +181,25 @@ export function openShareQrModal(
    </div>
   `;
   const closeFs = () => {
-   registerQrModalOpen(fs, false);
+   removeSuiteOverlay(fs);
    fs.remove();
    globalThis.removeEventListener?.('keydown', onFsKey, true);
    cleanupActiveFs = null;
   };
   const onFsKey = ev => {
-   if (!fs.isConnected) {
+   if (fs.isConnected === false) {
     closeFs();
     return;
    }
    if (ev.key === 'Escape') {
-    ev.preventDefault();
-    ev.stopPropagation();
-    ev.stopImmediatePropagation?.();
-    closeFs();
+    handleTopSuiteOverlayEscape(ev, fs, closeFs);
    }
   };
   fs.addEventListener('click', ev => {
-   if (ev.target === fs || ev.target?.closest?.('[data-fs-close]')) closeFs();
+   const tgt = ev.target instanceof Element ? ev.target : null;
+   if (ev.target === fs || tgt?.closest?.('[data-fs-close]')) closeFs();
   });
-  registerQrModalOpen(fs, true);
+  pushSuiteOverlay({el: fs, kind: 'share-qr-fullscreen', close: closeFs});
   cleanupActiveFs = closeFs;
   globalThis.addEventListener?.('keydown', onFsKey, true);
   container.append(fs);
@@ -204,31 +207,30 @@ export function openShareQrModal(
 
  const close = () => {
   cleanupActiveFs?.();
-  registerQrModalOpen(overlay, false);
+  removeSuiteOverlay(overlay);
   overlay.remove();
   globalThis.removeEventListener?.('keydown', onKey, true);
  };
  const onKey = ev => {
-  if (!overlay.isConnected) {
+  if (overlay.isConnected === false) {
    close();
    return;
   }
   if (ev.key === 'Escape') {
    if (cleanupActiveFs) return;
-   ev.preventDefault();
-   ev.stopPropagation();
-   close();
+   handleTopSuiteOverlayEscape(ev, overlay, close);
   }
  };
  globalThis.addEventListener?.('keydown', onKey, true);
- registerQrModalOpen(overlay, true);
+ pushSuiteOverlay({el: overlay, kind: 'share-qr', close});
 
  overlay.addEventListener('click', ev => {
   if (ev.target === overlay) {
    close();
    return;
   }
-  const btn = ev.target?.closest?.('[data-sqr]');
+  const tgt = ev.target instanceof Element ? ev.target : null;
+  const btn = /** @type {HTMLElement | null} */ (tgt?.closest?.('[data-sqr]'));
   if (!btn) return;
   const act = btn.dataset.sqr;
   if (act === 'close') close();

@@ -1,10 +1,13 @@
 // Grafkatalog, live-widgets, live-källor och bilduppladdning för Concept | Notes.
 
+import {buildNotesPersonLinkOps, scanNotesDocForPersonLinks} from '../../core/personLinker.mjs';
 import {evaluateSyncMathOrBuiltin} from '../../protocol/graph.mjs';
 import {renderRichConceptHtml} from '../../suite/conceptChips.mjs';
 import {evalGraphExpression, fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
 import {getHostAdapter} from '../../suite/hostAdapter.mjs';
 import {buildWidgetUpdateOp, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
+import {loadIgnoredPersonKeys, openPersonLinkerModal, saveIgnoredPersonKeys} from '../../suite/personLinkerModal.mjs';
+import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
 import {resolveShareInfo} from '../../suite/share.mjs';
 import {toolShortName} from '../../suite/tokens.mjs';
 import {canEditNotes} from '../model.mjs';
@@ -98,21 +101,24 @@ export function getNotesRoomContextValue(el) {
  };
  if (el.me) addOnline(el.me);
  for (const p of peers) addOnline(p);
- return {
-  doc: el.doc,
-  actorId: el.me?.id || el.me?.userId || el.me?.name || '',
-  actor: el.me || null,
-  onlineCount: Math.max(1, onlineIds.size || peers.length + (el.me ? 1 : 0)),
-  onlineParticipants: [...onlineMap.values()],
-  participants: [...map.values()],
-  roomUrl: resolveShareInfo({
-   roomId: el.roomId,
-   tool: 'notes',
-   server: el.server,
-   shareUrl: el.getAttribute('share-url') || '',
-   code: el.getAttribute('room-code') || ''
-  }).joinUrl
- };
+ return buildWorkspaceEmbedContext(
+  {
+   doc: el.doc,
+   actorId: el.me?.id || el.me?.userId || el.me?.name || '',
+   actor: el.me || null,
+   onlineCount: Math.max(1, onlineIds.size || peers.length + (el.me ? 1 : 0)),
+   onlineParticipants: [...onlineMap.values()],
+   participants: [...map.values()],
+   roomUrl: resolveShareInfo({
+    roomId: el.roomId,
+    tool: 'notes',
+    server: el.server,
+    shareUrl: el.getAttribute('share-url') || '',
+    code: el.getAttribute('room-code') || ''
+   }).joinUrl
+  },
+  el
+ );
 }
 
 export function updateNotesOnlineChips(el) {
@@ -194,6 +200,7 @@ export function renderRichNotesHtmlForElement(el, raw) {
    /\{\{[\s\S]*?\}\}|\[\[ref:(?:ark|konst|const|entra):[^\]]+\]\](?:\.[A-Za-zÅÄÖåäö0-9_.-]+)?|@(?:konst|const)\.[a-zA-ZåäöÅÄÖ_][a-zA-Z0-9åäöÅÄÖ_.-]*|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:(?:offices|kontor)(?:\.[A-Za-zÅÄÖåäö0-9_.-]+)*|[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\.(?:KC|CS|team|reports|directReports|medarbetare|manager|chef|office|kontor|email|mail|epost|upn|role|roll|title|jobTitle|department|dept|avdelning|name|displayName|namn|handle))/gi;
   for (const m of str.matchAll(tokenRe)) {
    const match = m[0];
+   if (el._livingProse?.resolveTokenForRender?.(match)?.ok) continue;
    if (
     evaluateSyncMathOrBuiltin(match, {
      constants: el._graphCatalog?.constants
@@ -206,7 +213,7 @@ export function renderRichNotesHtmlForElement(el, raw) {
  }
  return renderRichConceptHtml(str, {
   graphResolved: el.graphResolved,
-  catalog: el._graphCatalog,
+  catalog: el._livingProse ? {...(el._graphCatalog || {}), livingProseResolve: tok => el._livingProse.resolveTokenForRender(tok)} : el._graphCatalog,
   getWidgetState: id => el.getWidgetStateValue(id),
   getRoomTimer: id => getNotesRoomTimerValue(el, id),
   getRoomContext: () => getNotesRoomContextValue(el)
@@ -247,7 +254,10 @@ export function onNotesLiveSourceUpdated(el) {
    staleTokens.push(key);
   }
  }
- if (staleTokens.length === 0) return;
+ if (staleTokens.length === 0) {
+  el._livingProse?.syncDom?.(el.shell);
+  return;
+ }
  for (const key of staleTokens) el.graphResolved.delete(key);
  el._graphCatalog = null;
  if (!el.isEditingFocusedElement()) {
@@ -312,4 +322,40 @@ export async function refreshNotesDataSource(el, pageId, block) {
  } catch (err) {
   el.showToast(`Kunde inte hämta datakälla (${err?.message || 'fel'})`);
  }
+}
+
+/** Skannar och länkar personnamn i öppet Notes-dokument via den delade disambigueringsmodalen. */
+export async function openNotesPersonLinker(el) {
+ if (!el.doc || !canEditNotes(el.doc, el.me)) {
+  el.showToast('Skrivskyddat läge — kan inte länka personer.');
+  return;
+ }
+ const catalog =
+  el._graphCatalog ||
+  (await fetchGraphCatalog({
+   server: el.server,
+   getHeaders: () => el.graphHeaders(),
+   queryDocs: queryLiveSpaceDocs(el)
+  }).catch(() => null));
+ if (catalog) el._graphCatalog = catalog;
+ const storageKey = `concept.personLinker.ignored.notes.${el.roomId || el.doc.id}`;
+ const ignoredKeys = loadIgnoredPersonKeys(storageKey);
+ const viewModeScope = el.doc.viewMode === 'notebook' && el.doc.activePageId ? el.doc.activePageId : null;
+ const {candidates} = scanNotesDocForPersonLinks(el.doc, catalog, {pageId: viewModeScope, ignoredKeys});
+ openPersonLinkerModal(el.root, {
+  title: el.doc.title || 'Notes',
+  candidates,
+  directoryOrCatalog: catalog,
+  ignoredKeys,
+  onApply: ({decisions, viewMode, ignoredKeys: nextIgnored}) => {
+   saveIgnoredPersonKeys(storageKey, nextIgnored);
+   const ops = buildNotesPersonLinkOps(el.doc, candidates, decisions, {viewMode});
+   for (const op of ops) el.sendOp(op);
+   if (ops.length > 0) {
+    el.showToast(`Länkade personer i ${ops.length} ${ops.length === 1 ? 'block' : 'block'}`);
+   } else if (nextIgnored.length !== ignoredKeys.length) {
+    el.showToast('Sparade ignorerade namn');
+   }
+  }
+ });
 }

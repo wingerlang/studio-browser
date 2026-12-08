@@ -8,7 +8,8 @@ import {getSuiteBrand, normalizeBrandToolKey, toolShortName} from './brand.mjs';
 import {openCommandPalette} from './commandPalette.mjs';
 import {describeAccessPill} from './docBar.mjs';
 import {createFacilitateBarController, describeFacilitatePill} from './facilitateBar.mjs';
-import {escHtml} from './tokens.mjs';
+import {applyStudioTheme, escHtml, getStudioTheme} from './tokens.mjs';
+import {hasOpenSuiteOverlay} from './toolElementBase.mjs';
 
 export const DEFAULT_PINNED_TOOLS = Object.freeze(['deck', 'whiteboard', 'ark', 'notes', 'pulse']);
 export const INSPECTOR_TABS = Object.freeze(['actions', 'sharing', 'contributions', 'live']);
@@ -113,6 +114,162 @@ export function computeFooterDensity(viewportWidth = 1280) {
   return {mode: 'compact', heightPx: 28, showShortcuts: false, showParticipants: true, showSaveDot: true};
  }
  return {mode: 'desktop', heightPx: 28, showShortcuts: true, showParticipants: true, showSaveDot: true};
+}
+
+/**
+ * Returnerar kanonisk container-maxbredd per C3-vy (`null` för fullbredds dokumentyta).
+ * @param {string | null | undefined} viewMode
+ * @returns {number | null}
+ */
+export function computeWorkspaceContainerWidth(viewMode) {
+ switch (String(viewMode || 'start').toLowerCase()) {
+  case 'room':
+   return null;
+  case 'calendar':
+   return 1680;
+  case 'start':
+  case 'circles':
+  case 'concept':
+  case 'economy':
+  case 'stats':
+  case 'data':
+  case 'media':
+  case 'messages':
+   return 1440;
+  default:
+   return 1440;
+ }
+}
+
+/**
+ * Globala `+ Nytt` i skalets toppbar visas bara utanför aktiva dokument så dubbletter försvinner i `room`.
+ * @param {string | null | undefined} viewMode
+ * @returns {boolean}
+ */
+export function shouldShowGlobalCreateInHeader(viewMode) {
+ return String(viewMode || 'start').toLowerCase() !== 'room';
+}
+
+/**
+ * Beräknar kontextuella urvals- och historikåtgärder för slimmad tool-footer (T-1935).
+ * @param {{
+ *  selectionCount?: number,
+ *  numericCount?: number,
+ *  hasFormula?: boolean,
+ *  hasMultiCell?: boolean,
+ *  canMerge?: boolean,
+ *  canSmartMergePick?: boolean,
+ *  canUnmerge?: boolean,
+ *  canChart?: boolean,
+ *  canTable?: boolean,
+ *  canNameRange?: boolean,
+ *  hasHistory?: boolean,
+ *  historySteps?: number,
+ *  isTimeTraveling?: boolean,
+ *  isEditing?: boolean,
+ *  isReadOnly?: boolean,
+ *  audienceView?: boolean
+ * }} [opts]
+ * @returns {{
+ *  mode: 'idle' | 'single' | 'numeric' | 'multi-cell',
+ *  actions: Array<{ id: string, label: string, icon: string, action: string, primary?: boolean, disabled?: boolean, title: string }>,
+ *  showStats: boolean,
+ *  showHistoryTrigger: boolean,
+ *  historySteps: number
+ * }}
+ */
+export function computeContextualFooterModel({
+ selectionCount = 0,
+ numericCount = 0,
+ hasFormula = false,
+ hasMultiCell = false,
+ canMerge = false,
+ canSmartMergePick = false,
+ canUnmerge = false,
+ canChart = false,
+ canTable = false,
+ canNameRange = false,
+ hasHistory = false,
+ historySteps = 0,
+ isTimeTraveling = false,
+ isEditing = false,
+ isReadOnly = false,
+ audienceView = false
+} = {}) {
+ const count = Math.max(0, Math.trunc(Number(selectionCount) || 0));
+ const numCnt = Math.max(0, Math.trunc(Number(numericCount) || 0));
+ const steps = Math.max(0, Math.trunc(Number(historySteps) || 0));
+ const multi = Boolean(hasMultiCell || count > 1);
+ /** @type {'idle' | 'single' | 'numeric' | 'multi-cell'} */
+ const mode = count === 0 ? 'idle' : multi ? 'multi-cell' : numCnt > 0 || hasFormula ? 'numeric' : 'single';
+ /** @type {Array<{ id: string, label: string, icon: string, action: string, primary?: boolean, disabled?: boolean, title: string }>} */
+ const actions = [];
+
+ if (!isReadOnly && !isEditing) {
+  if (canUnmerge) {
+   actions.push({
+    id: 'footer-unmerge',
+    label: 'Dela upp',
+    icon: 'unmerge',
+    action: 'merge-cells',
+    title: 'Dela upp sammanslagna celler'
+   });
+  } else if (multi && canMerge) {
+   actions.push({
+    id: 'footer-merge',
+    label: 'Slå ihop',
+    icon: 'merge',
+    action: 'merge-cells',
+    title: 'Slå ihop markerade celler'
+   });
+  } else if (count === 1 && canSmartMergePick) {
+   actions.push({
+    id: 'footer-smart-merge',
+    label: 'Slå ihop…',
+    icon: 'merge',
+    action: 'merge-cells',
+    title: 'Välj granne att slå ihop med'
+   });
+  }
+
+  if (multi && canTable) {
+   actions.push({
+    id: 'footer-table',
+    label: 'Tabell',
+    icon: 'table',
+    action: 'create-table',
+    title: 'Skapa tabell av markeringen'
+   });
+  }
+  if (multi && canChart) {
+   actions.push({
+    id: 'footer-chart',
+    label: 'Diagram',
+    icon: 'lineChart',
+    action: 'create-chart',
+    title: 'Skapa diagram av markeringen'
+   });
+  }
+  if (multi && canNameRange) {
+   actions.push({
+    id: 'footer-name-range',
+    label: 'Namnge område',
+    icon: 'tag',
+    action: 'name-selection',
+    title: 'Namnge markerat område för Ark@-länkar'
+   });
+  }
+ }
+
+ const showHistoryTrigger = Boolean(hasHistory && steps > 0 && !audienceView);
+
+ return {
+  mode,
+  actions,
+  showStats: count > 0,
+  showHistoryTrigger,
+  historySteps: showHistoryTrigger ? steps : 0
+ };
 }
 
 /**
@@ -376,7 +533,8 @@ export function renderConceptShellMarkup(viewState) {
   )
   .join('');
 
- return `<div class="concept-shell" data-theme="${escHtml(header.theme)}" data-left-nav="${escHtml(header.leftNavMode)}" data-inspector="${inspectorOpen ? 'open' : 'closed'}" data-contributions-only="${inspector.contributions.contributionsOnly ? 'true' : 'false'}">
+ const themeMode = getStudioTheme(header.theme).mode;
+ return `<div class="concept-shell" data-theme="${escHtml(header.theme)}" data-theme-mode="${escHtml(themeMode)}" data-left-nav="${escHtml(header.leftNavMode)}" data-inspector="${inspectorOpen ? 'open' : 'closed'}" data-contributions-only="${inspector.contributions.contributionsOnly ? 'true' : 'false'}">
  <header class="cs-header" role="banner">
   <div class="cs-head-left">
    <button type="button" class="cs-icon-btn" data-shell-action="toggle-left-nav" aria-expanded="${leftExpanded ? 'true' : 'false'}" aria-label="Växla sidomeny">☰</button>
@@ -516,6 +674,7 @@ export function createConceptShellController(options = {}) {
  function notify() {
   const vm = computeViewModel();
   if (mountEl) {
+   applyStudioTheme(mountEl, vm.header.theme);
    mountEl.innerHTML = renderConceptShellMarkup(vm);
    if (state.facilitate || options.facilitate !== undefined || options.onFacilitateChange) {
     const slot = mountEl.querySelector?.('[data-shell-fac-slot]');
@@ -698,7 +857,7 @@ export function createConceptShellController(options = {}) {
    handleAction('toggle-inspector');
    return true;
   }
-  if (key === 'escape' && state.inspectorOpen) {
+  if (key === 'escape' && state.inspectorOpen && !hasOpenSuiteOverlay()) {
    state = {...state, inspectorOpen: false};
    notify();
    return true;

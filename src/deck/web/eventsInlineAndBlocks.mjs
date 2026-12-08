@@ -244,9 +244,9 @@ function wireFreeBlockControls(el, slide, curIdx, freeBlocks, handleCommitShortc
    }
   })
  );
- el.shell.querySelectorAll('[data-fb-grip]').forEach(grip =>
+ el.shell.querySelectorAll('[data-fb-grip], [data-fb-drag-pill]').forEach(grip =>
   grip.addEventListener('pointerdown', e => {
-   const id = grip.dataset.fbGrip;
+   const id = grip.dataset.fbGrip || grip.dataset.fbDragPill;
    const block = grip.closest('[data-free-block]');
    if (id && block && startGroupBlockInteraction) startGroupBlockInteraction(`free:${id}`, block, e, {fromGrip: true});
   })
@@ -327,7 +327,7 @@ function wireFreeBlockControls(el, slide, curIdx, freeBlocks, handleCommitShortc
  );
 }
 
-export function wireDeckInlineAndBlockEvents(el, slide, {startGroupBlockInteraction} = {}) {
+export function wireDeckInlineAndBlockEvents(el, slide, {startGroupBlockInteraction = () => {}} = {}) {
  if (!el.canInteractiveEdit || !slide) return;
  const curIdx = Math.max(
   0,

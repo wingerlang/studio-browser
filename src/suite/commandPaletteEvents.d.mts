@@ -1,0 +1,24 @@
+export declare function attachPaletteEvents({ backdrop, modal, qInput, fileInp, dropZone, state, hasFinder, finderHelpers, availableCommands, insertModes, activePaletteMode, computeVisibleRows, visibleFinderItems, setInputValue, handleQueryChanged, runCommandRow, commitSelection, loadCommandSubView, handleFiles, handleEscape, close, render }: {
+    activePaletteMode: any;
+    availableCommands: any;
+    backdrop: any;
+    close: any;
+    commitSelection: any;
+    computeVisibleRows: any;
+    dropZone: any;
+    fileInp: any;
+    finderHelpers: any;
+    handleEscape: any;
+    handleFiles: any;
+    handleQueryChanged: any;
+    hasFinder: any;
+    insertModes: any;
+    loadCommandSubView: any;
+    modal: any;
+    qInput: any;
+    render: any;
+    runCommandRow: any;
+    setInputValue: any;
+    state: any;
+    visibleFinderItems: any;
+}): void;

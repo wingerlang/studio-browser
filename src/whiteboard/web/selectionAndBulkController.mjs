@@ -36,6 +36,7 @@ export function hideBoardStackPeek(el) {
 export function buildBoardNoteCloneOp(el, note, dx = 28, dy = 28) {
  const id = newId('n');
  const tabId = note.tabId || el.activeTabId || 'tab_main';
+ /** @type {Record<string, unknown>} */
  const op = {
   type: 'note.create',
   id,
@@ -121,7 +122,7 @@ export async function duplicateSelectedBoardNotes(el) {
  const ops = notes.map(n => buildBoardNoteCloneOp(el, n, 28, 28));
  const newIds = ops.map(o => o.id);
  const ok = await commitBoardBatchOps(el, ops, 'Duplicera kort');
- const created = newIds.filter(id => el.doc?.notes?.[id]);
+ const created = newIds.filter(id => el.doc?.notes?.[String(id)]);
  if (ok && created.length) {
   el.selectedIds = new Set(created);
   el.selected = created[created.length - 1];

@@ -4,6 +4,10 @@ import {syncLiveWidgetChipsInPlace} from '../../suite/conceptChips.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 import {canEditNotes} from '../model.mjs';
 import {humanizeNotesText} from '../report.mjs';
+import {pageToTransferItems} from './clipboardController.mjs';
+import {bindNotesListAndBlockActions} from './eventsListsAndMedia.mjs';
+import {bindNotesNavAndModalEvents} from './eventsNavAndModals.mjs';
+import {bindNotesTablesAndSendEvents} from './eventsTablesAndEditor.mjs';
 import {PIN_SVG, renderKeepCardPreviewHtml} from './renderViews.mjs';
 import {collectRemoteBlockPresence} from './sync.mjs';
 
@@ -135,6 +139,8 @@ export function patchNotesDomFromDoc(el, _prevDoc, nextDoc) {
     const newEl = el._parseElementHtml(el.renderBlock(page.id, blk, editable));
     if (newEl) {
      editor.insertBefore(newEl, addBar || null);
+     bindNotesListAndBlockActions(el, newEl, pageToTransferItems);
+     bindNotesTablesAndSendEvents(el, newEl, pageToTransferItems);
      el.bindEventsForContainer(newEl);
      el.bindBlockLiveAndListEvents(newEl);
     }
@@ -157,6 +163,8 @@ export function patchNotesDomFromDoc(el, _prevDoc, nextDoc) {
     const nextPreview = renderKeepCardPreviewHtml(el, p, editable) || '<span style="opacity:0.55">Tom anteckning…</span>';
     if (previewEl.innerHTML !== nextPreview) {
      el._setNodeHtml(previewEl, nextPreview);
+     bindNotesNavAndModalEvents(el, previewEl, pageToTransferItems);
+     bindNotesListAndBlockActions(el, previewEl, pageToTransferItems);
      el.bindBlockLiveAndListEvents(previewEl);
     }
    }
@@ -179,6 +187,8 @@ export function patchNotesBlockDomNode(el, blkEl, pageId, blk, editable, focused
   const nextEl = el._parseElementHtml(el.renderBlock(pageId, blk, editable));
   if (nextEl) {
    blkEl.replaceWith(nextEl);
+   bindNotesListAndBlockActions(el, nextEl, pageToTransferItems);
+   bindNotesTablesAndSendEvents(el, nextEl, pageToTransferItems);
    el.bindEventsForContainer(nextEl);
    el.bindBlockLiveAndListEvents(nextEl);
   }

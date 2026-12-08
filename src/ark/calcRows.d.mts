@@ -25,13 +25,14 @@ export declare function normalizeCalcRowPrefs(raw: unknown): {
     showFormulas: boolean;
 };
 /**
- * Identifierar samtliga formelceller och beräkningsrader i ett kalkylblad.
+ * Identifierar samtliga formelceller, beräkningsrader och beräkningskolumner i ett kalkylblad.
  * @param {any} sheet
  * @param {Record<string, any> | null} [evalCells]
- * @returns {{ formulaRows: Set<number>, formulaKeys: Set<string>, formulaCountByRow: Map<number, number>, totalFormulaRows: number, totalFormulaCells: number }}
+ * @returns {{ formulaRows: Set<number>, formulaCols: Set<number>, formulaKeys: Set<string>, formulaCountByRow: Map<number, number>, totalFormulaRows: number, totalFormulaCells: number }}
  */
 export declare function analyzeSheetFormulaRows(sheet: any, evalCells?: Record<string, any> | null): {
     formulaRows: Set<number>;
+    formulaCols: Set<number>;
     formulaKeys: Set<string>;
     formulaCountByRow: Map<number, number>;
     totalFormulaRows: number;
@@ -49,9 +50,9 @@ export declare function computeCalcHiddenRows(sheet: any, analysis: {
     formulaRows?: Set<number>;
 } | null, filterMode?: 'all' | 'only-formulas' | 'hide-formulas' | string): Set<number>;
 /**
- * Avgör effektivt visualiseringsläge för beräkningsrader inklusive auto-toggling vid fokus på formel/fx.
+ * Avgör effektivt visualiseringsläge för beräkningsrader inklusive auto-toggling vid fokus på formel/fx eller aktivt Röntgen-läge.
  * @param {{ style: 'muted' | 'accent' | 'cells-only' | 'off', filter: 'all' | 'only-formulas' | 'hide-formulas', autoReveal: boolean, showFormulas: boolean }} prefs
- * @param {{ activeKey?: string, activeRow?: number, formulaKeys?: Set<string>, formulaRows?: Set<number>, fxFocused?: boolean, editingFormula?: boolean }} [ctx]
+ * @param {{ activeKey?: string, activeRow?: number, formulaKeys?: Set<string>, formulaRows?: Set<number>, fxFocused?: boolean, editingFormula?: boolean, xrayActive?: boolean }} [ctx]
  * @returns {{ effectiveStyle: 'muted' | 'accent' | 'cells-only' | 'off', autoActive: boolean, showFormulas: boolean }}
  */
 export declare function resolveEffectiveCalcDisplay(prefs: {
@@ -66,6 +67,7 @@ export declare function resolveEffectiveCalcDisplay(prefs: {
     formulaRows?: Set<number>;
     fxFocused?: boolean;
     editingFormula?: boolean;
+    xrayActive?: boolean;
 }): {
     effectiveStyle: 'muted' | 'accent' | 'cells-only' | 'off';
     autoActive: boolean;

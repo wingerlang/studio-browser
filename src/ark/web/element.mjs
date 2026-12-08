@@ -1,12 +1,15 @@
 // Webbkomponent <emergens-ark>: Concept | Ark — realtidskalkyl med tangentbordsförst rutnät,
 // multi-cell-markering, Excel/CSV copy-paste, säker formelmotor, kolumntyper, live-markörer & Magic Finder.
 
+import {isFacilitateEditingLocked} from '../../core/facilitate.mjs';
+import {parseArkCellHash} from '../../core/layerSecurity.mjs';
 import {clearActiveClipboardTool, markActiveClipboardTool} from '../../suite/clipboardHistory.mjs';
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {openMediaViewer} from '../../suite/mediaViewer.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
+import {bridgeAddonsToCommandPalette} from '../../suite/toolAddonHost.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -30,19 +33,24 @@ import {
  resolveEffectiveCalcDisplay
 } from '../calcRows.mjs';
 import {computeImpulseEdges} from '../deps.mjs';
+import {getDemoEvalOptions, parseDemoQueryParam} from '../demoGallery.mjs';
 import {cellKey, parseCellKey} from '../formula.mjs';
 import {applyArkOp, canEditArk, createArkState} from '../model.mjs';
+import {evaluateMultiverseWorkbook} from '../multiverse.mjs';
 import {evaluateWorkbookWithMonteCarlo} from '../probabilistic.mjs';
+import {computeReverseImpulseEdges} from '../reverseSolve.mjs';
 import {computeScenarioDiff} from '../scenarios.mjs';
 import {findSmartObjectCellKeysForWidget} from '../smartObjects.mjs';
 import {getArkTimeline} from '../timeline.mjs';
 import {analyzeSheetUnits} from '../units.mjs';
 import {normalizeViewLayers} from '../viewLayers.mjs';
+import {registerArkAddons} from './arkAddons.mjs';
 import {installArkPrototype} from './arkPrototype.mjs';
 import {attachArkSuiteIntegrations, initArkInstanceState, initArkShellOnce} from './arkStateHelpers.mjs';
 import {wireChartEvents} from './chartController.mjs';
 import {renderChartsDockHtml} from './chartRenderer.mjs';
-import {wireFxAndCellEditorEvents} from './editorController.mjs';
+import {mountCircuitView, updateCircuitImpulses} from './circuitView.mjs';
+import {clearDeferredFxRender, handleShellFxPointerDown, wireFxAndCellEditorEvents} from './editorController.mjs';
 import {wireGridAndSheetEvents} from './gridEventsController.mjs';
 import {renderGridStageHtml} from './gridRenderer.mjs';
 import {renderModalHtml, wireModalEvents} from './modalRenderer.mjs';
@@ -50,12 +58,15 @@ import {renderActivePopoversHtml} from './popoverRenderer.mjs';
 import {buildInverseOp, connectArkRealtime, docVisualSig, fetchArkExternalUsages, isUndoableOp, loadArkGraphCatalog} from './realtimeSync.mjs';
 import {renderWidgetModeHtml} from './scenarioController.mjs';
 import {wireTableFilterEvents} from './tableController.mjs';
+import {wireTableSmartPopoverEvents} from './tableSmartPopover.mjs';
 import {createTimelineBarController} from './timelineBar.mjs';
 import {wireToolbarAndPopoverEvents} from './toolbarEventsController.mjs';
 import {renderBannersHtml, renderBottomBarsHtml, renderFxBarHtml, renderStatsHtml, renderTopbarHtml, resolveSortToolbarInfo} from './toolbarRenderer.mjs';
 
 const POPOVER_KEEP_SELECTOR =
- '[data-color-pop], [data-theme-pop], [data-send-pop], [data-freeze-pop], [data-calc-pop], [data-xray-pop], [data-sort-pop], [data-assert-pop], [data-prob-pop], [data-view-pop], [data-merge-pop], [data-tbl-filter-pop], [data-tbl-filter], .a-scenario-pop, .a-qcalc-pop, .a-table-bar, .c-meta-pop, [data-action="color-pop"], [data-action="theme-pop"], [data-action="send-pop"], [data-action="freeze-pop"], [data-action="calc-pop"], [data-action="xray-pop"], [data-action="sort-pop"], [data-action="scenario-pop"], [data-action="assert-pop"], [data-action="view-pop"], [data-action="merge-cells"], [data-prob-inspect], [data-quick-fn]';
+ '[data-color-pop], [data-theme-pop], [data-send-pop], [data-freeze-pop], [data-calc-pop], [data-xray-pop], [data-sort-pop], [data-assert-pop], [data-prob-pop], [data-lock-pop], [data-cell-lock], [data-circuit-lock], [data-ge-pop], [data-view-pop], [data-merge-pop], [data-tbl-filter-pop], [data-tbl-filter], [data-tbl-smart-pop], [data-tbl-total-fn-pop], [data-table-smart-trigger], [data-tbl-total-fn-btn], .a-scenario-pop, .a-qcalc-pop, .a-table-bar, .c-meta-pop, .c-hover-card, [data-action="color-pop"], [data-action="theme-pop"], [data-action="send-pop"], [data-action="freeze-pop"], [data-action="calc-pop"], [data-action="xray-pop"], [data-action="sort-pop"], [data-action="scenario-pop"], [data-action="assert-pop"], [data-action="view-pop"], [data-action="merge-cells"], [data-prob-inspect], [data-ge-open], [data-circuit-ge], [data-quick-fn]';
+
+/** @typedef {import('../../types/ark.d.mts').EmergensArkHost} EmergensArkHost */
 
 export class EmergensArk extends ConceptToolElement {
  constructor() {
@@ -80,13 +91,15 @@ export class EmergensArk extends ConceptToolElement {
  }
 
  get isAdmin() {
-  return this.me?.role === 'admin' || !this.rt;
+  const host = /** @type {EmergensArkHost} */ (/** @type {unknown} */ (this));
+  return host.me?.role === 'admin' || !host.rt;
  }
 
  get inStudio() {
   return this.hasAttribute('in-studio');
  }
 
+ /** @this {EmergensArkHost} */
  connectedCallback() {
   if (!this._initialized) {
    initArkShellOnce(this);
@@ -104,6 +117,7 @@ export class EmergensArk extends ConceptToolElement {
     this.setTimelineStep(getArkTimeline(this.doc).totalSteps, {
      stopPlay: true
     }),
+   onRestoreHere: () => this.requestRestoreTimelineStep(),
    onExit: () => this.exitTimeTravel()
   });
   this.trackCleanup(() => {
@@ -119,6 +133,23 @@ export class EmergensArk extends ConceptToolElement {
    })
   );
   attachArkSuiteIntegrations(this);
+  this.trackCleanup(registerArkAddons());
+  this.trackCleanup(
+   bridgeAddonsToCommandPalette(this, () => {
+    const docRecord = /** @type {Record<string, unknown> | null} */ (/** @type {unknown} */ (this.doc));
+    return {
+     tool: 'ark',
+     documentId: this.roomId || null,
+     canEdit: canEditArk(this.doc, this.me),
+     audienceView: Boolean(this.hasAttribute('demo-anonymize') || docRecord?.audienceView),
+     capabilities: this.isAdmin ? ['facilitate'] : [],
+     doc: docRecord,
+     dispatchOp: op => this.sendOp(op),
+     toast: msg => this.showToast(msg),
+     extra: {sheetId: this.activeSheet()?.id || 'sheet_1', cellKey: this.activeCellKey(), col: String(this.activeCell?.col ?? 0)}
+    };
+   })
+  );
 
   this._liveTicker?.disconnect?.();
   this._liveTicker = attachLiveTokenTicker(this.root, {
@@ -136,7 +167,7 @@ export class EmergensArk extends ConceptToolElement {
   this.addEventListener(
    'concept-command-action',
    e => {
-    if (e.detail?.action === 'open-shortcuts') {
+    if (/** @type {CustomEvent<{ action?: string }>} */ (e).detail?.action === 'open-shortcuts') {
      e.preventDefault();
      this.openShortcutsModal();
     }
@@ -158,9 +189,28 @@ export class EmergensArk extends ConceptToolElement {
    signal,
    capture: true
   });
-  globalThis.addEventListener('blur', () => this.resetTransientDragState(), {
-   signal
-  });
+  globalThis.addEventListener(
+   'blur',
+   () => {
+    this._altTapClean = false;
+    this.resetTransientDragState();
+    this.clearXrayHold();
+   },
+   {
+    signal
+   }
+  );
+  globalThis.document?.addEventListener?.(
+   'visibilitychange',
+   () => {
+    if (document.hidden) {
+     this._altTapClean = false;
+     this.resetTransientDragState();
+     this.clearXrayHold();
+    }
+   },
+   {signal}
+  );
   globalThis.addEventListener('copy', e => this.handleCopyEvent(e), {
    signal,
    capture: true
@@ -177,6 +227,7 @@ export class EmergensArk extends ConceptToolElement {
   globalThis.addEventListener('pointerup', () => this.handleGlobalPointerUp(), {signal});
   globalThis.addEventListener('pointercancel', () => this.resetTransientDragState(), {signal});
   globalThis.addEventListener('pointerdown', e => this.handleGlobalPointerDown(e), {signal, capture: true});
+  globalThis.addEventListener('hashchange', () => this.applyCellHashFromLocation(), {signal});
 
   this._detachMotionGuard?.();
   this._detachMotionGuard = attachPointerMotionGuard(this.shell);
@@ -185,12 +236,19 @@ export class EmergensArk extends ConceptToolElement {
    this._detachMotionGuard = null;
   });
 
+  const urlDemoId = !this.inStudio ? parseDemoQueryParam(globalThis.location?.search || '') || (this.roomId === 'demo' ? 'timer-impulse-factory' : null) : null;
+  if (urlDemoId && !this.doc) {
+   this.launchDemoSandbox(urlDemoId);
+   return;
+  }
   if (this.roomId && !this.rt) this.connect();
   else if (!this.doc) this.initLocalDoc();
   else this.render();
+  this.applyCellHashFromLocation();
   void this.loadGraphCatalog();
  }
 
+ /** @this {EmergensArkHost} */
  disconnectedCallback() {
   clearActiveClipboardTool(this);
   clearTimeout(this.toastTimer);
@@ -208,7 +266,10 @@ export class EmergensArk extends ConceptToolElement {
   this._detachCellRefPicker?.();
   this._detachCellRefPicker = null;
   this._heldArrowKeys.clear();
+  clearDeferredFxRender(this);
   if (this.editingKey) this.commitInlineEdit(false);
+  if (this._fxDirtyKey) this.commitFxEdit();
+  this.clearFxDirtyState();
   this.runLifecycleCleanups();
   this.docBar?.destroy?.();
   this.docBar = null;
@@ -216,6 +277,7 @@ export class EmergensArk extends ConceptToolElement {
   this.rt = null;
  }
 
+ /** @this {EmergensArkHost} */
  attributeChangedCallback(name, oldVal, newVal) {
   if (name === 'room' && oldVal !== newVal && this.isConnected) {
    if (newVal) this.connect();
@@ -223,14 +285,9 @@ export class EmergensArk extends ConceptToolElement {
    return;
   }
   if (name === 'theme' && oldVal !== newVal) {
-   this.localTheme = null;
-   if (this.isConnected) {
-    const resolved = this.activeThemeId();
-    if (this.frameEl) applyStudioTheme(this.frameEl, resolved);
-    if (this.shell) applyStudioTheme(this.shell, resolved);
-    if (this.docBarEl) applyStudioTheme(this.docBarEl, resolved);
-    if (this.timelineHostEl) applyStudioTheme(this.timelineHostEl, resolved);
-   }
+   this.localTheme = newVal === null ? null : normalizeStudioThemeId(newVal);
+   const resolved = this.activeThemeId();
+   applyStudioTheme([this, this.frameEl, this.shell, this.docBarEl, this.timelineHostEl], resolved);
   }
   if ((name === 'theme' || name === 'surface' || name === 'mode' || name === 'demo-anonymize') && this.doc && !this.isEditingFocusedElement()) {
    this._demoCache = null;
@@ -238,6 +295,7 @@ export class EmergensArk extends ConceptToolElement {
   }
  }
 
+ /** @this {EmergensArkHost} */
  initLocalDoc() {
   this.me = {
    id: 'local',
@@ -254,6 +312,7 @@ export class EmergensArk extends ConceptToolElement {
   const roomCalc = this.roomId ? loadViewState(this.roomId, {})?.calcRowPrefs : null;
   this.calcRowPrefs = normalizeCalcRowPrefs(roomCalc || globalCalc);
   this.saveState = 'local';
+  this.clearFxDirtyState();
   this.render();
   this.emitSourceUpdated();
  }
@@ -277,6 +336,7 @@ export class EmergensArk extends ConceptToolElement {
   return buildInverseOp(prevDoc, op);
  }
 
+ /** @this {EmergensArkHost} */
  activeThemeId() {
   if (this.inStudio || this.dataset.view === 'embedded') {
    return normalizeStudioThemeId(this.localTheme || this.getAttribute('theme') || this.doc?.theme || 'space');
@@ -284,10 +344,12 @@ export class EmergensArk extends ConceptToolElement {
   return normalizeStudioThemeId(this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
  }
 
+ /** @this {EmergensArkHost} */
  setThemeInstant(id) {
   const normalized = normalizeStudioThemeId(id);
   this.localTheme = normalized;
   this.themePopOpen = false;
+  applyStudioTheme(this, normalized);
   if (this.frameEl) applyStudioTheme(this.frameEl, normalized);
   if (this.shell) applyStudioTheme(this.shell, normalized);
   if (this.docBarEl) applyStudioTheme(this.docBarEl, normalized);
@@ -303,6 +365,7 @@ export class EmergensArk extends ConceptToolElement {
   this.render();
  }
 
+ /** @this {EmergensArkHost} */
  activeSheet() {
   const srcDoc = this.workingDoc();
   if (!srcDoc) return null;
@@ -310,29 +373,49 @@ export class EmergensArk extends ConceptToolElement {
   return srcDoc.sheets?.[sid] || null;
  }
 
+ /** @this {EmergensArkHost} */
  activeCellKey() {
   return cellKey(this.activeCell.col, this.activeCell.row);
  }
 
+ /** @this {EmergensArkHost} */
  isDemoAnonymized() {
   const attr = this.getAttribute('demo-anonymize');
   return (this.hasAttribute('demo-anonymize') && attr !== '0' && attr !== 'false') || Boolean(this.doc?.demoAnonymized);
  }
 
+ /** @this {EmergensArkHost} */
  isTimeTraveling() {
   return this.timelineIndex !== null || Boolean(this.timelinePlaying);
  }
 
+ /** @this {EmergensArkHost} */
  canMutateDoc() {
-  return Boolean(this.doc && canEditArk(this.doc, this.me) && !this.isDemoAnonymized() && !this.isTimeTraveling() && !this.previewProposalId);
+  return Boolean(
+   this.doc &&
+    canEditArk(this.doc, this.me) &&
+    (!isFacilitateEditingLocked(this.doc) || this.me?.role === 'admin') &&
+    !this.isDemoAnonymized() &&
+    !this.isTimeTraveling() &&
+    !this.previewProposalId
+  );
  }
 
+ /** @this {EmergensArkHost} */
  showTimeTravelReadOnlyToast() {
   this.showToast('Skrivskyddat läge (tidsresa) — klicka "Återgå till nuet" för att redigera.');
  }
 
+ /** @this {EmergensArkHost} */
  workingDoc() {
-  const base = this.timelinePreviewDoc || this.goalSeekPreviewDoc || this.whatIfPreviewDoc || this.proposalPreviewDoc || this.sandboxPreviewDoc || this.doc;
+  const base =
+   this.timelinePreviewDoc ||
+   this.scrubPreviewDoc ||
+   this.goalSeekPreviewDoc ||
+   this.whatIfPreviewDoc ||
+   this.proposalPreviewDoc ||
+   this.sandboxPreviewDoc ||
+   this.doc;
   if (!base || !this.isDemoAnonymized()) return base;
   if (this._demoCache && this._demoCache.src === base) return this._demoCache.out;
   const out = anonymizeWorkbookInMemory(base, {
@@ -342,40 +425,53 @@ export class EmergensArk extends ConceptToolElement {
   return out;
  }
 
+ /** @this {EmergensArkHost} */
  activeNamedRanges() {
   return Object.values(this.activeSheet()?.namedRanges || {});
  }
 
+ /** @this {EmergensArkHost} */
  evaluatedWorkbook() {
   const srcDoc = this.workingDoc();
   if (this._evalDocRef !== srcDoc) {
    this._evalDocRef = srcDoc;
    if (srcDoc) {
-    const res = evaluateWorkbookWithMonteCarlo(srcDoc, {
-     now: new Date(),
-     roomContext: this.getRoomContextValue()
-    });
+    const demoOpts = this.demoSession ? getDemoEvalOptions(this.demoSession) : {};
+    const evalOpts = {now: new Date(), roomContext: this.getRoomContextValue(), ...demoOpts};
+    const res = evaluateWorkbookWithMonteCarlo(srcDoc, evalOpts);
     this._evalCache = {sheets: res.sheets};
     this._mcCache = res.mc;
+    this._multiverseCache = evaluateMultiverseWorkbook(srcDoc, evalOpts);
    } else {
     this._evalCache = {sheets: {}};
     this._mcCache = null;
+    this._multiverseCache = null;
    }
   }
   return this._evalCache;
  }
 
+ /** @this {EmergensArkHost} */
  probDistForCell(sheetId = null, key = '') {
   this.evaluatedWorkbook();
   const sid = sheetId || this.activeSheet()?.id;
   return sid && key ? this._mcCache?.bySheet?.[sid]?.[key] || null : null;
  }
 
+ /** @this {EmergensArkHost} */
+ multiverseForCell(sheetId = null, key = '') {
+  this.evaluatedWorkbook();
+  const sid = sheetId || this.activeSheet()?.id;
+  return sid && key ? this._multiverseCache?.bySheet?.[sid]?.[key] || null : null;
+ }
+
+ /** @this {EmergensArkHost} */
  evaluatedSheet(sheetId = null) {
   const sid = sheetId || this.activeSheet()?.id;
   return this.evaluatedWorkbook().sheets?.[sid] || {cells: {}};
  }
 
+ /** @this {EmergensArkHost} */
  sendOp(op, {recordUndo = true, skipRender = false, fromLiveSync = false} = {}) {
   if (!this.doc) return false;
   if (this.isTimeTraveling() && op?.type !== 'sheet:setActive' && op?.type !== 'ark:setTheme') {
@@ -397,17 +493,21 @@ export class EmergensArk extends ConceptToolElement {
     skipEditLog: true
    });
    if (nextSandbox === baseSandbox) return false;
+   if (['sheet:add', 'sheet:delete', 'sheet:duplicate'].includes(op?.type)) {
+    this.clearFxDirtyState();
+   }
    this.sandboxDraftOps.push(structuredClone(op));
    this.sandboxPreviewDoc = nextSandbox;
    this._evalCache = null;
    this._mcCache = null;
+   this._multiverseCache = null;
    this._evalDocRef = null;
    if (!skipRender) this.render();
    return true;
   }
   const prevDoc = this.doc;
   const targetSid = op?.sheetId || prevDoc.activeSheetId;
-  const shouldImpulse = ['cell:set', 'cell:batch', 'cell:toggleCheckbox', 'scenario:apply', 'widget.update', 'ark:setTimer'].includes(op?.type);
+  const shouldImpulse = ['cell:set', 'cell:batch', 'cell:toggleCheckbox', 'scenario:apply', 'widget.update', 'ark:setTimer', 'target:lock'].includes(op?.type);
   let prevEvalCells = null;
   let impulseChangedKeys = [];
   if (shouldImpulse && targetSid) {
@@ -421,7 +521,17 @@ export class EmergensArk extends ConceptToolElement {
   }
 
   const next = applyArkOp(prevDoc, op, this.me || {id: 'local', name: 'Jag', role: 'admin'});
-  if (next === prevDoc) return false;
+  if (next === prevDoc) {
+   if (
+    targetSid &&
+    ['cell:set', 'cell:batch', 'cell:toggleCheckbox', 'target:lock'].includes(op?.type) &&
+    prevDoc.sheets?.[targetSid]?.lockedTargets &&
+    Object.keys(prevDoc.sheets[targetSid].lockedTargets).length > 0
+   ) {
+    this.showToast('Låst mål kunde inte bevaras för denna ändring — ändringen avbröts säkert.');
+   }
+   return false;
+  }
 
   if (recordUndo && this.history && isUndoableOp(op)) {
    const inverse = buildInverseOp(prevDoc, op);
@@ -434,21 +544,26 @@ export class EmergensArk extends ConceptToolElement {
   }
 
   this.doc = next;
+  if (['sheet:setActive', 'sheet:add', 'sheet:delete', 'sheet:duplicate'].includes(op?.type)) {
+   this.clearFxDirtyState();
+  }
+  if (this.demoSession) this.demoSession.docs.ark = next;
   this._evalCache = null;
   this._mcCache = null;
+  this._multiverseCache = null;
   this._evalDocRef = null;
-  if (targetSid && this.linkedFiles?.has(targetSid) && !['sheet:setActive', 'ark:setTheme'].includes(op?.type)) {
+  if (!this.demoSession && targetSid && this.linkedFiles?.has(targetSid) && !['sheet:setActive', 'ark:setTheme'].includes(op?.type)) {
    const lf = this.linkedFiles.get(targetSid);
    if (lf && !op?._fromFileSync) lf.dirty = true;
   }
   this._lastDocSig = docVisualSig(next);
-  if (this.roomId)
+  if (!this.demoSession && this.roomId)
    saveViewState(this.roomId, {
     activeSheetId: this.doc.activeSheetId,
     gridZoom: this.gridZoom
    });
 
-  if (this.rt?.op) {
+  if (!this.demoSession && this.rt?.op) {
    this._applyingLocalOp = true;
    try {
     void this.rt.op(op);
@@ -456,7 +571,7 @@ export class EmergensArk extends ConceptToolElement {
     this._applyingLocalOp = false;
    }
   }
-  this.emitSourceUpdated();
+  if (!this.demoSession) this.emitSourceUpdated();
   if (fromLiveSync && targetSid) {
    const keysToFlash =
     op?.type === 'cell:batch' && Array.isArray(op.changes)
@@ -474,26 +589,70 @@ export class EmergensArk extends ConceptToolElement {
    }
   }
   if (!skipRender) this.render();
-  if (shouldImpulse && targetSid && impulseChangedKeys.length) {
+  if (shouldImpulse && targetSid) {
    const nextEvalCells = this.evaluatedSheet(targetSid).cells || null;
-   const impulse = computeImpulseEdges(this.workingDoc(), targetSid, impulseChangedKeys, prevEvalCells, nextEvalCells);
+   const fwd = impulseChangedKeys.length
+    ? computeImpulseEdges(this.workingDoc(), targetSid, impulseChangedKeys, prevEvalCells, nextEvalCells)
+    : {sourceKeys: [], targetKeys: [], edges: []};
+   const revEdges = [];
+   const revSrc = [];
+   const revTgt = [];
+   const nextSheet = this.workingDoc()?.sheets?.[targetSid];
+   const prevSheet = prevDoc.sheets?.[targetSid];
+   for (const lock of Object.values(nextSheet?.lockedTargets || {})) {
+    if (!lock || lock.enabled === false) continue;
+    const prevNum = prevEvalCells?.[lock.byKey]?.numeric;
+    const nextNum = nextEvalCells?.[lock.byKey]?.numeric;
+    const inputDelta = typeof prevNum === 'number' && typeof nextNum === 'number' ? nextNum - prevNum : 0;
+    const changedLever =
+     op.type === 'target:lock' && parseCellKey(op.targetKey)?.key === lock.targetKey
+      ? true
+      : nextSheet?.cells?.[lock.byKey]?.raw !== prevSheet?.cells?.[lock.byKey]?.raw;
+    if (!changedLever) continue;
+    const edges = computeReverseImpulseEdges(
+     /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (this.workingDoc())),
+     targetSid,
+     lock.targetKey,
+     lock.byKey,
+     {
+      prevEvalCells,
+      nextEvalCells,
+      inputDelta
+     }
+    );
+    if (edges.length) {
+     revEdges.push(...edges);
+     revSrc.push(lock.targetKey);
+     for (const ed of edges) {
+      if (!revTgt.includes(ed.to)) revTgt.push(ed.to);
+     }
+    }
+   }
+   const combined = {
+    sourceKeys: [...new Set([...(fwd.sourceKeys || []), ...revSrc])],
+    targetKeys: [...new Set([...(fwd.targetKeys || []), ...revTgt])],
+    edges: [...(fwd.edges || []), ...revEdges]
+   };
    const isWidgetOp = op.type === 'widget.update' || op.type === 'ark:setTimer';
-   if (impulse.edges.length > 0 && (!isWidgetOp || impulse.edges.some(e => e.changed))) {
-    this.triggerDependencyImpulse(targetSid, impulse);
+   if (combined.edges.length > 0 && (!isWidgetOp || combined.edges.some(e => e.changed))) {
+    this.triggerDependencyImpulse(targetSid, combined);
    }
   }
   return true;
  }
 
+ /** @this {EmergensArkHost} */
  async undo() {
   if (this.isTimeTraveling()) return this.showTimeTravelReadOnlyToast();
   if (this.history?.canUndo()) await this.history.undo();
  }
+ /** @this {EmergensArkHost} */
  async redo() {
   if (this.isTimeTraveling()) return this.showTimeTravelReadOnlyToast();
   if (this.history?.canRedo()) await this.history.redo();
  }
 
+ /** @this {EmergensArkHost} */
  updateCalcRowPrefs(patch = {}, {toast = null} = {}) {
   this.calcRowPrefs = normalizeCalcRowPrefs({
    ...this.calcRowPrefs,
@@ -504,6 +663,7 @@ export class EmergensArk extends ConceptToolElement {
   this.render();
   if (toast) this.showToast(toast);
  }
+ /** @this {EmergensArkHost} */
  toggleCalcRowFilter() {
   const next = this.calcRowPrefs.filter === 'only-formulas' ? 'all' : 'only-formulas';
   this.updateCalcRowPrefs(
@@ -513,6 +673,7 @@ export class EmergensArk extends ConceptToolElement {
    }
   );
  }
+ /** @this {EmergensArkHost} */
  syncCalcAutoRevealDom() {
   if (!this.shell) return;
   const sheet = this.activeSheet();
@@ -524,12 +685,14 @@ export class EmergensArk extends ConceptToolElement {
    formulaKeys: analysis.formulaKeys,
    formulaRows: analysis.formulaRows,
    fxFocused: this._fxFocused,
-   editingFormula: Boolean(this.editingKey && isFormulaRaw(this.editingDraft))
+   editingFormula: Boolean(this.editingKey && isFormulaRaw(this.editingDraft)),
+   xrayActive: Boolean(this.xrayPinned || this.xrayAltHeld)
   });
   this.shell.dataset.calcStyle = eff.effectiveStyle;
   this.shell.dataset.calcAutoActive = eff.autoActive ? 'true' : 'false';
  }
 
+ /** @this {EmergensArkHost} */
  showToast(msg, action = null) {
   this.toastMsg = msg;
   const actions = Array.isArray(action) ? action.filter(Boolean) : action ? [action] : [];
@@ -538,6 +701,8 @@ export class EmergensArk extends ConceptToolElement {
   clearTimeout(this.toastTimer);
   this.toastTimer = setTimeout(
    () => {
+    this.toastTimer = null;
+    this._evictTabArmed = false;
     this.toastMsg = '';
     this.toastAction = null;
     if (!this.isEditingFocusedElement()) this.render();
@@ -547,6 +712,7 @@ export class EmergensArk extends ConceptToolElement {
   if (!this.isEditingFocusedElement()) this.render();
  }
 
+ /** @this {EmergensArkHost} */
  emitSourceUpdated() {
   if (!this.doc) return;
   this.dispatchEvent(
@@ -575,15 +741,52 @@ export class EmergensArk extends ConceptToolElement {
   if (el) el.innerHTML = html;
  }
 
+ /** @this {EmergensArkHost} */
  syncFooterStatsDom() {
   const statsEl = this.shell?.querySelector('[data-ark-stats]');
   if (statsEl) statsEl.innerHTML = renderStatsHtml(this);
+ }
+
+ /** @this {EmergensArkHost} */
+ setCircuitMode(enabled) {
+  const next = Boolean(enabled);
+  if (this.circuitMode === next) return;
+  if (this.editingKey) this.commitInlineEdit(false);
+  if (this._fxDirtyKey) this.commitFxEdit();
+  this.circuitMode = next;
+  this.closeAllPopovers();
+  this.render();
  }
 
  openChartMediaViewer(opts) {
   return openMediaViewer(this.root, opts);
  }
 
+ /** @this {EmergensArkHost} */
+ focusCellKey(rawKey) {
+  const parsed = parseArkCellHash(rawKey);
+  if (!parsed || !this.doc) return false;
+  if (parsed.sheetRef) {
+   const targetSheet =
+    this.doc.sheets?.[parsed.sheetRef] || Object.values(this.doc.sheets || {}).find(s => String(s?.name || '').toLowerCase() === parsed.sheetRef.toLowerCase());
+   if (targetSheet && targetSheet.id !== this.doc.activeSheetId) {
+    this.doc.activeSheetId = targetSheet.id;
+   }
+  }
+  this.setSelection(parsed.col, parsed.row, false);
+  const td = this.shell?.querySelector?.(`td[data-key="${parsed.cellKey}"]`);
+  td?.scrollIntoView?.({block: 'center', inline: 'center'});
+  return true;
+ }
+
+ /** @this {EmergensArkHost} */
+ applyCellHashFromLocation() {
+  const hash = globalThis.location?.hash || '';
+  if (!hash || !/#cell=/i.test(hash)) return false;
+  return this.focusCellKey(hash);
+ }
+
+ /** @this {EmergensArkHost} */
  openSearch() {
   this._searchCtrl?.open();
  }
@@ -591,6 +794,7 @@ export class EmergensArk extends ConceptToolElement {
   return this.root ? openShortcutsModal(this.root, {tool: 'ark'}) : null;
  }
 
+ /** @this {EmergensArkHost} */
  handleGlobalPointerDown(e) {
   if (!this.doc || !this.hasOpenPopover()) return;
   const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
@@ -600,15 +804,12 @@ export class EmergensArk extends ConceptToolElement {
   }
  }
 
+ /** @this {EmergensArkHost} */
  handleShellPointerDown(e) {
   markActiveClipboardTool(this);
   if (!this.doc) return;
   const target = e.target;
-  if (target?.closest?.('.a-topbar button, .a-fxbar button') && this.editingKey) {
-   this._suppressEditorBlurCommit = true;
-   this.commitInlineEdit(false);
-   this._suppressEditorBlurCommit = false;
-  }
+  handleShellFxPointerDown(this, target);
   if (target?.closest?.(POPOVER_KEEP_SELECTOR)) return;
   if (this.hasOpenPopover()) {
    this.closeAllPopovers();
@@ -616,18 +817,23 @@ export class EmergensArk extends ConceptToolElement {
   }
  }
 
+ /** @this {EmergensArkHost} */
  renderWidgetMode(themeId) {
+  clearDeferredFxRender(this);
   this.shell.innerHTML = renderWidgetModeHtml(this, themeId);
   this.syncTimelineBarUi();
   wireToolbarAndPopoverEvents(this, this.shell, this.activeSheet(), {});
  }
 
+ /** @this {EmergensArkHost} */
  render() {
+  clearDeferredFxRender(this);
   if (!this.shell || !this.doc) return;
   const prevWrap = this.shell.querySelector('.a-grid-wrap');
   const savedScroll = prevWrap ? {left: prevWrap.scrollLeft, top: prevWrap.scrollTop} : null;
 
   const themeId = this.activeThemeId();
+  applyStudioTheme(this, themeId);
   if (this.frameEl) applyStudioTheme(this.frameEl, themeId);
   applyStudioTheme(this.shell, themeId);
   if (this.docBarEl) applyStudioTheme(this.docBarEl, themeId);
@@ -663,7 +869,8 @@ export class EmergensArk extends ConceptToolElement {
    formulaKeys: formulaAnalysis.formulaKeys,
    formulaRows: formulaAnalysis.formulaRows,
    fxFocused: this._fxFocused,
-   editingFormula: Boolean(this.editingKey && isFormulaRaw(this.editingDraft))
+   editingFormula: Boolean(this.editingKey && isFormulaRaw(this.editingDraft)),
+   xrayActive: Boolean(this.xrayPinned || this.xrayAltHeld)
   });
   this.shell.dataset.calcStyle = effectiveCalc.effectiveStyle;
   this.shell.dataset.calcFilter = this.calcRowPrefs.filter;
@@ -736,15 +943,21 @@ export class EmergensArk extends ConceptToolElement {
    ? `<div class="a-toast"><span>${escHtml(this.toastMsg)}</span>${
       Array.isArray(this.toastAction)
        ? this.toastAction.map(a => `<button type="button" class="a-toast-btn" data-toast-act="${escHtml(a.act)}">${escHtml(a.label)}</button>`).join('')
-       : this.toastAction
+       : this.toastAction && !Array.isArray(this.toastAction)
          ? `<button type="button" class="a-toast-btn" data-toast-act="${escHtml(this.toastAction.act)}">${escHtml(this.toastAction.label)}</button>`
          : ''
      }</div>`
    : '';
 
-  this.shell.innerHTML = `${renderThemeBackdrop(themeId)}${wmMarkup ? `<div class="suite-watermark">${wmMarkup}</div>` : ''}${renderTopbarHtml(this, ctx)}${renderFxBarHtml(this, ctx)}${renderBannersHtml(this)}<div class="a-table-bar-slot" data-table-bar-slot></div>${renderChartsDockHtml(this, sheet, themeId)}${renderGridStageHtml(this, ctx)}${renderBottomBarsHtml(this, sheet, scale, roDis, isReadOnlyTimeline)}${renderActivePopoversHtml(this, sheet, themeId, palette)}${renderModalHtml(this)}${toastHtml}`;
+  const stageHtml = this.circuitMode
+   ? '<div class="a-circuit-host" data-circuit-host></div>'
+   : `${renderChartsDockHtml(this, sheet, themeId)}${renderGridStageHtml(this, ctx)}`;
+  this.shell.dataset.circuitMode = this.circuitMode ? 'on' : 'off';
+  this.shell.innerHTML = `${renderThemeBackdrop(themeId)}${wmMarkup ? `<div class="suite-watermark">${wmMarkup}</div>` : ''}${renderTopbarHtml(this, ctx)}${renderFxBarHtml(this, ctx)}${renderBannersHtml(this)}<div class="a-table-bar-slot" data-table-bar-slot></div>${stageHtml}${renderBottomBarsHtml(this, sheet, scale, roDis, isReadOnlyTimeline)}${renderActivePopoversHtml(this, sheet, themeId, palette)}${renderModalHtml(this)}${toastHtml}`;
 
-  if (savedScroll) {
+  if (this.circuitMode) {
+   mountCircuitView(this, sheet, evalCells);
+  } else if (savedScroll) {
    const nextWrap = this.shell.querySelector('.a-grid-wrap');
    if (nextWrap) {
     nextWrap.scrollLeft = savedScroll.left;
@@ -760,11 +973,15 @@ export class EmergensArk extends ConceptToolElement {
   this._liveTicker?.refresh?.();
   this.renderRemoteCursors();
   this.renderXrayOverlay();
-  if (this._activeImpulses) this.renderImpulseOverlay({replay: false});
+  if (this._activeImpulses) {
+   if (this.circuitMode) updateCircuitImpulses(this);
+   else this.renderImpulseOverlay({replay: false});
+  }
   if (this._searchCtrl?.isActive()) this.applySearchState();
   this.syncTimelineBarUi();
  }
 
+ /** @this {EmergensArkHost} */
  bindEvents() {
   const s = this.shell;
   if (!s) return;
@@ -777,10 +994,12 @@ export class EmergensArk extends ConceptToolElement {
   this.wireTableAndChartEvents(sheet, evalCells);
  }
 
+ /** @this {EmergensArkHost} */
  wireTableAndChartEvents(sheet, evalCells) {
   const s = this.shell;
   if (!s || !sheet) return;
   wireTableFilterEvents(this, s, sheet, evalCells);
+  wireTableSmartPopoverEvents(this, s, sheet);
   wireChartEvents(this, s, sheet);
  }
 }

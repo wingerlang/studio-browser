@@ -146,6 +146,13 @@ export const DECK_MANIFEST = defineToolManifest({
   },
   'deck.restore': {description: 'Återställ presentationens snapshot (t.ex. historisk återställning).', risk: 'destructive', params: {snapshot: 'object'}},
   'deck.timer': {description: 'Starta, pausa eller rensa presentations-timer.', risk: 'write', params: {action: 'string?', durationMs: 'number?'}},
+  'deck.dataSource.upsert': {
+   description: 'Skapa eller uppdatera namngiven datakälla (slide-baksida) och valfritt koppla slide.',
+   risk: 'write',
+   params: {id: 'string?', name: 'string?', kind: 'string?', raw: 'string?', bindSlideId: 'string?', dataView: 'object?'}
+  },
+  'deck.dataSource.delete': {description: 'Ta bort namngiven datakälla.', risk: 'destructive', params: {id: 'string'}},
+  'deck.accessScope': {description: 'Ställ in åtkomstetikett i footern (private|circle|office|org|public).', risk: 'write', params: {scope: 'string'}},
   'deck.watermark': {description: 'Uppdatera vattenmärke på presentationen.', risk: 'write', params: {preset: 'string?', text: 'string?', imageUrl: 'string?'}},
   'qa.add': {description: 'Ställ en publik fråga (Q&A) kopplad till en slide.', risk: 'write', params: {slideId: 'string?', text: 'string'}},
   'qa.resolve': {description: 'Markera en Q&A-fråga som besvarad/löst.', risk: 'write', params: {qaId: 'string', resolved: 'boolean?'}},
@@ -185,6 +192,7 @@ export const DECK_MANIFEST = defineToolManifest({
       transition: focusSlideRaw.transition || 'slide',
       notes: focusSlideRaw.notes || '',
       kpis: Array.isArray(focusSlideRaw.kpis) ? focusSlideRaw.kpis : [],
+      ...(focusSlideRaw.chart ? {chart: focusSlideRaw.chart} : {}),
       freeBlocks: Array.isArray(focusSlideRaw.freeBlocks)
        ? focusSlideRaw.freeBlocks.map(fb => ({
           id: fb.id,

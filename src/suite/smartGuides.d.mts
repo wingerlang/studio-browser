@@ -90,6 +90,8 @@ export declare function computeSmartGuides(dragRect: {
     dy: number;
     vGuide: {
         y?: undefined;
+        x1?: undefined;
+        x2?: undefined;
         x: number;
         y1: number;
         y2: number;
@@ -98,12 +100,10 @@ export declare function computeSmartGuides(dragRect: {
             x: number;
             y: number;
         }[];
-        x1?: undefined;
-        x2?: undefined;
     } | {
-        x?: undefined;
         y1?: undefined;
         y2?: undefined;
+        x?: undefined;
         y: number;
         x1: number;
         x2: number;
@@ -115,6 +115,8 @@ export declare function computeSmartGuides(dragRect: {
     } | null;
     hGuide: {
         y?: undefined;
+        x1?: undefined;
+        x2?: undefined;
         x: number;
         y1: number;
         y2: number;
@@ -123,12 +125,10 @@ export declare function computeSmartGuides(dragRect: {
             x: number;
             y: number;
         }[];
-        x1?: undefined;
-        x2?: undefined;
     } | {
-        x?: undefined;
         y1?: undefined;
         y2?: undefined;
+        x?: undefined;
         y: number;
         x1: number;
         x2: number;

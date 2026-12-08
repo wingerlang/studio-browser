@@ -1,19 +1,94 @@
 // Händelselyssnare för topplistknappar, statistik, Vad-händer-om, Målsök, toasts och CSV/JSON-filsläpp i Concept | Ark.
 
+import {buildArkPersonLinkChanges, scanArkSheetForPersonLinks} from '../../core/personLinker.mjs';
 import {openDocAboutModal, openDocRevisionsModal} from '../../suite/docStats.mjs';
+import {loadIgnoredPersonKeys, openPersonLinkerModal, saveIgnoredPersonKeys} from '../../suite/personLinkerModal.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {buildQuickCalcFormula, parseCellKey, previewFormulaResult} from '../formula.mjs';
-import {resolveDatabarAxis} from '../model.mjs';
+import {canEditArk, resolveDatabarAxis} from '../model.mjs';
 import {DEFAULT_VIEW_LAYERS} from '../viewLayers.mjs';
 import {wirePopoverEvents} from './popoverEventsController.mjs';
+import {loadArkGraphCatalog} from './realtimeSync.mjs';
 import {wireScenarioAndWidgetEvents} from './scenarioPopover.mjs';
+
+async function openArkPersonLinker(host) {
+ const sheet = host.activeSheet?.();
+ if (!sheet || !host.doc) return;
+ if (!canEditArk(host.doc, host.me) || host.isTimeTraveling?.()) {
+  host.showToast('Skrivskyddat läge — kan inte länka personer.');
+  return;
+ }
+ const catalog = host._graphCatalog || (await loadArkGraphCatalog(host));
+ const storageKey = `concept.personLinker.ignored.ark.${host.roomId || host.doc.id}`;
+ const ignoredKeys = loadIgnoredPersonKeys(storageKey);
+ const selectedKeys = host.selectedKeys?.() || [];
+ const cellKeys = selectedKeys.length > 1 ? selectedKeys : null;
+ const {candidates} = scanArkSheetForPersonLinks(sheet, catalog, {ignoredKeys, cellKeys});
+ openPersonLinkerModal(host.root, {
+  title: `${host.doc.title || 'Ark'} · ${sheet.name}`,
+  candidates,
+  directoryOrCatalog: catalog,
+  ignoredKeys,
+  onApply: ({decisions, viewMode, ignoredKeys: nextIgnored}) => {
+   saveIgnoredPersonKeys(storageKey, nextIgnored);
+   const changes = buildArkPersonLinkChanges(sheet, candidates, decisions, {viewMode});
+   if (changes.length > 0) {
+    host.sendOp({type: 'cell:batch', sheetId: sheet.id, changes});
+    host.showToast(`Länkade ${changes.length} ${changes.length === 1 ? 'cell' : 'celler'} till personer (Ctrl+Z ångrar)`);
+   } else if (nextIgnored.length !== ignoredKeys.length) {
+    host.showToast('Sparade ignorerade namn');
+   }
+  }
+ });
+}
 
 function wireStatsAndQuickCalcEvents(host, s, sheet) {
  s.querySelector('[data-action="toggle-fx-expand"]')?.addEventListener('click', e => {
   e.stopPropagation();
+  const prevFx = host.shell?.querySelector?.('.a-fx-input');
+  const wasFocused = Boolean(host._fxFocusedBeforeExpand || (prevFx && (host.root?.activeElement === prevFx || host._fxFocused)));
+  const selStart = typeof prevFx?.selectionStart === 'number' ? prevFx.selectionStart : null;
+  const selEnd = typeof prevFx?.selectionEnd === 'number' ? prevFx.selectionEnd : null;
+  if (prevFx && !host.editingKey) {
+   host.syncFxDirtyFromInput?.(prevFx.value);
+  }
+  const hasDirty = Boolean(host._fxDirtyKey);
   host.fxExpanded = !host.fxExpanded;
+  host._suppressFxBlurCommit = true;
+  host._fxFocusedBeforeExpand = false;
   host.render();
-  if (host.fxExpanded) requestAnimationFrame(() => host.shell?.querySelector('.a-fx-input')?.focus?.({preventScroll: true}));
+  const shouldFocus = Boolean(wasFocused || host.fxExpanded || hasDirty);
+  const restoreFxState = () => {
+   const nextFx = host.shell?.querySelector?.('.a-fx-input');
+   if (!nextFx) return;
+   if (hasDirty && host._fxDraft !== null && host._fxDraft !== undefined) {
+    nextFx.value = host._fxDraft;
+   }
+   if (shouldFocus) {
+    nextFx.focus?.({preventScroll: true});
+    host._fxFocused = true;
+   }
+   if (selStart !== null && selEnd !== null) {
+    nextFx.setSelectionRange?.(selStart, selEnd);
+   }
+   if (shouldFocus) {
+    host.updateFormulaAssist?.(nextFx, 'fx');
+   }
+  };
+  if (shouldFocus || (selStart !== null && selEnd !== null)) {
+   restoreFxState();
+   if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+     const nextFx = host.shell?.querySelector?.('.a-fx-input');
+     if (nextFx && shouldFocus && host.root?.activeElement !== nextFx) {
+      host._suppressFxBlurCommit = true;
+      restoreFxState();
+      host._suppressFxBlurCommit = false;
+     }
+    });
+   }
+  }
+  host._suppressFxBlurCommit = false;
  });
 
  s.querySelectorAll('[data-quick-fn]').forEach(btn => {
@@ -69,6 +144,21 @@ function wireStatsAndQuickCalcEvents(host, s, sheet) {
    host._pendingNamedRange = host.selectionRangeRef();
    host.modalKind = 'named-range';
    host.render();
+   return;
+  }
+  const tlBtn = e.target.closest?.('[data-action="toggle-timeline"]');
+  if (tlBtn) {
+   host.toggleTimelinePopup?.();
+   return;
+  }
+  const footAct = e.target.closest?.('[data-footer-act]')?.dataset?.footerAct;
+  if (footAct === 'merge-cells' && sheet) {
+   if (host.selectionHasMerge(sheet)) host.unmergeSelectedCells();
+   else host.mergeSelectedCells({anchor: 'toolbar'});
+  } else if (footAct === 'create-chart') {
+   host.createChartFromSelection();
+  } else if (footAct === 'create-table') {
+   host.createTableFromSelection();
   }
  });
 
@@ -86,17 +176,26 @@ function wireStatsAndQuickCalcEvents(host, s, sheet) {
    if (!qc || !sheet) return;
    const act = btn.dataset.qcalcPlace;
    const formula = buildQuickCalcFormula(qc.fn, qc.rangeRef);
-   const res = previewFormulaResult(host.workingDoc(), sheet.id, qc.belowKey, formula, {now: new Date(), roomContext: host.getRoomContextValue()});
+   const previewKey = qc.hereKey || qc.belowKey;
+   const res = previewFormulaResult(host.workingDoc(), sheet.id, previewKey, formula, {now: new Date(), roomContext: host.getRoomContextValue()});
    const display = res?.error || res?.display || String(res?.value ?? '');
    if (act === 'close') {
     host.quickCalcPop = null;
     host.render();
-   } else if (act === 'below')
-    host.placeFormulaAtCell(qc.belowKey, formula, {
+   } else if (act === 'here' && qc.hereKey) {
+    host.placeFormulaAtCell(qc.hereKey, formula, {
      bold: qc.fn === 'SUMMA' || qc.fn === 'MEDEL'
     });
-   else if (act === 'right') host.placeFormulaAtCell(qc.rightKey, formula);
-   else if (act === 'pick') {
+   } else if (act === 'below') {
+    host.placeFormulaAtCell(qc.belowKey, formula, {
+     bold: qc.fn === 'SUMMA' || qc.fn === 'MEDEL',
+     shiftDirection: qc.belowOccupied ? 'row' : null
+    });
+   } else if (act === 'right') {
+    host.placeFormulaAtCell(qc.rightKey, formula, {
+     shiftDirection: qc.rightOccupied ? 'col' : null
+    });
+   } else if (act === 'pick') {
     host.pendingPlacement = {formula, label: formula, display};
     host.quickCalcPop = null;
     host.render();
@@ -195,6 +294,14 @@ export function wireToolbarAndPopoverEvents(host, s, sheet, evalCells) {
   host.toggleCalcRowFilter();
  });
  s.querySelector('[data-view-reset-inline]')?.addEventListener('click', () => host.updateViewLayers(DEFAULT_VIEW_LAYERS, {toast: 'Visar allt igen'}));
+ s.querySelector('[data-action="view-mode-grid"]')?.addEventListener('click', e => {
+  e.stopPropagation();
+  host.setCircuitMode?.(false);
+ });
+ s.querySelector('[data-action="view-mode-circuit"]')?.addEventListener('click', e => {
+  e.stopPropagation();
+  host.setCircuitMode?.(true);
+ });
  s.querySelector('[data-action="toggle-xray"]')?.addEventListener('click', e => {
   e.stopPropagation();
   host.toggleXray();
@@ -212,7 +319,7 @@ export function wireToolbarAndPopoverEvents(host, s, sheet, evalCells) {
    host.selAnchor = {col: p.col, row: p.row};
    host.selFocus = {col: p.col, row: p.row};
   }
-  host.showToast(`⚠ ${w.key}: ${w.message}`);
+  host.showToast(`${w.key}: ${w.message}`);
   host.render();
  });
 
@@ -238,6 +345,8 @@ export function wireToolbarAndPopoverEvents(host, s, sheet, evalCells) {
  s.querySelector('[data-prop-banner-close]')?.addEventListener('click', () => {
   if (host.previewProposalId) host.toggleProposalPreview(host.previewProposalId);
  });
+ s.querySelector('[data-demo-reset]')?.addEventListener('click', () => host.resetDemoSandboxUi?.());
+ s.querySelector('[data-demo-exit]')?.addEventListener('click', () => host.closeDemoSandboxUi?.());
  s.querySelector('[data-action="bold"]')?.addEventListener('click', () => host.toggleBoldSelection());
  s.querySelector('[data-action="create-table"]')?.addEventListener('click', () => {
   const curTbl = sheet ? host.selectedTable(sheet) : null;
@@ -317,6 +426,7 @@ export function wireToolbarAndPopoverEvents(host, s, sheet, evalCells) {
   host.showToast('Slumpade om alla slumptal (Ctrl+Z ångrar)');
  });
  s.querySelector('[data-action="finder"]')?.addEventListener('click', () => host.openFinder());
+ s.querySelector('[data-action="link-people"]')?.addEventListener('click', () => void openArkPersonLinker(host));
  s.querySelector('[data-action="search"]')?.addEventListener('click', () => host.openSearch());
  s.querySelector('[data-action="qr"]')?.addEventListener('click', () => {
   const info = resolveShareInfo({

@@ -75,7 +75,7 @@ export function renderCalcRowsPopoverHtml({prefs = DEFAULT_CALC_ROW_PREFS, analy
 
 /**
  * Kopplar klick- och växlingshändelser inuti beräkningsradernas popover.
- * @param {{ popEl: HTMLElement | null, onChange?: (patch: Record<string, unknown>) => void }} opts
+ * @param {{ popEl?: HTMLElement | null, onChange?: (patch: Record<string, unknown>) => void }} [opts]
  */
 export function wireCalcRowsPopover({popEl, onChange} = {}) {
  if (!popEl) return;

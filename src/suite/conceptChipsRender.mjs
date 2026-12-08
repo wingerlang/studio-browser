@@ -2,15 +2,18 @@
 
 import {applyInlineMarkdownHtml} from './textFormat.mjs';
 import {escHtml} from './tokens.mjs';
-import {CHIP_TOKEN_RE, initialsOf} from './conceptChipsTokens.mjs';
+import {initialsOf} from './conceptChipsTokens.mjs';
 import {classifyTokenToChip} from './conceptChipsClassify.mjs';
+import {WORKFLOW_CHIP_ICONS, scanConceptTokens} from './liveWidgets.mjs';
 
 /** @typedef {import('./conceptChipsTokens.mjs').ConceptChip} ConceptChip */
 
 export const CHIP_ICON_BY_KIND = {
+ ...WORKFLOW_CHIP_ICONS,
  link: '↗',
  clock: '🕒',
  stream: '◉',
+ msg: '✉',
  timer: '⏱',
  status: '●',
  poll: '📊',
@@ -19,14 +22,18 @@ export const CHIP_ICON_BY_KIND = {
  online: '👥',
  progress: '✅',
  qr: '▣',
- dice: '🎲'
+ dice: '🎲',
+ slider: '🎚',
+ chart: '📊'
 };
 
 export function renderChipSpanHtml(chip, occ = 0) {
  if (!chip) return '';
  const iconHtml =
   chip.kind === 'person'
-   ? `<span class="c-chip-av" aria-hidden="true">${escHtml(initialsOf(chip.meta?.displayName || chip.plain || chip.display))}</span>`
+   ? chip.hideAvatar && !chip.compact
+    ? ''
+    : `<span class="c-chip-av" aria-hidden="true">${escHtml(initialsOf(chip.meta?.displayName || chip.plain || chip.display))}</span>`
    : chip.kind === 'img' && chip.url
      ? `<img class="c-chip-thumb" src="${escHtml(chip.url)}" alt="">`
      : chip.kind === 'stream'
@@ -39,8 +46,10 @@ export function renderChipSpanHtml(chip, occ = 0) {
   'c-chip',
   `c-chip-${escHtml(chip.kind)}`,
   chip.compact ? 'c-chip-compact' : '',
+  chip.kind === 'person' && chip.hideAvatar && !chip.compact ? 'c-chip-no-av' : '',
   chip.done ? 'is-done' : '',
   chip.running ? 'is-running' : '',
+  chip.dirty ? 'is-sandbox-dirty' : '',
   chip.kind === 'dice' && chip.rolled ? 'is-rolled' : ''
  ]
   .filter(Boolean)
@@ -56,8 +65,16 @@ export function renderChipSpanHtml(chip, occ = 0) {
   chip.liveCountdown ? `data-live-countdown="${escHtml(chip.liveCountdown)}"` : '',
   chip.kind === 'countdown' && chip.spec ? `data-countdown-spec="${escHtml(chip.spec)}"` : '',
   chip.kind === 'status' && chip.statusKey ? `data-status="${escHtml(chip.statusKey)}"` : '',
+  (chip.kind === 'stopwatch' || chip.kind === 'pomodoro') && chip.id
+   ? `data-live-workflow-clock="${escHtml(chip.kind)}" data-widget-id="${escHtml(chip.id)}"`
+   : '',
   chip.kind === 'dice' && chip.id ? `data-widget-id="${escHtml(chip.id)}"` : '',
-  chip.kind === 'dice' && chip.spec ? `data-dice-spec="${escHtml(chip.spec)}"` : ''
+  chip.kind === 'dice' && chip.spec ? `data-dice-spec="${escHtml(chip.spec)}"` : '',
+  chip.isArkNumeric ? 'data-lp-ark-num="1"' : '',
+  chip.kind === 'slider' && chip.target
+   ? `data-lp-target="${escHtml(chip.target)}" data-lp-min="${chip.min ?? 0}" data-lp-max="${chip.max ?? 100}" data-lp-step="${chip.step ?? 1}" data-lp-val="${chip.value ?? 0}"`
+   : '',
+  chip.kind === 'chart' && chip.target ? `data-lp-chart="${escHtml(chip.target)}" data-lp-chart-type="${escHtml(chip.chartType || 'bar')}"` : ''
  ]
   .filter(Boolean)
   .join(' ');
@@ -70,7 +87,11 @@ export function renderChipSpanHtml(chip, occ = 0) {
         `<button type="button" class="c-poll-opt${chip.myVote === idx ? ' is-voted' : ''}" data-poll-opt="${idx}" aria-pressed="${chip.myVote === idx ? 'true' : 'false'}">${escHtml(opt)} <span class="c-poll-cnt">${chip.counts?.[idx] ?? 0}</span></button>`
       )
       .join('')}</span>`
-   : `<span class="c-chip-lbl">${escHtml(chip.display)}</span>`;
+   : chip.kind === 'slider'
+     ? `<span class="c-chip-lbl">${escHtml(chip.display)}</span><input class="n-lp-range" type="range" min="${chip.min ?? 0}" max="${chip.max ?? 100}" step="${chip.step ?? 1}" value="${chip.value ?? 0}" aria-label="${escHtml(chip.label || 'Justera värde')}" data-lp-slider="1">`
+     : chip.kind === 'chart'
+       ? `<span class="c-chip-lbl">${escHtml(chip.display)}</span><span class="n-lp-chart-canvas" data-lp-chart-canvas="1"></span>`
+       : `<span class="c-chip-lbl">${escHtml(chip.display)}</span>`;
 
  return `<span class="${cls}" contenteditable="false" tabindex="0" data-chip-kind="${escHtml(chip.kind)}" data-chip-raw="${escHtml(chip.raw)}" data-chip-plain="${escHtml(chip.plain)}" data-chip-occ="${Number(occ) || 0}"${extraAttrs ? ` ${extraAttrs}` : ''}>${iconHtml}${lblHtml}</span>`;
 }
@@ -90,7 +111,8 @@ export function renderRichConceptHtml(
   getRoomTimer = null,
   getRoomContext = null,
   widgetScope = '',
-  now = Date.now()
+  now = Date.now(),
+  preserveContextTokens = false
  } = {}
 ) {
  const str = String(rawText ?? '');
@@ -99,10 +121,9 @@ export function renderRichConceptHtml(
  let out = '';
  let lastIdx = 0;
  const occMap = new Map();
- const re = new RegExp(CHIP_TOKEN_RE.source, 'gi');
- for (const m of str.matchAll(re)) {
-  const full = m[0];
-  const idx = m.index ?? 0;
+ for (const tok of scanConceptTokens(str)) {
+  const full = tok.raw;
+  const idx = tok.start;
   if (idx > lastIdx) {
    out += applyInlineMarkdownHtml(escHtml(str.slice(lastIdx, idx)));
   }
@@ -115,7 +136,8 @@ export function renderRichConceptHtml(
    getRoomTimer,
    getRoomContext,
    widgetScope,
-   now
+   now,
+   preserveContextTokens
   });
   if (chip) {
    const occ = occMap.get(chip.raw) || 0;
@@ -125,7 +147,7 @@ export function renderRichConceptHtml(
    const fallback = full.startsWith('{{') && full.endsWith('}}') && typeof resolveToken === 'function' ? resolveToken(full) || full : full;
    out += applyInlineMarkdownHtml(escHtml(fallback));
   }
-  lastIdx = idx + full.length;
+  lastIdx = tok.end;
  }
  if (lastIdx < str.length) {
   out += applyInlineMarkdownHtml(escHtml(str.slice(lastIdx)));
@@ -157,7 +179,14 @@ export function createChipElement(item, displayText, rawToken, opts = {}) {
  if (displayText) chip.display = displayText;
 
  const span = document.createElement('span');
- span.className = ['c-chip', `c-chip-${chip.kind}`, chip.compact ? 'c-chip-compact' : '', chip.done ? 'is-done' : '', chip.running ? 'is-running' : '']
+ span.className = [
+  'c-chip',
+  `c-chip-${chip.kind}`,
+  chip.compact ? 'c-chip-compact' : '',
+  chip.kind === 'person' && chip.hideAvatar && !chip.compact ? 'c-chip-no-av' : '',
+  chip.done ? 'is-done' : '',
+  chip.running ? 'is-running' : ''
+ ]
   .filter(Boolean)
   .join(' ');
  span.setAttribute('contenteditable', 'false');
@@ -180,11 +209,13 @@ export function createChipElement(item, displayText, rawToken, opts = {}) {
  }
 
  if (chip.kind === 'person') {
-  const av = document.createElement('span');
-  av.className = 'c-chip-av';
-  av.setAttribute('aria-hidden', 'true');
-  av.textContent = initialsOf(item?.displayName || chip.plain || chip.display);
-  span.appendChild(av);
+  if (!chip.hideAvatar || chip.compact) {
+   const av = document.createElement('span');
+   av.className = 'c-chip-av';
+   av.setAttribute('aria-hidden', 'true');
+   av.textContent = initialsOf(item?.displayName || chip.plain || chip.display);
+   span.appendChild(av);
+  }
  } else if (chip.kind === 'stream') {
   const dot = document.createElement('span');
   dot.className = 'c-chip-dot';
@@ -285,7 +316,7 @@ export function convertBracketTokensToReadable(
  const str = String(rawText ?? '');
  if (!str) return '';
  const bracketRe =
-  /\[\[ref:(?:entra|konst|const|ark|stream):[^\]]+\]\](?:\.[A-Za-zÅÄÖåäö0-9_.-]+)?|\[\[link:[^:\]]+:[^\]]+\]\]|\[\[img:[^\]]+\]\]|\[\[(?:timer|status|poll|countdown|pick|progress|qr):[^\]]+\]\]|\[@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\]/gi;
+  /\[\[ref:(?:entra|konst|const|ark|stream|msg):[^\]]+\]\](?:\.[A-Za-zÅÄÖåäö0-9_.-]+)?|\[\[link:[^:\]]+:[^\]]+\]\]|\[\[img:[^\]]+\]\]|\[\[(?:timer|status|poll|countdown|pick|progress|qr):[^\]]+\]\]|\[@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*\]/gi;
  return str.replace(bracketRe, full => {
   const chip = classifyTokenToChip(full, {
    catalog,

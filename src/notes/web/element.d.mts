@@ -24,13 +24,21 @@ export declare class EmergensNotes extends ConceptToolElement {
         mode: string;
         items: any;
     } | null;
-    saveState: string;
-    docAccess: unknown;
+    /** @type {'saved' | 'dirty' | 'saving'} */
+    saveState: 'saved' | 'dirty' | 'saving';
+    /** @type {Record<string, unknown> | null} */
+    docAccess: Record<string, unknown> | null;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
         destroy: () => void;
         openPalette: (opts?: {}) => any;
+        openDocumentPicker: (dialogOpts?: {}) => {
+            close: () => void;
+            isClosed: () => boolean;
+            list: import("../../types/suite.mjs").MountedConceptDocumentListHandle;
+            backdrop: any;
+        } | null;
         adapter: {
             toolUrl(id: any, targetTool?: string): string;
             listDocs(): Promise<any>;
@@ -68,6 +76,71 @@ export declare class EmergensNotes extends ConceptToolElement {
             destroy: () => void;
             isOpen: () => boolean;
         };
+        facilitateBar: {
+            getState: () => import("../../types/core.mjs").FacilitateState | null;
+            setState: (next: any, source?: string) => import("../../types/core.mjs").FacilitateState | null;
+            getSummary: () => {
+                active: boolean;
+                locked: boolean;
+                icon: string;
+                label: string;
+                title: string;
+            };
+            isOpen: () => boolean;
+            open: () => boolean;
+            close: () => boolean;
+            toggle: () => boolean;
+            selectRecipe: (recipeId: any, opts?: {}) => import("../../types/core.mjs").FacilitateState | null;
+            startCustomTimer: (durationMs?: number) => import("../../types/core.mjs").FacilitateState | null;
+            toggleTimer: () => import("../../types/core.mjs").FacilitateState | null;
+            resetTimer: (durationMs?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            setPhase: (phaseIdOrIndex: any) => import("../../types/core.mjs").FacilitateState | null;
+            nextPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            prevPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            toggleVisibility: (key: any, forceVal?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            addRule: (ruleOrText: any) => any;
+            removeRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            toggleRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            tick: (extraContext?: {}, nowOverride?: undefined) => {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState;
+                triggeredRules: string[];
+                actions: (import("../../types/core.mjs").FacilitateAction & {
+                    ruleId: string;
+                })[];
+                skippedActions: {
+                    ruleId: string;
+                    action: import("../../core/facilitate.mjs").FacilitateAction;
+                    reason: string;
+                    capability: string;
+                }[];
+                blockedRules: {
+                    ruleId: string;
+                    reason: string;
+                    depth: number;
+                }[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                changed: boolean;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+            };
+            sync: () => void;
+            mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+            subscribe: (fn: any) => () => boolean;
+            destroy: () => void;
+        } | null;
     } | null;
     docBarEl: HTMLDivElement | null;
     timerInterval: number | null;
@@ -112,9 +185,493 @@ export declare class EmergensNotes extends ConceptToolElement {
     } | null;
     _detachQuickPicker: any;
     _detachReviewToolbar: (() => void) | null;
+    _livingProse: {
+        session: {
+            setValue: (targetOrToken: any, nextValue: any) => {
+                value?: undefined;
+                docId?: undefined;
+                sheetId?: undefined;
+                cellKey?: undefined;
+                baseValue?: undefined;
+                ok: boolean;
+                blocked: boolean;
+                error: string | undefined;
+            } | {
+                error?: undefined;
+                blocked?: undefined;
+                ok: boolean;
+                docId: any;
+                sheetId: any;
+                cellKey: string;
+                value: number;
+                baseValue: number;
+            };
+            reset: () => boolean;
+            hasOverrides: () => boolean;
+            getOverrides: () => {
+                docId: string;
+                docTitle: string;
+                sheetId: string;
+                cellKey: string;
+                value: number;
+                raw: string;
+                baseRaw: string;
+                baseValue: number;
+                label: string;
+            }[];
+            getOverride: (docId: any, sheetId: any, cellKeyArg: any) => {
+                docId: string;
+                docTitle: string;
+                sheetId: string;
+                cellKey: string;
+                value: number;
+                raw: string;
+                baseRaw: string;
+                baseValue: number;
+                label: string;
+            } | null;
+            getSandboxedArkDoc: (docId: any) => any;
+            getSandboxedDocsList: () => {
+                id: string;
+                state: any;
+                access: any;
+            }[];
+            resolveToken: (rawToken: any) => {
+                title?: undefined;
+                target?: undefined;
+                unit?: undefined;
+                label?: undefined;
+                docId?: undefined;
+                sheetId?: undefined;
+                cellKey?: undefined;
+                range?: undefined;
+                baseValue?: undefined;
+                kind: string;
+                ok: boolean;
+                blocked: boolean;
+                value: number;
+                display: string | undefined;
+                min: number;
+                max: number;
+                step: number;
+                dirty: boolean;
+                chartType?: undefined;
+                dataset?: undefined;
+                isArkNumeric?: undefined;
+            } | {
+                title?: undefined;
+                range?: undefined;
+                kind: string;
+                ok: boolean;
+                blocked: boolean;
+                docId: any;
+                sheetId: any;
+                cellKey: string | undefined;
+                target: string;
+                value: number | undefined;
+                baseValue: number | undefined;
+                dirty: boolean;
+                min: number;
+                max: number;
+                step: number;
+                unit: string;
+                label: string;
+                display: string;
+                chartType?: undefined;
+                dataset?: undefined;
+                isArkNumeric?: undefined;
+            } | {
+                target?: undefined;
+                unit?: undefined;
+                step?: undefined;
+                min?: undefined;
+                max?: undefined;
+                value?: undefined;
+                label?: undefined;
+                docId?: undefined;
+                sheetId?: undefined;
+                cellKey?: undefined;
+                range?: undefined;
+                baseValue?: undefined;
+                kind: string;
+                ok: boolean;
+                blocked: boolean;
+                chartType: string;
+                title: string;
+                dataset: {
+                    labels: never[];
+                    series: never[];
+                    min: number;
+                    max: number;
+                    sumFirst: number;
+                    isEmpty: boolean;
+                };
+                display: string | undefined;
+                dirty?: undefined;
+                isArkNumeric?: undefined;
+            } | {
+                target?: undefined;
+                unit?: undefined;
+                step?: undefined;
+                min?: undefined;
+                max?: undefined;
+                value?: undefined;
+                label?: undefined;
+                cellKey?: undefined;
+                baseValue?: undefined;
+                kind: string;
+                ok: boolean;
+                blocked: boolean;
+                docId: any;
+                sheetId: any;
+                range: string | undefined;
+                chartType: string;
+                title: string;
+                dataset: Record<string, any>;
+                display: string;
+                dirty?: undefined;
+                isArkNumeric?: undefined;
+            } | {
+                title?: undefined;
+                target?: undefined;
+                unit?: undefined;
+                step?: undefined;
+                min?: undefined;
+                max?: undefined;
+                label?: undefined;
+                docId?: undefined;
+                sheetId?: undefined;
+                cellKey?: undefined;
+                range?: undefined;
+                baseValue?: undefined;
+                chartType?: undefined;
+                dataset?: undefined;
+                kind: string;
+                ok: boolean;
+                blocked: boolean;
+                value: any;
+                display: string;
+                dirty: boolean;
+                isArkNumeric: boolean;
+            } | null;
+            buildProposals: ({ title, author }?: {
+                author?: null | undefined;
+                title?: string | undefined;
+            }) => {
+                arkDocId: any;
+                docTitle: string;
+                diff: {
+                    ok: boolean;
+                    proposedDoc: Record<string, any>;
+                    changedInputs: {
+                        sheetId: any;
+                        sheetName: string;
+                        key: string;
+                        label: any;
+                        beforeRaw: string;
+                        afterRaw: string;
+                    }[];
+                    impactedOutputs: {
+                        sheetId: any;
+                        sheetName: string;
+                        key: string;
+                        label: any;
+                        baseDisplay: string;
+                        proposedDisplay: string;
+                        delta: number;
+                        pct: number | null;
+                        direction: string;
+                        isKpi: boolean;
+                    }[];
+                    assertions: {
+                        total: number;
+                        beforeFailed: number;
+                        afterFailed: number;
+                        newlyBroken: any[];
+                        newlyFixed: any[];
+                    };
+                    headline: string;
+                };
+                op: {
+                    type: string;
+                    id: string;
+                    title: string;
+                    summary: string;
+                    source: string;
+                    author: {
+                        id: string;
+                        name: string;
+                    };
+                    ops: {
+                        type: string;
+                        sheetId: any;
+                        changes: any;
+                    }[];
+                };
+            }[];
+            sendProposals: (opts?: {}) => Promise<{
+                ok: boolean;
+                sent: never[];
+                error: string;
+            } | {
+                error?: undefined;
+                ok: boolean;
+                sent: {
+                    arkDocId: any;
+                    docTitle: string;
+                    diff: {
+                        ok: boolean;
+                        proposedDoc: Record<string, any>;
+                        changedInputs: {
+                            sheetId: any;
+                            sheetName: string;
+                            key: string;
+                            label: any;
+                            beforeRaw: string;
+                            afterRaw: string;
+                        }[];
+                        impactedOutputs: {
+                            sheetId: any;
+                            sheetName: string;
+                            key: string;
+                            label: any;
+                            baseDisplay: string;
+                            proposedDisplay: string;
+                            delta: number;
+                            pct: number | null;
+                            direction: string;
+                            isKpi: boolean;
+                        }[];
+                        assertions: {
+                            total: number;
+                            beforeFailed: number;
+                            afterFailed: number;
+                            newlyBroken: any[];
+                            newlyFixed: any[];
+                        };
+                        headline: string;
+                    };
+                    op: {
+                        type: string;
+                        id: string;
+                        title: string;
+                        summary: string;
+                        source: string;
+                        author: {
+                            id: string;
+                            name: string;
+                        };
+                        ops: {
+                            type: string;
+                            sheetId: any;
+                            changes: any;
+                        }[];
+                    };
+                }[];
+            }>;
+            getSnapshot: () => {
+                active: boolean;
+                count: number;
+                headline: string;
+                overrides: {
+                    docId: string;
+                    docTitle: string;
+                    sheetId: string;
+                    cellKey: string;
+                    value: number;
+                    raw: string;
+                    baseRaw: string;
+                    baseValue: number;
+                    label: string;
+                }[];
+            };
+        };
+        resolveTokenForRender: (raw: any) => {
+            title?: undefined;
+            target?: undefined;
+            unit?: undefined;
+            label?: undefined;
+            docId?: undefined;
+            sheetId?: undefined;
+            cellKey?: undefined;
+            range?: undefined;
+            baseValue?: undefined;
+            kind: string;
+            ok: boolean;
+            blocked: boolean;
+            value: number;
+            display: string | undefined;
+            min: number;
+            max: number;
+            step: number;
+            dirty: boolean;
+            chartType?: undefined;
+            dataset?: undefined;
+            isArkNumeric?: undefined;
+        } | {
+            title?: undefined;
+            range?: undefined;
+            kind: string;
+            ok: boolean;
+            blocked: boolean;
+            docId: any;
+            sheetId: any;
+            cellKey: string | undefined;
+            target: string;
+            value: number | undefined;
+            baseValue: number | undefined;
+            dirty: boolean;
+            min: number;
+            max: number;
+            step: number;
+            unit: string;
+            label: string;
+            display: string;
+            chartType?: undefined;
+            dataset?: undefined;
+            isArkNumeric?: undefined;
+        } | {
+            target?: undefined;
+            unit?: undefined;
+            step?: undefined;
+            min?: undefined;
+            max?: undefined;
+            value?: undefined;
+            label?: undefined;
+            docId?: undefined;
+            sheetId?: undefined;
+            cellKey?: undefined;
+            range?: undefined;
+            baseValue?: undefined;
+            kind: string;
+            ok: boolean;
+            blocked: boolean;
+            chartType: string;
+            title: string;
+            dataset: {
+                labels: never[];
+                series: never[];
+                min: number;
+                max: number;
+                sumFirst: number;
+                isEmpty: boolean;
+            };
+            display: string | undefined;
+            dirty?: undefined;
+            isArkNumeric?: undefined;
+        } | {
+            target?: undefined;
+            unit?: undefined;
+            step?: undefined;
+            min?: undefined;
+            max?: undefined;
+            value?: undefined;
+            label?: undefined;
+            cellKey?: undefined;
+            baseValue?: undefined;
+            kind: string;
+            ok: boolean;
+            blocked: boolean;
+            docId: any;
+            sheetId: any;
+            range: string | undefined;
+            chartType: string;
+            title: string;
+            dataset: Record<string, any>;
+            display: string;
+            dirty?: undefined;
+            isArkNumeric?: undefined;
+        } | {
+            title?: undefined;
+            target?: undefined;
+            unit?: undefined;
+            step?: undefined;
+            min?: undefined;
+            max?: undefined;
+            label?: undefined;
+            docId?: undefined;
+            sheetId?: undefined;
+            cellKey?: undefined;
+            range?: undefined;
+            baseValue?: undefined;
+            chartType?: undefined;
+            dataset?: undefined;
+            kind: string;
+            ok: boolean;
+            blocked: boolean;
+            value: any;
+            display: string;
+            dirty: boolean;
+            isArkNumeric: boolean;
+        } | null;
+        syncDom: (rootNode: any) => void;
+        syncChartsInRoot: (rootNode?: any) => void;
+        syncSandboxBar: (rootNode?: any) => void;
+        sendProposals: (optsArg: any) => Promise<{
+            ok: boolean;
+            sent: never[];
+            error: string;
+        } | {
+            error?: undefined;
+            ok: boolean;
+            sent: {
+                arkDocId: any;
+                docTitle: string;
+                diff: {
+                    ok: boolean;
+                    proposedDoc: Record<string, any>;
+                    changedInputs: {
+                        sheetId: any;
+                        sheetName: string;
+                        key: string;
+                        label: any;
+                        beforeRaw: string;
+                        afterRaw: string;
+                    }[];
+                    impactedOutputs: {
+                        sheetId: any;
+                        sheetName: string;
+                        key: string;
+                        label: any;
+                        baseDisplay: string;
+                        proposedDisplay: string;
+                        delta: number;
+                        pct: number | null;
+                        direction: string;
+                        isKpi: boolean;
+                    }[];
+                    assertions: {
+                        total: number;
+                        beforeFailed: number;
+                        afterFailed: number;
+                        newlyBroken: any[];
+                        newlyFixed: any[];
+                    };
+                    headline: string;
+                };
+                op: {
+                    type: string;
+                    id: string;
+                    title: string;
+                    summary: string;
+                    source: string;
+                    author: {
+                        id: string;
+                        name: string;
+                    };
+                    ops: {
+                        type: string;
+                        sheetId: any;
+                        changes: any;
+                    }[];
+                };
+            }[];
+        }>;
+    };
     quickImages: any[];
     _lastCopyRecord: any;
     _liveUpdatedBlockIds: Set<any>;
+    _embedSurfaceHandles: any[];
     _livePulseTimer: any;
     _lastAutoConverted: any;
     _suppressedAutoListBlocks: Set<any>;
@@ -151,7 +708,7 @@ export declare class EmergensNotes extends ConceptToolElement {
     } | undefined;
     constructor();
     static get observedAttributes(): string[];
-    get server(): any;
+    get server(): string;
     get apiBase(): string;
     get roomId(): string;
     get isAdmin(): boolean;
@@ -221,13 +778,29 @@ export declare class EmergensNotes extends ConceptToolElement {
     getWidgetStateValue(id: any): any;
     getRoomTimerValue(id: any): any;
     getRoomContextValue(): {
-        doc: any;
-        actorId: any;
-        actor: any;
-        onlineCount: number;
-        onlineParticipants: any[];
-        participants: any[];
-        roomUrl: string;
+        actorId?: string;
+        trackDocCycle?: boolean;
+        graph?: unknown;
+        directory?: unknown;
+        labelRegistry?: unknown;
+        now?: string | number;
+        scopeId?: string;
+        workspace?: unknown;
+        attendanceStore?: unknown;
+        entraPeople?: unknown;
+        onlineCount?: number;
+        doc: (Record<string, unknown> & {
+            id?: string;
+            liveWidgets?: Record<string, unknown>;
+            audienceView?: boolean;
+        }) | null;
+        viewerPrincipalId: string;
+        audienceView: boolean;
+        embedDepth: number;
+        maxEmbedDepth: number;
+        visitedIds: Set<string>;
+        resolveGoal: (dsl: any, parsed?: null) => Record<string, unknown>;
+        resolveView: (dsl: any, nextCtx?: {}) => Record<string, unknown>;
     };
     updateOnlineChips(): void;
     handleWidgetAction(act: any): any;
@@ -241,6 +814,7 @@ export declare class EmergensNotes extends ConceptToolElement {
     unlinkLiveBlock(pageId: any, blockId: any): boolean;
     refreshDataSource(pageId: any, block: any): Promise<void>;
     updateSaveUi(): void;
+    syncHistoryButtons(): void;
     saveNow(): Promise<boolean>;
     emitSourceUpdated(): void;
     createQuickNewPage(): void;
@@ -255,7 +829,7 @@ export declare class EmergensNotes extends ConceptToolElement {
     patchBlockDomNode(blkEl: any, pageId: any, blk: any, editable: any, focused: any, escSel: any): void;
     undo(): Promise<boolean>;
     redo(): Promise<boolean>;
-    sendOp(op: any, opts: any): void;
+    sendOp(op: any, opts: any): boolean;
     showToast(msg: any): void;
     emitTransfer(targetTool: any, payloadItems: any, mode?: string): void;
     openNotesQrModal(): void;
@@ -265,6 +839,7 @@ export declare class EmergensNotes extends ConceptToolElement {
     }): void;
     updateTimerChip(): void;
     renderBlock(pageId: any, b: any, editable: any): string;
+    mountEmbeddedBlocks(): void;
     render(): void;
     bindEvents(): void;
     renderBulkBar(): void;

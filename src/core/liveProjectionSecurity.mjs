@@ -30,6 +30,9 @@ export function resolveBoardEntityVisibility(entity, boardDoc, principalCtx = nu
   if (!isAdmin && !isMember) return {allowed: false, denyMode: 'invisible', labelHint: null};
  }
 
+ if (entity.visibility === 'private' && (!principalId || principalId !== entity.authorId)) {
+  return {allowed: false, denyMode: 'invisible', labelHint: 'Privat'};
+ }
  if (entity.hidden || entity.masked) {
   if (!principalId || principalId !== entity.authorId) {
    return {

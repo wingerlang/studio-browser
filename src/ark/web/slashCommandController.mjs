@@ -18,6 +18,7 @@ export function executeSlashCommand(host, commandOrId, arg = '') {
  renderAutocompletePopup(host, null);
  host.editingKey = null;
  host.editingDraft = '';
+ host.clearFxDirtyState?.();
 
  if (!compiled?.ok) {
   if (compiled?.error) host.showToast(compiled.error);
@@ -69,6 +70,7 @@ export function executeSlashCommand(host, commandOrId, arg = '') {
  else if (ui === 'send-notes') void host.sendSelectionTo('notes');
  else if (ui === 'create-table') host.createTableFromSelection(compiled.uiPayload?.name || '');
  else if (ui === 'create-chart') host.createChartFromSelection(compiled.uiPayload?.title || '');
+ else if (ui === 'toggle-timeline') host.toggleTimelinePopup?.();
  else if (ui === 'detect-pattern')
   host.applyDetectedPattern({
    count: compiled.uiPayload?.count || 5,
@@ -109,7 +111,11 @@ export function executeSlashCommand(host, commandOrId, arg = '') {
    host.render();
   }
  } else if (ui === 'organize-selection') host.runSemanticOrganize(compiled.uiPayload?.mode || 'auto');
- else if (ui === 'focus-edit' || ui === 'insert-formula') {
+ else if (ui === 'open-demo-gallery') {
+  if (compiled.uiPayload?.demoId) host.launchDemoSandbox?.(compiled.uiPayload.demoId);
+  else host.openDemoGallery?.();
+  return true;
+ } else if (ui === 'focus-edit' || ui === 'insert-formula') {
   host.startInlineEdit(activeKey, compiled.insertText || '');
   return true;
  }
@@ -139,6 +145,7 @@ export function acceptAutocompleteItem(host, inputEl, idx = null, {key = 'Tab'} 
   const finalInsert = `${rawInsert}${suffix}`;
   inputEl.value = `${before}${finalInsert}${after}`;
   if (isCell) host.editingDraft = inputEl.value;
+  else host.syncFxDirtyFromInput?.(inputEl.value);
   host.acState = null;
   host._pointingRef = null;
   renderAutocompletePopup(host, null);
@@ -154,10 +161,11 @@ export function acceptAutocompleteItem(host, inputEl, idx = null, {key = 'Tab'} 
  }
 
  if (host.acState.mode === 'slash') {
-  const argCommands = new Set(['fill', 'sample', 'konstant', 'skicka', 'frys', 'scenario']);
+  const argCommands = new Set(['fill', 'sample', 'konstant', 'skicka', 'frys', 'scenario', 'demo']);
   if (argCommands.has(item.id) && !host.acState.arg && (key === 'Tab' || item.id === 'fill' || item.id === 'sample')) {
    inputEl.value = `${item.trigger} `;
    if (isCell) host.editingDraft = inputEl.value;
+   else host.syncFxDirtyFromInput?.(inputEl.value);
    host.acState = null;
    host._pointingRef = null;
    renderAutocompletePopup(host, null);
@@ -174,6 +182,7 @@ export function acceptAutocompleteItem(host, inputEl, idx = null, {key = 'Tab'} 
   const nextText = String(item.insertText ?? item.syntax ?? '');
   inputEl.value = nextText;
   if (isCell) host.editingDraft = inputEl.value;
+  else host.syncFxDirtyFromInput?.(inputEl.value);
   host.acState = null;
   host._pointingRef = null;
   renderAutocompletePopup(host, null);
@@ -191,6 +200,7 @@ export function acceptAutocompleteItem(host, inputEl, idx = null, {key = 'Tab'} 
  inputEl.value = `${before}${insertion}${after}`;
  const caret = before.length + item.insertText.length;
  if (isCell) host.editingDraft = inputEl.value;
+ else host.syncFxDirtyFromInput?.(inputEl.value);
  host.acState = null;
  host._pointingRef = null;
  renderAutocompletePopup(host, null);

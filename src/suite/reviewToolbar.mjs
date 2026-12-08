@@ -1,6 +1,18 @@
 // Floating text-selection review toolbar ("Kommentera" & "Föreslå rättning")
 // Works across Shadow DOM ranges, contentEditable blocks, and <input>/<textarea> selections.
 
+import {openContextMenu} from './contextMenu.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {
+ getDeepActiveElement,
+ handleTopSuiteOverlayEscape,
+ hasOpenSuiteOverlay,
+ isTopSuiteOverlay,
+ pushSuiteOverlay,
+ registerSelectionReviewMenuProvider,
+ removeSuiteOverlay
+} from './toolElementBase.mjs';
+
 function el(tag, className, text) {
  const node = document.createElement(tag);
  if (className) node.className = className;
@@ -8,9 +20,15 @@ function el(tag, className, text) {
  return node;
 }
 
+function readValidClientRects(range) {
+ const list = typeof range?.getClientRects === 'function' ? [...range.getClientRects()] : [];
+ return list.filter(r => r && (r.width > 0 || r.height > 0));
+}
+
 function getSelectionRange(rootEl) {
  const shadowSel = typeof rootEl?.getSelection === 'function' ? rootEl.getSelection() : null;
- const docSel = typeof document?.getSelection === 'function' ? document.getSelection() : null;
+ const docObj = rootEl.ownerDocument || globalThis.document;
+ const docSel = typeof docObj?.getSelection === 'function' ? docObj.getSelection() : null;
  const sel = shadowSel && !shadowSel.isCollapsed ? shadowSel : docSel;
  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
  const range = sel.getRangeAt(0);
@@ -21,13 +39,20 @@ function getSelectionRange(rootEl) {
  if (commonEl.closest?.('[data-rev-skip], .c-rev-bar, .c-rev-pop')) return null;
  const text = String(sel.toString() || '').trim();
  if (text.length < 2) return null;
- const rect = range.getBoundingClientRect?.();
- return {kind: 'dom', range, text, anchorEl: commonEl, rect};
+ const clientRects = readValidClientRects(range);
+ const rawBound = range.getBoundingClientRect?.();
+ const elBound = commonEl.getBoundingClientRect?.();
+ const bound = rawBound && (rawBound.width > 0 || rawBound.height > 0) ? rawBound : elBound;
+ const firstRect = clientRects[0] || bound;
+ const lastRect = clientRects[clientRects.length - 1] || bound;
+ const preferBelow = Boolean(commonEl.closest?.('.deck-free-block'));
+ return {kind: 'dom', range, text, anchorEl: commonEl, rect: bound, firstRect, lastRect, preferBelow};
 }
 
 function getInputSelection(rootEl) {
- const active = rootEl?.activeElement || document.activeElement;
- if (!active || !(active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return null;
+ const rawActive = getDeepActiveElement(rootEl || document);
+ if (!rawActive || !(rawActive.tagName === 'TEXTAREA' || rawActive.tagName === 'INPUT')) return null;
+ const active = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (rawActive);
  if (!rootEl.contains(active)) return null;
  if (active.closest?.('[data-rev-skip], .c-rev-bar, .c-rev-pop')) return null;
  const type = (active.type || 'text').toLowerCase();
@@ -107,38 +132,132 @@ function renderDiffPreviewInto(container, before, after) {
  }
 }
 
-function clampPosition(left, top, width, height) {
- const vw = globalThis.innerWidth || 1200;
- const vh = globalThis.innerHeight || 800;
+function clampPosition(left, top, width, height, viewportWidth = globalThis.innerWidth || 1200, viewportHeight = globalThis.innerHeight || 800) {
  return {
-  left: Math.round(Math.max(10, Math.min(vw - width - 10, left))),
-  top: Math.round(Math.max(10, Math.min(vh - height - 10, top)))
+  left: Math.round(Math.max(10, Math.min(viewportWidth - width - 10, left))),
+  top: Math.round(Math.max(10, Math.min(viewportHeight - height - 10, top)))
  };
+}
+
+/**
+ * Beräknar säker placering för textmarkeringsmenyn ovanför eller nedanför markeringen utan att täcka ordet.
+ * @param {{
+ *   firstRect?: { left?: number, top?: number, bottom?: number, width?: number, height?: number } | null,
+ *   lastRect?: { left?: number, top?: number, bottom?: number, width?: number, height?: number } | null,
+ *   barWidth?: number,
+ *   barHeight?: number,
+ *   viewportWidth?: number,
+ *   viewportHeight?: number,
+ *   preferBelow?: boolean,
+ *   gap?: number
+ * }} [options]
+ */
+export function computeReviewBarPosition({
+ firstRect,
+ lastRect = firstRect,
+ barWidth = 280,
+ barHeight = 36,
+ viewportWidth = 1200,
+ viewportHeight = 800,
+ preferBelow = false,
+ gap = 14
+} = {}) {
+ const f = firstRect || {left: 200, top: 140, bottom: 164, width: 80, height: 24};
+ const l = lastRect || f;
+ const fTop = Number.isFinite(Number(f.top)) ? Number(f.top) : 140;
+ const fBottom = Number.isFinite(Number(f.bottom)) ? Number(f.bottom) : fTop + (Number(f.height) || 24);
+ const lBottom = Number.isFinite(Number(l.bottom)) ? Number(l.bottom) : fBottom;
+ const anchorCenterX = (Number(f.left) || 0) + (Number(f.width) || 0) / 2;
+ const preferredLeft = anchorCenterX > 0 ? anchorCenterX - barWidth / 2 : Number(f.left) || 200;
+
+ const aboveTop = fTop - barHeight - gap;
+ const belowTop = lBottom + gap;
+ const fitsAbove = aboveTop >= 12;
+ const fitsBelow = belowTop + barHeight <= viewportHeight - 10;
+
+ let chosenTop;
+ if (preferBelow) {
+  chosenTop = fitsBelow ? belowTop : fitsAbove ? aboveTop : belowTop;
+ } else if (fitsAbove) {
+  chosenTop = aboveTop;
+ } else if (fitsBelow) {
+  chosenTop = belowTop;
+ } else {
+  const spaceAbove = fTop;
+  const spaceBelow = viewportHeight - lBottom;
+  chosenTop = spaceBelow >= spaceAbove ? belowTop : aboveTop;
+ }
+
+ return clampPosition(preferredLeft, chosenTop, barWidth, barHeight, viewportWidth, viewportHeight);
 }
 
 /**
  * Attaches a selection-triggered review bar ("Kommentera" / "Föreslå rättning")
  * inside a tool shadow root (or DOM container).
+ * @param {HTMLElement | ShadowRoot | null} rootEl
+ * @param {{
+ *  tool?: string,
+ *  hostEl?: HTMLElement | null,
+ *  getRoomId?: () => string,
+ *  trigger?: 'contextmenu' | 'selection',
+ *  getTargetForSelection?: ((sel: { kind: string, text: string, anchorEl: HTMLElement, rect?: DOMRect, range?: Range, inputEl?: HTMLInputElement | HTMLTextAreaElement, start?: number, end?: number }) => Record<string, unknown> | null) | null,
+ *  onSubmit?: ((payload: Record<string, unknown>) => unknown) | null
+ * }} [opts]
  */
 export function attachSelectionReviewToolbar(
  rootEl,
- {tool = 'notes', hostEl = null, getRoomId = () => '', getTargetForSelection = null, onSubmit = null} = {}
+ {tool = 'notes', hostEl = null, getRoomId = () => '', trigger = 'contextmenu', getTargetForSelection = null, onSubmit = null} = {}
 ) {
  if (!rootEl || typeof rootEl.addEventListener !== 'function') return () => {};
  const mountTarget = rootEl.nodeType === 11 ? rootEl : rootEl;
  let bar = null;
  let pop = null;
+ let activeSubmit = null;
  let currentCapture = null;
  let debounceTimer = null;
+ let globalListenersAttached = false;
+ const doc = rootEl.ownerDocument || globalThis.document;
+
+ const isOverlayPath = e => {
+  const path = typeof e?.composedPath === 'function' ? e.composedPath() : [e?.target];
+  return path.some(
+   node =>
+    node === bar ||
+    node === pop ||
+    node?.classList?.contains?.('c-rev-bar') ||
+    node?.classList?.contains?.('c-rev-pop') ||
+    Boolean(node?.closest?.('.c-rev-bar, .c-rev-pop'))
+  );
+ };
+
+ const syncGlobalListeners = () => {
+  const need = Boolean(bar || pop);
+  if (need && !globalListenersAttached) {
+   globalThis.addEventListener?.('pointerdown', onGlobalPointerDown, true);
+   globalThis.addEventListener?.('keydown', onGlobalKeyDown, true);
+   doc?.addEventListener?.('selectionchange', onSelectionChange);
+   globalListenersAttached = true;
+  } else if (!need && globalListenersAttached) {
+   globalThis.removeEventListener?.('pointerdown', onGlobalPointerDown, true);
+   globalThis.removeEventListener?.('keydown', onGlobalKeyDown, true);
+   doc?.removeEventListener?.('selectionchange', onSelectionChange);
+   globalListenersAttached = false;
+  }
+ };
 
  const closePop = () => {
+  if (pop) removeSuiteOverlay(pop);
   pop?.remove();
   pop = null;
+  activeSubmit = null;
+  syncGlobalListeners();
  };
 
  const closeBar = () => {
+  if (bar) removeSuiteOverlay(bar);
   bar?.remove();
   bar = null;
+  syncGlobalListeners();
  };
 
  const closeAll = () => {
@@ -248,7 +367,7 @@ export function attachSelectionReviewToolbar(
     authorId: target.authorId || null,
     notifyAuthor: Boolean(notifyChk?.checked)
    };
-   const dispatcher = hostEl || rootEl.host || rootEl;
+   const dispatcher = hostEl || ('host' in rootEl ? rootEl.host : null) || rootEl;
    dispatcher.dispatchEvent(new CustomEvent('concept-review-submit', {bubbles: true, composed: true, detail: payload}));
    onSubmit?.(payload);
    closeAll();
@@ -256,22 +375,43 @@ export function attachSelectionReviewToolbar(
   actions.append(cancelBtn, submitBtn);
 
   card.append(head, meta, quote, body, actions);
-  const rect = sel.rect || {left: 240, bottom: 180};
-  const pos = clampPosition(rect.left, (rect.bottom || rect.top || 160) + 8, 340, 290);
+  syncOverlayThemeMode(card, hostEl || rootEl);
+  const firstRect = sel.firstRect || sel.rect || {left: 240, top: 140, bottom: 180, width: 80};
+  const lastRect = sel.lastRect || sel.rect || firstRect;
+  const vw = globalThis.innerWidth || 1200;
+  const vh = globalThis.innerHeight || 800;
+  const popW = 340;
+  const popH = 310;
+  const belowTop = (lastRect.bottom || lastRect.top || 160) + 14;
+  const aboveTop = (firstRect.top || 160) - popH - 14;
+  const chosenTop = belowTop + popH <= vh - 10 || aboveTop < 12 ? belowTop : aboveTop;
+  const pos = clampPosition(firstRect.left || 240, chosenTop, popW, popH, vw, vh);
   card.style.left = `${pos.left}px`;
   card.style.top = `${pos.top}px`;
+  const triggerSubmit = () => submitBtn.click();
+  activeSubmit = triggerSubmit;
   card.addEventListener('pointerdown', e => e.stopPropagation());
   card.addEventListener('keydown', e => {
-   e.stopPropagation();
    if (e.key === 'Escape') {
-    e.preventDefault();
-    closeAll();
+    if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(card)) return;
+    handleTopSuiteOverlayEscape(e, card, closeAll);
+    return;
    }
-   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') submitBtn.click();
+   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(card)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation?.();
+    triggerSubmit();
+    return;
+   }
+   e.stopPropagation();
   });
 
   mountTarget.appendChild(card);
   pop = card;
+  pushSuiteOverlay({el: card, kind: 'review-pop', close: closeAll, onCtrlEnter: triggerSubmit});
+  syncGlobalListeners();
   setTimeout(() => (mode === 'suggestion' ? suggestInput : commentInput)?.focus(), 10);
  };
 
@@ -324,12 +464,38 @@ export function attachSelectionReviewToolbar(
    barEl.append(el('span', 'c-rev-author', target.authorName));
   }
 
-  const r = sel.rect || {left: 200, top: 140, width: 80};
-  const pos = clampPosition(r.left, (r.top || 120) - 38, 290, 34);
+  syncOverlayThemeMode(barEl, hostEl || rootEl);
+  barEl.style.visibility = 'hidden';
+  mountTarget.appendChild(barEl);
+  const measured = barEl.getBoundingClientRect?.();
+  const barW = measured?.width > 20 ? measured.width : 280;
+  const barH = measured?.height > 12 ? measured.height : 36;
+  const pos = computeReviewBarPosition({
+   firstRect: sel.firstRect || sel.rect || {left: 200, top: 140, bottom: 164, width: 80},
+   lastRect: sel.lastRect || sel.rect || {left: 200, top: 140, bottom: 164, width: 80},
+   barWidth: barW,
+   barHeight: barH,
+   viewportWidth: globalThis.innerWidth || 1200,
+   viewportHeight: globalThis.innerHeight || 800,
+   preferBelow: Boolean(sel.preferBelow),
+   gap: 14
+  });
   barEl.style.left = `${pos.left}px`;
   barEl.style.top = `${pos.top}px`;
-  mountTarget.appendChild(barEl);
+  barEl.style.visibility = '';
   bar = barEl;
+  pushSuiteOverlay({el: barEl, kind: 'review-bar', close: closeBar});
+  syncGlobalListeners();
+ };
+
+ const syncBarSelection = () => {
+  if (!bar || pop) return;
+  if (bar.isConnected === false) {
+   closeBar();
+   return;
+  }
+  const sel = getInputSelection(rootEl) || getSelectionRange(rootEl);
+  if (!sel) closeBar();
  };
 
  const scheduleCheck = () => {
@@ -337,37 +503,139 @@ export function attachSelectionReviewToolbar(
   debounceTimer = setTimeout(showToolbarForSelection, 40);
  };
 
+ const onSelectionChange = () => syncBarSelection();
+
+ const onGlobalPointerDown = e => {
+  if (!bar && !pop) return;
+  if ((pop && pop.isConnected === false) || (bar && bar.isConnected === false && !pop)) {
+   closeAll();
+   return;
+  }
+  if (isOverlayPath(e)) return;
+  if (pop) closeAll();
+  else closeBar();
+ };
+
+ const onGlobalKeyDown = e => {
+  if (!bar && !pop) return;
+  const activeOverlay = pop || bar;
+  if (activeOverlay?.isConnected === false) {
+   closeAll();
+   return;
+  }
+  if (e.key === 'Escape') {
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(activeOverlay)) return;
+   handleTopSuiteOverlayEscape(e, activeOverlay, closeAll);
+   return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && pop && activeSubmit) {
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(pop)) return;
+   e.preventDefault();
+   e.stopPropagation();
+   e.stopImmediatePropagation?.();
+   activeSubmit();
+  }
+ };
+
  const onPointerDown = e => {
-  if (e.target?.closest?.('.c-rev-bar, .c-rev-pop')) return;
+  if (isOverlayPath(e)) return;
   closeBar();
-  if (pop && !pop.contains(e.target)) closePop();
+  if (pop && !pop.contains(e.target)) closeAll();
  };
  const onMouseUp = () => scheduleCheck();
+ const onInput = () => syncBarSelection();
  const onKeyUp = e => {
   if (e.shiftKey || e.key === 'a' || e.key === 'A') scheduleCheck();
+  else syncBarSelection();
  };
 
  const onKeyDown = e => {
   if (e.key === 'Escape' && (bar || pop)) {
+   const activeOverlay = pop || bar;
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(activeOverlay)) return;
+   handleTopSuiteOverlayEscape(e, activeOverlay, closeAll);
+   return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && pop && activeSubmit) {
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(pop)) return;
    e.preventDefault();
    e.stopPropagation();
-   closeAll();
+   e.stopImmediatePropagation?.();
+   activeSubmit();
   }
  };
 
+ const captureCurrentReviewTarget = () => {
+  const sel = getInputSelection(rootEl) || getSelectionRange(rootEl);
+  if (!sel) return null;
+  const target = typeof getTargetForSelection === 'function' ? getTargetForSelection(sel) : null;
+  if (!target) return null;
+  return {sel, target};
+ };
+
+ const buildMenuItemsForSelection = () => {
+  const cap = captureCurrentReviewTarget();
+  if (!cap) return [];
+  const suffix = cap.target?.authorName ? ` (${cap.target.authorName})` : '';
+  return [
+   {
+    id: 'review-comment',
+    label: '💬 Kommentera markerad text',
+    onSelect: () => {
+     currentCapture = cap;
+     openReviewModal('comment');
+    }
+   },
+   {
+    id: 'review-suggest',
+    label: `✎ Föreslå rättning${suffix}`,
+    onSelect: () => {
+     currentCapture = cap;
+     openReviewModal('suggestion');
+    }
+   }
+  ];
+ };
+
+ const onContextMenu = e => {
+  if (e?.defaultPrevented || pop) return;
+  const menuItems = buildMenuItemsForSelection();
+  if (!menuItems.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openContextMenu(rootEl, {
+   x: e.clientX,
+   y: e.clientY,
+   title: 'Markerad text',
+   items: menuItems
+  });
+ };
+
+ registerSelectionReviewMenuProvider(rootEl, buildMenuItemsForSelection);
+
  rootEl.addEventListener('pointerdown', onPointerDown);
- rootEl.addEventListener('mouseup', onMouseUp);
- rootEl.addEventListener('keyup', onKeyUp);
+ rootEl.addEventListener('contextmenu', onContextMenu);
  rootEl.addEventListener('keydown', onKeyDown, true);
- rootEl.addEventListener('select', onMouseUp, true);
+ if (trigger === 'selection') {
+  rootEl.addEventListener('mouseup', onMouseUp);
+  rootEl.addEventListener('input', onInput);
+  rootEl.addEventListener('keyup', onKeyUp);
+  rootEl.addEventListener('select', onMouseUp, true);
+ }
 
  return () => {
   clearTimeout(debounceTimer);
   closeAll();
+  syncGlobalListeners();
+  registerSelectionReviewMenuProvider(rootEl, null);
   rootEl.removeEventListener('pointerdown', onPointerDown);
-  rootEl.removeEventListener('mouseup', onMouseUp);
-  rootEl.removeEventListener('keyup', onKeyUp);
+  rootEl.removeEventListener('contextmenu', onContextMenu);
   rootEl.removeEventListener('keydown', onKeyDown, true);
-  rootEl.removeEventListener('select', onMouseUp, true);
+  if (trigger === 'selection') {
+   rootEl.removeEventListener('mouseup', onMouseUp);
+   rootEl.removeEventListener('input', onInput);
+   rootEl.removeEventListener('keyup', onKeyUp);
+   rootEl.removeEventListener('select', onMouseUp, true);
+  }
  };
 }

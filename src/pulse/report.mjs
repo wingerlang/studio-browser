@@ -1,7 +1,7 @@
 // Rapportgenerator för Live-puls (ordmoln, staplar och skalsnitt).
 
 import {escHtml} from '../core/sanitize.mjs';
-import {computeChoiceStats, computeScaleStats, computeWordFrequencies} from './model.mjs';
+import {computeChoiceStats, computePulseCheckinSummary, computeScaleStats, computeWordFrequencies} from './model.mjs';
 
 const esc = escHtml;
 
@@ -17,10 +17,17 @@ export function buildPulseReport(state) {
   } else if (q.kind === 'choice') {
    const stats = computeChoiceStats(q, state.responses);
    blocks.push(`**${q.prompt}**\n` + stats.map(c => `- ${c.label}: ${c.count} (${c.pct}%)`).join('\n'));
+  } else if (q.kind === 'checkin') {
+   const sum = computePulseCheckinSummary(state);
+   blocks.push(`**${q.prompt}**\n- Incheckade: ${sum.checkinCount} st\n- Betyg: ${sum.averageRating} / ${sum.max} (${sum.ratingCount} st)`);
   } else {
    const st = computeScaleStats(state.responses, q.id, q.min, q.max);
    blocks.push(`**${q.prompt}**\n- Snitt: ${st.avg} / ${q.max} (${st.count} svar)`);
   }
+ }
+ const ci = computePulseCheckinSummary(state);
+ if (ci.enabled && !Object.values(state.questions ?? {}).some(q => q.kind === 'checkin')) {
+  blocks.push(`**Incheckning & betyg**\n- Incheckade: ${ci.checkinCount} st\n- Betyg: ${ci.averageRating} / ${ci.max} (${ci.ratingCount} st)`);
  }
  return {
   kind: 'pulse',

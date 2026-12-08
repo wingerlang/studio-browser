@@ -2,7 +2,7 @@
 
 import {parseTimerEditSpec} from './liveWidgets.mjs';
 import {openShareQrModal} from './share.mjs';
-import {setClockChipViewMode, setPersonChipViewMode} from './conceptChipsTokens.mjs';
+import {setClockChipViewMode, setPersonChipViewMode, togglePersonChipAvatar} from './conceptChipsTokens.mjs';
 import {classifyTokenToChip} from './conceptChipsClassify.mjs';
 
 /** @typedef {import('./conceptChipsTokens.mjs').ConceptChip} ConceptChip */
@@ -33,7 +33,8 @@ import {classifyTokenToChip} from './conceptChipsClassify.mjs';
  *  onNavigateRoom?: ((roomId: string) => unknown) | null,
  *  onOpenView?: ((payload: Record<string, unknown>) => unknown) | null,
  *  onConvertToText?: ((payload: Record<string, unknown>) => unknown) | null,
- *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null
+ *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null,
+ *  onOpenEntity?: ((payload: Record<string, unknown>) => unknown) | null
  * }} ctx
  */
 export function wireHoverCardListeners(card, ctx) {
@@ -57,7 +58,8 @@ export function wireHoverCardListeners(card, ctx) {
   onNavigateRoom,
   onOpenView,
   onConvertToText,
-  onPingPerson
+  onPingPerson,
+  onOpenEntity
  } = ctx;
  let raw = ctx.raw;
  let info = ctx.info;
@@ -76,6 +78,21 @@ export function wireHoverCardListeners(card, ctx) {
    const nextInfo = classifyTokenToChip(newRaw, {catalog}) || info;
    if (hostChip?.isConnected) applyInPlaceChipUpdate(hostChip, parentEditable, newRaw, nextInfo, plain);
    onUpdateToken?.({chipEl: hostChip, parentEditable, oldRaw: raw, newRaw, viewMode: nextView, occurrence: chipOccurrence});
+   if (hostChip?.isConnected && parentEditable) showCardForChip(hostChip);
+   else removeCard();
+  });
+ });
+
+ card.querySelectorAll('[data-hc-person-avatar]').forEach(btn => {
+  btn.addEventListener('click', ev => {
+   ev.preventDefault();
+   ev.stopPropagation();
+   const hostChip = getActiveChip();
+   const parentEditable = getParentEditable(hostChip);
+   const newRaw = togglePersonChipAvatar(raw, {catalog});
+   const nextInfo = classifyTokenToChip(newRaw, {catalog}) || info;
+   if (hostChip?.isConnected) applyInPlaceChipUpdate(hostChip, parentEditable, newRaw, nextInfo, plain);
+   onUpdateToken?.({chipEl: hostChip, parentEditable, oldRaw: raw, newRaw, hideAvatar: Boolean(nextInfo.hideAvatar), occurrence: chipOccurrence});
    if (hostChip?.isConnected && parentEditable) showCardForChip(hostChip);
    else removeCard();
   });
@@ -133,10 +150,18 @@ export function wireHoverCardListeners(card, ctx) {
    .replace(/[|\]]/g, '')
    .trim();
   let updatedRaw = raw;
+  let targetId = info.id;
   if (!info.isRoomTimer && info.id) {
-   updatedRaw = nextLabel ? `[[timer:${info.id}|${cleanSpec}|${nextLabel}]]` : `[[timer:${info.id}|${cleanSpec}]]`;
+   updatedRaw = raw.startsWith('{{')
+    ? nextLabel
+     ? `{{timer:${cleanSpec}; ${nextLabel}}}`
+     : `{{timer:${cleanSpec}}}`
+    : nextLabel
+      ? `[[timer:${info.id}|${cleanSpec}|${nextLabel}]]`
+      : `[[timer:${info.id}|${cleanSpec}]]`;
    if (hostChip?.isConnected && onUpdateToken && updatedRaw !== raw) {
     const nextInfo = classifyTokenToChip(updatedRaw, {catalog, getWidgetState, getRoomTimer, getRoomContext, now: readNow()}) || info;
+    targetId = nextInfo.id || info.id;
     applyInPlaceChipUpdate(hostChip, parentEditable, updatedRaw, nextInfo, nextInfo.display);
     onUpdateToken({chipEl: hostChip, parentEditable, oldRaw: raw, newRaw: updatedRaw, occurrence: chipOccurrence});
     raw = updatedRaw;
@@ -146,7 +171,7 @@ export function wireHoverCardListeners(card, ctx) {
   invokeWidgetAction(hostChip, {
    kind: 'timer',
    action: 'set',
-   id: info.id,
+   id: targetId,
    spec: cleanSpec,
    durationMs: parsed.durationMs,
    label: nextLabel,
@@ -253,12 +278,39 @@ export function wireHoverCardListeners(card, ctx) {
   });
  });
 
+ card.querySelectorAll('[data-hc-wf-act]').forEach(btn => {
+  btn.addEventListener('click', ev => {
+   ev.preventDefault();
+   ev.stopPropagation();
+   const curEl = /** @type {HTMLElement} */ (ev.currentTarget);
+   const action = curEl.dataset.hcWfAct;
+   const val = curEl.dataset.hcWfVal;
+   const hostChip = getActiveChip();
+   const extra = {};
+   if (info.kind === 'rating' && val !== undefined) extra.score = Number(val);
+   else if (info.kind === 'rag' && val !== undefined) extra.level = Number(val);
+   else if (info.kind === 'decision' && val !== undefined) extra.status = val;
+   if (info.kind === 'wheel' && Array.isArray(info.options)) extra.options = info.options;
+   if (info.kind === 'counter' && info.step) extra.step = info.step;
+   invokeWidgetAction(hostChip, {
+    kind: info.kind,
+    action,
+    id: info.id,
+    ...extra,
+    raw,
+    chipEl: hostChip,
+    parentEditable: getParentEditable(hostChip),
+    occurrence: chipOccurrence
+   });
+  });
+ });
+
  card.querySelector('[data-hc-qr-open]')?.addEventListener('click', ev => {
   ev.preventDefault();
   ev.stopPropagation();
   const hostMount = rootEl.nodeType === 11 ? rootEl : rootEl.ownerDocument?.body || document.body;
   removeCard();
-  openShareQrModal(hostMount, {title: `QR · ${info.meta?.label || 'Skanna för att gå med'}`, joinUrl: info.safeTarget});
+  openShareQrModal(hostMount, {title: `QR · ${info.meta?.label || 'Skanna för att gå med'}`, joinUrl: info.safeTarget, themeSourceEl: rootEl});
  });
 
  card.querySelector('[data-hc-formula-open]')?.addEventListener('click', ev => {
@@ -300,6 +352,17 @@ export function wireHoverCardListeners(card, ctx) {
   const view = /** @type {HTMLElement} */ (ev.currentTarget).dataset.hcView;
   removeCard();
   if (view) onOpenView?.({view});
+ });
+ card.querySelector('[data-hc-entity]')?.addEventListener('click', ev => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const entityRef = /** @type {HTMLElement} */ (ev.currentTarget).dataset.hcEntity;
+  const hostChip = getActiveChip();
+  removeCard();
+  if (!entityRef) return;
+  const dispatchHost = ('host' in rootEl ? rootEl.host : null) || hostChip || rootEl;
+  dispatchHost?.dispatchEvent?.(new CustomEvent('concept-open-entity', {bubbles: true, composed: true, detail: {entityRef, raw, titleText}}));
+  onOpenEntity?.({entityRef, raw, titleText, meta: info.meta || null});
  });
  card.querySelector('[data-hc-stream-refresh]')?.addEventListener('click', ev => {
   ev.preventDefault();

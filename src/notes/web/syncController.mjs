@@ -27,6 +27,7 @@ export function connectNotesRealtime(el) {
  el.rt = rt;
  bindRemoteBatchUndo(rt, el.history, {
   onBatch: info => {
+   el.syncHistoryButtons?.();
    if (info?.label) el.showToast(`✓ ${info.label} (Ctrl+Z ångrar)`);
   }
  });
@@ -66,10 +67,28 @@ export function connectNotesRealtime(el) {
    : doc;
   el.emitSourceUpdated();
   el.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'notes', room: el.roomId}}));
+  const fork = doc?.lastAutoFork;
+  if (fork && fork.actorId && fork.actorId === el.me?.id && Number(fork.at) > Number(el._lastHandledAutoForkAt || 0)) {
+   el._lastHandledAutoForkAt = Number(fork.at);
+   el.render();
+   el.showToast?.('↳ Stycket hann fyllas i — din text placerades direkt under');
+   requestAnimationFrame(() => {
+    const nextCe = el.root?.querySelector?.(`[data-ce-blk="${fork.newBlockId}"][data-page-id="${fork.pageId}"]`);
+    nextCe?.focus?.();
+   });
+   return;
+  }
   if (!el.isEditingFocusedElement()) el.render();
-  else el.patchDomFromDoc(prevDoc, el.doc);
+  else {
+   el.patchDomFromDoc(prevDoc, el.doc);
+   el.syncHistoryButtons?.();
+  }
  });
  rt.on('signal', (kind, data) => {
+  if (kind === 'notes-editing') {
+   el.renderBlockPresence?.();
+   return;
+  }
   if (kind === 'access-changed' && data?.access) {
    el.docAccess = data.access;
    el.docBar?.sync();
@@ -94,43 +113,203 @@ export function buildNotesUndoEntry(el, op) {
   return {undo: () => run({type: 'note:setTheme', theme: prevTheme}), redo: () => run(op)};
  }
  if (op.type === 'section:add' && op.id) {
-  return {undo: () => run({type: 'section:delete', id: op.id}), redo: () => run(op)};
+  if (!(el.me?.role === 'admin' || el.isAdmin)) return null;
+  return {undo: () => run({type: 'section:delete', sectionId: op.id}), redo: () => run(op)};
  }
- if (op.type === 'section:update' && op.id) {
-  const prev = el.doc.sections?.[op.id];
-  return prev ? {undo: () => run({type: 'section:update', id: op.id, title: prev.title, color: prev.color}), redo: () => run(op)} : null;
+ if (op.type === 'section:delete') {
+  const sectionId = op.sectionId || op.id;
+  const sec = sectionId ? el.doc.sections?.[sectionId] : null;
+  if (!sec || Object.keys(el.doc.sections || {}).length <= 1 || !(el.me?.role === 'admin' || el.isAdmin)) return null;
+  const secCopy = structuredClone(sec);
+  const prevActiveSecId = el.doc.activeSectionId;
+  const movedPageIds = Object.values(el.doc.pages || {})
+   .filter(p => p.sectionId === sectionId)
+   .map(p => p.id);
+  return {
+   undo: () => {
+    const ok = run({
+     type: 'section:add',
+     id: sectionId,
+     title: secCopy.title,
+     color: secCopy.color,
+     order: secCopy.order,
+     createdAt: secCopy.createdAt,
+     preserveActiveSection: prevActiveSecId !== sectionId
+    });
+    if (!ok) return false;
+    for (const pid of movedPageIds) {
+     run({type: 'page:update', pageId: pid, sectionId});
+    }
+    return true;
+   },
+   redo: () => run({type: 'section:delete', sectionId})
+  };
+ }
+ if (op.type === 'section:update') {
+  const sectionId = op.sectionId || op.id;
+  const prev = sectionId ? el.doc.sections?.[sectionId] : null;
+  return prev
+   ? {
+      undo: () => run({type: 'section:update', sectionId, title: prev.title, color: prev.color}),
+      redo: () => run({...op, sectionId})
+     }
+   : null;
  }
  if (op.type === 'page:add' && op.id) {
-  return {undo: () => run({type: 'page:delete', id: op.id}), redo: () => run(op)};
+  return {undo: () => run({type: 'page:delete', pageId: op.id}), redo: () => run(op)};
  }
- if (op.type === 'page:update' && op.id) {
-  const prev = el.doc.pages?.[op.id];
-  return prev ? {undo: () => run({type: 'page:update', id: op.id, title: prev.title}), redo: () => run(op)} : null;
+ if (op.type === 'page:update') {
+  const pageId = op.pageId || op.id;
+  const prev = pageId ? el.doc.pages?.[pageId] : null;
+  if (!prev) return null;
+  const snap = {
+   title: prev.title,
+   color: prev.color,
+   sectionId: prev.sectionId,
+   pinned: Boolean(prev.pinned),
+   archived: Boolean(prev.archived),
+   tags: Array.isArray(prev.tags) ? [...prev.tags] : []
+  };
+  return {
+   undo: () => run({type: 'page:update', pageId, ...snap}),
+   redo: () => run({...op, pageId})
+  };
  }
- if (op.type === 'block:add' && op.pageId && op.id) {
-  return {undo: () => run({type: 'block:delete', pageId: op.pageId, blockId: op.id}), redo: () => run(op)};
+ if (op.type === 'page:delete') {
+  const pageId = op.pageId || op.id;
+  const prev = pageId ? el.doc.pages?.[pageId] : null;
+  if (!prev) return null;
+  const copy = structuredClone(prev);
+  const wasActivePage = el.doc.activePageId === pageId;
+  return {
+   undo: () => run({type: 'page:add', ...copy, id: pageId, restore: true, preserveActivePage: !wasActivePage}),
+   redo: () => run({type: 'page:delete', pageId})
+  };
+ }
+ if (op.type === 'page:togglePin' && op.pageId) {
+  const prev = el.doc.pages?.[op.pageId];
+  if (!prev) return null;
+  const prevPinned = Boolean(prev.pinned);
+  return {undo: () => run({type: 'page:update', pageId: op.pageId, pinned: prevPinned}), redo: () => run(op)};
+ }
+ if (op.type === 'page:setColor' && op.pageId) {
+  const prev = el.doc.pages?.[op.pageId];
+  if (!prev) return null;
+  const prevColor = prev.color;
+  return {undo: () => run({type: 'page:setColor', pageId: op.pageId, color: prevColor}), redo: () => run(op)};
+ }
+ if ((op.type === 'page:addTag' || op.type === 'page:removeTag') && op.pageId) {
+  const prev = el.doc.pages?.[op.pageId];
+  if (!prev) return null;
+  const prevTags = Array.isArray(prev.tags) ? [...prev.tags] : [];
+  return {undo: () => run({type: 'page:update', pageId: op.pageId, tags: prevTags}), redo: () => run(op)};
+ }
+ if (op.type === 'block:add' && op.id) {
+  const pageId = op.pageId || el.doc.activePageId || Object.keys(el.doc.pages || {})[0];
+  if (!pageId) return null;
+  return {undo: () => run({type: 'block:delete', pageId, blockId: op.id}), redo: () => run({...op, pageId})};
  }
  if (op.type === 'block:delete' && op.pageId && op.blockId) {
-  const blk = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId);
-  if (!blk) return null;
-  const copy = structuredClone(blk);
-  return {undo: () => run({type: 'block:add', pageId: op.pageId, ...copy}), redo: () => run(op)};
+  const blocks = el.doc.pages?.[op.pageId]?.blocks || [];
+  const index = blocks.findIndex(b => b.id === op.blockId);
+  if (index < 0) return null;
+  const copy = structuredClone(blocks[index]);
+  return {undo: () => run({type: 'block:add', pageId: op.pageId, ...copy, index}), redo: () => run(op)};
  }
  if (op.type === 'block:update' && op.pageId && op.blockId) {
   const blk = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId);
   if (!blk) return null;
   const copy = structuredClone(blk);
-  return {undo: () => run({type: 'block:update', pageId: op.pageId, blockId: op.blockId, ...copy}), redo: () => run(op)};
+  const undoOp = {type: 'block:update', pageId: op.pageId, blockId: op.blockId, ...copy};
+  if (op.liveRef !== undefined && !copy.liveRef) undoOp.liveRef = null;
+  if (op.w !== undefined && copy.w === undefined) undoOp.w = null;
+  if (op.h !== undefined && copy.h === undefined) undoOp.h = null;
+  if (op.align !== undefined && copy.align === undefined) undoOp.align = null;
+  return {undo: () => run(undoOp), redo: () => run(op)};
+ }
+ if (op.type === 'block:move' && op.pageId && op.blockId && (!op.targetPageId || op.targetPageId === op.pageId)) {
+  const blocks = el.doc.pages?.[op.pageId]?.blocks || [];
+  const oldIndex = blocks.findIndex(b => b.id === op.blockId);
+  if (oldIndex < 0) return null;
+  return {undo: () => run({type: 'block:move', pageId: op.pageId, blockId: op.blockId, targetIndex: oldIndex}), redo: () => run(op)};
+ }
+ if (op.type === 'block:toggleCheck' && op.pageId && op.blockId && op.itemId) {
+  const item = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId)?.items?.find(i => i.id === op.itemId);
+  if (!item) return null;
+  const prevDone = Boolean(item.done);
+  return {
+   undo: () => run({type: 'block:updateCheckItem', pageId: op.pageId, blockId: op.blockId, itemId: op.itemId, done: prevDone}),
+   redo: () => run(op)
+  };
+ }
+ if (op.type === 'block:addCheckItem' && op.pageId && op.blockId && op.itemId) {
+  return {undo: () => run({type: 'block:deleteCheckItem', pageId: op.pageId, blockId: op.blockId, itemId: op.itemId}), redo: () => run(op)};
+ }
+ if (op.type === 'block:deleteCheckItem' && op.pageId && op.blockId && op.itemId) {
+  const blk = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId);
+  if (!blk?.items?.some(i => i.id === op.itemId)) return null;
+  const prevItems = structuredClone(blk.items);
+  return {undo: () => run({type: 'block:update', pageId: op.pageId, blockId: op.blockId, items: prevItems}), redo: () => run(op)};
+ }
+ if (op.type === 'block:updateCheckItem' && op.pageId && op.blockId && op.itemId) {
+  const item = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId)?.items?.find(i => i.id === op.itemId);
+  if (!item) return null;
+  const copy = structuredClone(item);
+  return {
+   undo: () =>
+    run({
+     type: 'block:updateCheckItem',
+     pageId: op.pageId,
+     blockId: op.blockId,
+     itemId: op.itemId,
+     text: copy.text,
+     done: copy.done,
+     owner: copy.owner,
+     deadline: copy.deadline
+    }),
+   redo: () => run(op)
+  };
+ }
+ if (op.type === 'block:addBulletItem' && op.pageId && op.blockId && op.itemId) {
+  return {undo: () => run({type: 'block:deleteBulletItem', pageId: op.pageId, blockId: op.blockId, itemId: op.itemId}), redo: () => run(op)};
+ }
+ if (op.type === 'block:deleteBulletItem' && op.pageId && op.blockId && op.itemId) {
+  const blk = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId);
+  if (!blk?.items?.some(i => i.id === op.itemId)) return null;
+  const prevItems = structuredClone(blk.items);
+  return {undo: () => run({type: 'block:update', pageId: op.pageId, blockId: op.blockId, items: prevItems}), redo: () => run(op)};
+ }
+ if (op.type === 'block:updateBulletItem' && op.pageId && op.blockId && op.itemId) {
+  const item = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId)?.items?.find(i => i.id === op.itemId);
+  if (!item) return null;
+  const prevText = item.text;
+  return {
+   undo: () => run({type: 'block:updateBulletItem', pageId: op.pageId, blockId: op.blockId, itemId: op.itemId, text: prevText}),
+   redo: () => run(op)
+  };
+ }
+ if (op.type === 'block:addTableCol' && op.pageId && op.blockId) {
+  const blk = el.doc.pages?.[op.pageId]?.blocks?.find(b => b.id === op.blockId);
+  if (!blk) return null;
+  const prevHeaders = structuredClone(blk.headers || []);
+  const prevRows = structuredClone(blk.rows || []);
+  return {undo: () => run({type: 'block:update', pageId: op.pageId, blockId: op.blockId, headers: prevHeaders, rows: prevRows}), redo: () => run(op)};
  }
  return null;
 }
 
 export function sendNotesOp(el, op, {skipHistory = false, fromLiveSync = false} = {}) {
  let preparedOp = op;
- if (op?.type === 'page:add' && !op.id) {
+ if (op?.type === 'section:add' && !op.id) {
+  preparedOp = {...op, id: `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
+ } else if (op?.type === 'page:add' && !op.id) {
   preparedOp = {...op, id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
  } else if (op?.type === 'block:add' && !op.id) {
   preparedOp = {...op, id: `b_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
+ } else if (op?.type === 'block:addCheckItem' && !op.itemId) {
+  preparedOp = {...op, itemId: `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
+ } else if (op?.type === 'block:addBulletItem' && !op.itemId) {
+  preparedOp = {...op, itemId: `bul_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`};
  }
  const prevDoc = el.doc;
  const undoEntry = skipHistory ? null : buildNotesUndoEntry(el, preparedOp);
@@ -165,14 +344,23 @@ export function sendNotesOp(el, op, {skipHistory = false, fromLiveSync = false} 
    el.patchDomFromDoc(prevDoc, el.doc);
    el.updateSaveUi();
   }
-  return;
+  return true;
  }
  const shouldRenderBlockUpdate = preparedOp.type === 'block:update' && (preparedOp.kind !== undefined || preparedOp.liveRef !== undefined);
+ const shouldRenderPageUpdate =
+  preparedOp.type === 'page:update' &&
+  (preparedOp.sectionId !== undefined ||
+   preparedOp.color !== undefined ||
+   preparedOp.pinned !== undefined ||
+   preparedOp.archived !== undefined ||
+   preparedOp.tags !== undefined);
  if (preparedOp.type === 'widget.update') {
   if (!el.isEditingFocusedElement()) el.render();
   else el.patchDomFromDoc(el.doc, el.doc);
  } else if (
+  (skipHistory && next !== prevDoc) ||
   shouldRenderBlockUpdate ||
+  shouldRenderPageUpdate ||
   (preparedOp.type !== 'block:update' &&
    preparedOp.type !== 'page:update' &&
    preparedOp.type !== 'block:updateCheckItem' &&
@@ -182,6 +370,7 @@ export function sendNotesOp(el, op, {skipHistory = false, fromLiveSync = false} 
  } else {
   el.updateSaveUi();
  }
+ return next !== prevDoc;
 }
 
 export function revertNotesListBlockToParagraph(el, {pageId, blockId, itemId, currentValue = '', act = null}) {

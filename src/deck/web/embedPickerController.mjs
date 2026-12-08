@@ -230,6 +230,14 @@ export function buildDeckInlinePickerOptions(el, slide, freeBlock = null) {
   getHeaders: () => el.graphHeaders(),
   shadowRoot: el.root,
   enableSlash: true,
+  preserveContextTokens: true,
+  resolveToken: raw => {
+   const idx = Math.max(
+    0,
+    (el.doc?.slides ?? []).findIndex(s => s.id === slide?.id)
+   );
+   return el.tok(raw, slide, idx);
+  },
   onOpenFinder: () => el.openFinder(),
   onOpenView: view => el.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}})),
   onInsertImage: item => {
@@ -244,17 +252,76 @@ export function buildDeckInlinePickerOptions(el, slide, freeBlock = null) {
     0,
     (el.doc?.slides ?? []).findIndex(s => s.id === slide?.id)
    );
+   const tokPreview = t => el.tok(t, slide, curIdx);
    if (mode === '{{') {
     return [
-     {kind: 'deck-token', label: '{{office.name}}', detail: el.tok('{{office.name}}', slide, curIdx), insertText: '{{office.name}}'},
-     {kind: 'deck-token', label: '{{today.long}}', detail: el.tok('{{today.long}}', slide, curIdx), insertText: '{{today.long}}'},
-     {kind: 'deck-token', label: '{{today}}', detail: el.tok('{{today}}', slide, curIdx), insertText: '{{today}}'},
-     {kind: 'deck-token', label: '{{today.weekday}}', detail: el.tok('{{today.weekday}}', slide, curIdx), insertText: '{{today.weekday}}'},
-     {kind: 'deck-token', label: '{{meeting.date.long}}', detail: el.tok('{{meeting.date.long}}', slide, curIdx), insertText: '{{meeting.date.long}}'},
-     {kind: 'deck-token', label: '{{meeting.month}}', detail: el.tok('{{meeting.month}}', slide, curIdx), insertText: '{{meeting.month}}'},
-     {kind: 'deck-token', label: '{{period.range}}', detail: el.tok('{{period.range}}', slide, curIdx), insertText: '{{period.range}}'},
-     {kind: 'deck-token', label: '{{slide.number}}', detail: String(curIdx + 1), insertText: '{{slide.number}}'},
-     {kind: 'deck-token', label: '{{slide.total}}', detail: String((el.doc?.slides ?? []).length || 1), insertText: '{{slide.total}}'}
+     {
+      kind: 'deck-token',
+      label: '{{office.name}}',
+      detail: tokPreview('{{office.name}}'),
+      previewDisplay: tokPreview('{{office.name}}'),
+      insertText: '{{office.name}}'
+     },
+     {
+      kind: 'deck-token',
+      label: '{{today.long}}',
+      detail: tokPreview('{{today.long}}'),
+      previewDisplay: tokPreview('{{today.long}}'),
+      insertText: '{{today.long}}'
+     },
+     {kind: 'deck-token', label: '{{today}}', detail: tokPreview('{{today}}'), previewDisplay: tokPreview('{{today}}'), insertText: '{{today}}'},
+     {
+      kind: 'deck-token',
+      label: '{{today.weekday}}',
+      detail: tokPreview('{{today.weekday}}'),
+      previewDisplay: tokPreview('{{today.weekday}}'),
+      insertText: '{{today.weekday}}'
+     },
+     {
+      kind: 'deck-token',
+      label: '{{meeting.date.long}}',
+      detail: tokPreview('{{meeting.date.long}}'),
+      previewDisplay: tokPreview('{{meeting.date.long}}'),
+      insertText: '{{meeting.date.long}}'
+     },
+     {
+      kind: 'deck-token',
+      label: '{{meeting.month}}',
+      detail: tokPreview('{{meeting.month}}'),
+      previewDisplay: tokPreview('{{meeting.month}}'),
+      insertText: '{{meeting.month}}'
+     },
+     {
+      kind: 'deck-token',
+      label: '{{period.range}}',
+      detail: tokPreview('{{period.range}}'),
+      previewDisplay: tokPreview('{{period.range}}'),
+      insertText: '{{period.range}}'
+     },
+     {kind: 'deck-token', label: '{{slide.number}}', detail: String(curIdx + 1), previewDisplay: String(curIdx + 1), insertText: '{{slide.number}}'},
+     {
+      kind: 'deck-token',
+      label: '{{slide.total}}',
+      detail: String((el.doc?.slides ?? []).length || 1),
+      previewDisplay: String((el.doc?.slides ?? []).length || 1),
+      insertText: '{{slide.total}}'
+     },
+     ...(Array.isArray(el.doc?.dataSources) ? el.doc.dataSources : []).flatMap(ds => [
+      {
+       kind: 'deck-token',
+       label: `{{data:${ds.name}}}`,
+       detail: tokPreview(`{{data:${ds.name}}}`),
+       previewDisplay: tokPreview(`{{data:${ds.name}}}`),
+       insertText: `{{data:${ds.name}}}`
+      },
+      {
+       kind: 'deck-token',
+       label: `{{data:${ds.name}.count}}`,
+       detail: tokPreview(`{{data:${ds.name}.count}}`),
+       previewDisplay: tokPreview(`{{data:${ds.name}.count}}`),
+       insertText: `{{data:${ds.name}.count}}`
+      }
+     ])
     ];
    }
    if (mode === '/') {

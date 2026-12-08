@@ -2,12 +2,13 @@
 // Ren ESM utan DOM-beroenden; kan användas i alla 8 Concept-verktyg, Concept Shell och värdappar.
 
 import {normalizeBrandToolKey, toolFullName, toolShortName} from './brand.mjs';
+import {buildSlashWidgetCatalog} from './liveWidgetRegistry.mjs';
 import {openShortcutsModal} from './shortcutsModal.mjs';
 import {listStudioThemes, normalizeStudioThemeId} from './themes.mjs';
 
 export const COMMAND_COLLECT_EVENT = 'concept-command-collect';
 
-const ALL_TOOL_IDS = Object.freeze(['notes', 'whiteboard', 'deck', 'ark', 'mindmap', 'pulse', 'source', 'studio']);
+const ALL_TOOL_IDS = Object.freeze(['notes', 'whiteboard', 'deck', 'ark', 'mindmap', 'pulse', 'source', 'messages', 'studio']);
 
 const EXTRA_TOOL_ALIASES = Object.freeze({
  anteckningar: 'notes',
@@ -31,6 +32,9 @@ const EXTRA_TOOL_ALIASES = Object.freeze({
  kalla: 'source',
  kallor: 'source',
  kallflode: 'source',
+ meddelanden: 'messages',
+ mejl: 'messages',
+ inkorg: 'messages',
  arbetsyta: 'studio',
  space: 'studio'
 });
@@ -163,6 +167,19 @@ function buildOpenSubItems(ctx, query = '') {
  const currentRoomId = String(ctx.roomId || '').trim();
  const merged = [];
  const seen = new Set();
+
+ if (typeof ctx.openDocumentPicker === 'function' && !String(query || '').trim()) {
+  merged.push({
+   id: 'open:catalog-dialog',
+   title: 'Öppna tidigare / Sök i hela katalogen…',
+   subtitle: 'Filter per verktyg, Senast öppnade & Alla appar (Ctrl+O)',
+   icon: '🗂',
+   badge: 'Ctrl+O',
+   priority: -1,
+   aliases: ['oppna', 'open', 'katalog', 'alla', 'senaste'],
+   run: () => ctx.openDocumentPicker()
+  });
+ }
 
  const pushEntries = (entries, sourceBadge, priority) => {
   for (const raw of Array.isArray(entries) ? entries : []) {
@@ -421,9 +438,13 @@ export const BUILTIN_MASTER_COMMANDS = Object.freeze([
   aliases: ['oppna', 'öppna', 'byt', 'switch', 'doc', 'dokument', 'tab', 'flik'],
   syntax: '/open [sök]',
   pinned: true,
-  isAvailable: ctx => typeof ctx.openDoc === 'function',
+  isAvailable: ctx => typeof ctx.openDoc === 'function' || typeof ctx.openDocumentPicker === 'function',
   getSubItems: (ctx, args) => buildOpenSubItems(ctx, args),
   run: async (ctx, args) => {
+   if (!args && typeof ctx.openDocumentPicker === 'function') {
+    ctx.openDocumentPicker();
+    return {openedModal: true};
+   }
    if (!args) return {openSubView: true};
    const items = await buildOpenSubItems(ctx, args);
    const exact = items.find(it => foldSv(it.title) === foldSv(args) || foldSv(it.id) === foldSv(`open:${args}`));
@@ -814,6 +835,37 @@ export const BUILTIN_MASTER_COMMANDS = Object.freeze([
   syntax: '/insert',
   isAvailable: ctx => Boolean(ctx.hasFinder),
   run: () => ({switchMode: 'insert', nextQuery: ''})
+ }),
+ normalizeCommandDef({
+  id: 'widgets',
+  trigger: '/widgets',
+  icon: '⚡',
+  label: 'Infoga Live-Widget (katalog)',
+  category: 'Skapa & Vy',
+  desc: 'Sökbar svensk katalog med 22 interaktiva arbetsflödes-widgets',
+  aliases: ['widget', 'live-widget', 'infoga-widget'],
+  syntax: '/widgets [namn]',
+  getSubItems: (ctx, args) =>
+   filterSubItems(
+    buildSlashWidgetCatalog().map(w => ({
+     id: `widget:${w.trigger.slice(1)}`,
+     title: w.label,
+     subtitle: w.detail,
+     icon: w.icon,
+     badge: w.category,
+     aliases: w.aliases,
+     run: () => {
+      const tok = w.createInsertText();
+      if (typeof ctx.insertWidget === 'function') return ctx.insertWidget(tok, w);
+      if (typeof ctx.hostEl?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+       ctx.hostEl.dispatchEvent(new CustomEvent('concept-widget-insert', {bubbles: true, composed: true, detail: {token: tok, widget: w}}));
+      }
+      return {inserted: tok};
+     }
+    })),
+    args
+   ),
+  run: () => ({openSubView: true})
  })
 ]);
 

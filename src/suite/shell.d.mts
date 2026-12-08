@@ -57,6 +57,78 @@ export declare function computeFooterDensity(viewportWidth?: number): {
     showSaveDot: boolean;
 };
 /**
+ * Returnerar kanonisk container-maxbredd per C3-vy (`null` för fullbredds dokumentyta).
+ * @param {string | null | undefined} viewMode
+ * @returns {number | null}
+ */
+export declare function computeWorkspaceContainerWidth(viewMode: string | null | undefined): number | null;
+/**
+ * Globala `+ Nytt` i skalets toppbar visas bara utanför aktiva dokument så dubbletter försvinner i `room`.
+ * @param {string | null | undefined} viewMode
+ * @returns {boolean}
+ */
+export declare function shouldShowGlobalCreateInHeader(viewMode: string | null | undefined): boolean;
+/**
+ * Beräknar kontextuella urvals- och historikåtgärder för slimmad tool-footer (T-1935).
+ * @param {{
+ *  selectionCount?: number,
+ *  numericCount?: number,
+ *  hasFormula?: boolean,
+ *  hasMultiCell?: boolean,
+ *  canMerge?: boolean,
+ *  canSmartMergePick?: boolean,
+ *  canUnmerge?: boolean,
+ *  canChart?: boolean,
+ *  canTable?: boolean,
+ *  canNameRange?: boolean,
+ *  hasHistory?: boolean,
+ *  historySteps?: number,
+ *  isTimeTraveling?: boolean,
+ *  isEditing?: boolean,
+ *  isReadOnly?: boolean,
+ *  audienceView?: boolean
+ * }} [opts]
+ * @returns {{
+ *  mode: 'idle' | 'single' | 'numeric' | 'multi-cell',
+ *  actions: Array<{ id: string, label: string, icon: string, action: string, primary?: boolean, disabled?: boolean, title: string }>,
+ *  showStats: boolean,
+ *  showHistoryTrigger: boolean,
+ *  historySteps: number
+ * }}
+ */
+export declare function computeContextualFooterModel({ selectionCount, numericCount, hasFormula, hasMultiCell, canMerge, canSmartMergePick, canUnmerge, canChart, canTable, canNameRange, hasHistory, historySteps, isTimeTraveling, isEditing, isReadOnly, audienceView }?: {
+    selectionCount?: number;
+    numericCount?: number;
+    hasFormula?: boolean;
+    hasMultiCell?: boolean;
+    canMerge?: boolean;
+    canSmartMergePick?: boolean;
+    canUnmerge?: boolean;
+    canChart?: boolean;
+    canTable?: boolean;
+    canNameRange?: boolean;
+    hasHistory?: boolean;
+    historySteps?: number;
+    isTimeTraveling?: boolean;
+    isEditing?: boolean;
+    isReadOnly?: boolean;
+    audienceView?: boolean;
+}): {
+    mode: 'idle' | 'single' | 'numeric' | 'multi-cell';
+    actions: Array<{
+        id: string;
+        label: string;
+        icon: string;
+        action: string;
+        primary?: boolean;
+        disabled?: boolean;
+        title: string;
+    }>;
+    showStats: boolean;
+    showHistoryTrigger: boolean;
+    historySteps: number;
+};
+/**
  * Bygger flikraden (Översikt + synliga facets) inne i ett aktivt Koncept utan att röja `redacted`-noder.
  */
 export declare function buildConceptFacetBar(conceptNode: any, facets?: any[], activeNodeId?: null): {

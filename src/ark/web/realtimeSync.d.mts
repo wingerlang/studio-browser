@@ -11,4 +11,4 @@ export declare function fetchArkExternalUsages(host: any): Promise<void>;
 /** Ansluter WebSocket-realtidssynk för Ark-rummet. */
 export declare function connectArkRealtime(host: any): void;
 /** Applicerar granskat textförslag från Review-verktygsraden på en cell. */
-export declare function applySuggestedArkEdit(host: any, review: any): any;
+export declare function applySuggestedArkEdit(host: any, review: any): boolean;

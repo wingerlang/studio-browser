@@ -6,7 +6,7 @@ export declare function buildNotesUndoEntry(el: any, op: any): {
 export declare function sendNotesOp(el: any, op: any, { skipHistory, fromLiveSync }?: {
     fromLiveSync?: boolean | undefined;
     skipHistory?: boolean | undefined;
-}): void;
+}): boolean;
 export declare function revertNotesListBlockToParagraph(el: any, { pageId, blockId, itemId, currentValue, act }: {
     act?: null | undefined;
     blockId: any;

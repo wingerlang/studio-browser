@@ -13,11 +13,12 @@ export type ChipCatalog = import('./conceptChipsTokens.mjs').ChipCatalog;
  *  getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null,
  *  getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null,
  *  widgetScope?: string,
- *  now?: number
+ *  now?: number,
+ *  preserveContextTokens?: boolean
  * }} [opts]
  * @returns {ConceptChip | null}
  */
-export declare function classifyTokenToChip(rawToken: string, { resolveToken, graphResolved, catalog, allowUnmatchedMention, getWidgetState, getRoomTimer, getRoomContext, widgetScope, now }?: {
+export declare function classifyTokenToChip(rawToken: string, { resolveToken, graphResolved, catalog, allowUnmatchedMention, getWidgetState, getRoomTimer, getRoomContext, widgetScope, now, preserveContextTokens }?: {
     resolveToken?: ((tok: string) => string) | null;
     graphResolved?: Map<string, string> | null;
     catalog?: ChipCatalog;
@@ -27,11 +28,16 @@ export declare function classifyTokenToChip(rawToken: string, { resolveToken, gr
     getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null;
     widgetScope?: string;
     now?: number;
+    preserveContextTokens?: boolean;
 }): ConceptChip | null;
 /** Returnerar true om texten innehåller minst ett person-chip. */
 export declare function textHasPersonChips(rawText: any, { catalog }?: {
     catalog?: null | undefined;
 }): boolean;
+/** Skriver om alla person-tokens i en text så att initialer visas eller döljs. */
+export declare function rewritePersonAvatarInText(rawText: any, hideAvatar?: boolean, { catalog }?: {
+    catalog?: null | undefined;
+}): string;
 /** Skriver om alla person-tokens i en text till ett gemensamt visningsläge. */
 export declare function rewritePersonViewsInText(rawText: any, viewMode?: string, { catalog }?: {
     catalog?: null | undefined;

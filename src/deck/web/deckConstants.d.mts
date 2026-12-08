@@ -6,6 +6,10 @@ export declare const FREE_BLOCK_KIND_LABELS: {
     bullet: string;
     quote: string;
     badge: string;
+    image: string;
+    audio: string;
+    video: string;
+    file: string;
 };
 export declare const SMART_SLIDE_PRESETS: {
     upcoming: {
@@ -75,6 +79,58 @@ export declare const SMART_SLIDE_PRESETS: {
         title: string;
         subtitle: string;
     };
+    'chart-bar': {
+        layout: string;
+        title: string;
+        subtitle: string;
+        chart: {
+            type: string;
+            unit: string;
+            items: {
+                label: string;
+                value: number;
+            }[];
+        };
+    };
+    'chart-line': {
+        layout: string;
+        title: string;
+        subtitle: string;
+        chart: {
+            type: string;
+            unit: string;
+            items: {
+                label: string;
+                value: number;
+            }[];
+        };
+    };
+    'chart-donut': {
+        layout: string;
+        title: string;
+        subtitle: string;
+        chart: {
+            type: string;
+            unit: string;
+            items: {
+                label: string;
+                value: number;
+            }[];
+        };
+    };
+    'chart-radial': {
+        layout: string;
+        title: string;
+        subtitle: string;
+        chart: {
+            type: string;
+            unit: string;
+            items: {
+                label: string;
+                value: number;
+            }[];
+        };
+    };
     title: {
         layout: string;
         title: string;
@@ -93,6 +149,8 @@ export declare const LAYOUT_LABELS: {
     'qa-live': string;
     'kpi-digest': string;
     'source-view': string;
+    chart: string;
+    canvas: string;
 };
 export declare const EVENT_SOURCE_LABELS: {
     c3_activity: string;
@@ -149,13 +207,20 @@ export declare function collectEmbedRoomCandidates({ catalogLinks, liveDocs, cur
 }): any[];
 /**
  * Beräknar atomär `slide.moveBlocks`-operation vid piltangents-nudge av markerade block.
+ * @param {{ slide?: Record<string, unknown> | null, selectedBlockIds?: Set<string> | null, key?: string, stepPx?: number, slideRect?: DOMRect | { width?: number, height?: number } | null }} [opts]
  */
 export declare function computeNudgeMoveBlocksOp({ slide, selectedBlockIds, key, stepPx, slideRect }?: {
-    slideRect?: null | undefined;
-    stepPx?: number | undefined;
+    slide?: Record<string, unknown> | null;
+    selectedBlockIds?: Set<string> | null;
+    key?: string;
+    stepPx?: number;
+    slideRect?: DOMRect | {
+        width?: number;
+        height?: number;
+    } | null;
 }): {
     type: string;
-    slideId: any;
+    slideId: unknown;
     freeBlockPatches: {
         id: string;
         x: number;

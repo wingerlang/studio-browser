@@ -17,6 +17,12 @@ export declare function shiftSheetObjects(sheet: any, { dCol, dRow, minCol, minR
     minCol?: number | undefined;
     minRow?: number | undefined;
 }, doc?: null): void;
+export declare function shiftSheetLockedTargets(sheet: any, { dCol, dRow, minCol, minRow }?: {
+    dCol?: number | undefined;
+    dRow?: number | undefined;
+    minCol?: number | undefined;
+    minRow?: number | undefined;
+}): void;
 export declare function shiftSheetColumns(sheet: any, dCol: any, minCol: any): void;
 export declare function shiftSheetRowHeights(sheet: any, dRow: any, minRow: any): void;
 export declare function shiftSheetRowDatabars(sheet: any, { dRow, minRow, dCol, minCol }?: {

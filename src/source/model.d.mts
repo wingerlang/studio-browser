@@ -1,7 +1,10 @@
+import { acceptSourceRuleSuggestion, applySourceRules, makeSourceRule, partitionPrivateSourceObjects, rehydratePrivateSourceObjects, revertSourceRuleOnObject, saveSourceObjectPartitioned, wrapSourceObjectAsCoreNode } from './signalRules.mjs';
+import { SOURCE_VIEW_MODES, makeSourceView } from './views.mjs';
+export { SOURCE_VIEW_MODES, acceptSourceRuleSuggestion, applySourceRules, makeSourceRule, makeSourceView, partitionPrivateSourceObjects, rehydratePrivateSourceObjects, revertSourceRuleOnObject, saveSourceObjectPartitioned, wrapSourceObjectAsCoreNode };
 export declare const SOURCE_OBJECT_KINDS: string[];
 export declare const SOURCE_STATUSES: string[];
 export declare const SOURCE_VISIBILITIES: string[];
-export declare const SOURCE_VIEW_MODES: string[];
+export declare const SOURCE_VISIBILITY_PARTITIONS: string[];
 export declare function makeSourceObject(raw?: {}, fallbackId?: string, now?: number): {
     id: any;
     kind: any;
@@ -23,6 +26,10 @@ export declare function makeSourceObject(raw?: {}, fallbackId?: string, now?: nu
     parentId: any;
     status: any;
     visibility: any;
+    visibilityPartition: any;
+    ownerPrincipalId: string | null;
+    occurredAt: number | null;
+    boundConceptId: any;
     starred: boolean;
     manualCurated: boolean;
     sourceRef: {
@@ -35,42 +42,12 @@ export declare function makeSourceObject(raw?: {}, fallbackId?: string, now?: nu
     createdAt: number;
     updatedAt: number;
     createdBy: string;
-};
-export declare function makeSourceRule(raw?: {}, fallbackId?: string): {
-    id: any;
-    name: string;
-    enabled: boolean;
-    match: {
-        kind: any;
-        titleContains: string;
-        tag: string;
-        senderContains: string;
-        folderContains: string;
-        fieldKey: string;
-        fieldContains: string;
-    };
-    set: {
-        category: string;
-        addTags: string[];
-        status: any;
-        visibility: any;
-    };
-};
-export declare function makeSourceView(raw?: {}, fallbackId?: string): {
-    id: any;
-    name: string;
-    layout: any;
-    sort: any;
-    limit: number;
-    filter: {
-        status: any;
-        visibility: any;
-        category: string;
-        kind: any;
-        tags: string[];
-        search: string;
-        starred: boolean;
-    };
+    appliedByRuleId?: any;
+    appliedByRuleIds?: any;
+    ruleSnapshots?: any;
+    ruleSuggestions?: any;
+    dismissedRuleIds?: any;
+    meta?: import("../types/core.mjs").ItemMeta | undefined;
 };
 export declare function createSourceState({ id, title, template, starred, createdAt }?: {
     createdAt?: number | undefined;
@@ -88,45 +65,18 @@ export declare function createSourceState({ id, title, template, starred, create
     theme: string;
     surface: string;
     objects: {
-        obj_org_1: {
-            id: any;
-            kind: any;
-            title: string;
-            summary: string;
-            body: string;
-            category: string;
-            tags: string[];
-            fields: {};
-            media: ({
-                blobId: any;
-                url: string;
-                thumbUrl: string;
-                mime: string;
-                filename: string;
-                width: number | null;
-                height: number | null;
-            } | null)[];
-            parentId: any;
-            status: any;
-            visibility: any;
-            starred: boolean;
-            manualCurated: boolean;
-            sourceRef: {
-                sourceId: string;
-                connectorId: string;
-                externalId: string;
-                fingerprint: string;
-                syncedAt: number;
-            } | null;
-            createdAt: number;
-            updatedAt: number;
-            createdBy: string;
-        };
+        obj_org_1: any;
     };
     rules: {
         id: any;
         name: string;
         enabled: boolean;
+        mode: any;
+        dsl?: any;
+        parsedWhen?: (import("../types/core.mjs").FacilitateCondition & {
+            filter?: ReturnType<typeof import("../core/dslGrammar.mjs").parseDslFilter>;
+            widget?: string;
+        }) | undefined;
         match: {
             kind: any;
             titleContains: string;
@@ -141,6 +91,7 @@ export declare function createSourceState({ id, title, template, starred, create
             addTags: string[];
             status: any;
             visibility: any;
+            boundConceptId: any;
         };
     }[];
     views: {
@@ -162,20 +113,22 @@ export declare function createSourceState({ id, title, template, starred, create
     connectors: never[];
     activeViewId: string;
 };
-/** Applicerar deterministiska kategoriserings- och auto-godkännanderegler på ett objekt. */
-export declare function applySourceRules(obj: any, rules?: any[], { force }?: {
-    force?: boolean | undefined;
-}): any;
 export declare function isGuestSourceActor(actor: any): boolean;
 /**
- * Strikt säkerhetsprojektion: anonyma QR-gäster ser ALDRIG opublicerade (inbox/archived/private)
- * eller intern-markerade (visibility === 'org') objekt — endast status === 'approved' && visibility === 'public-approved'.
+ * Strikt säkerhetsprojektion:
+ * - Anonyma QR-gäster ser ALDRIG opublicerade, org-interna eller `private`-partitionerade objekt.
+ * - I `audienceView: true` döljs alltid all `visibilityPartition === 'private'`-data (0 bytes).
+ * - För autentiserade aktörer filtreras andras `private`-partitionerade objekt med satt `ownerPrincipalId` bort.
+ * - `itemMeta` projiceras via `projectItemMeta` med `showVotes`-skydd och kommentarsynlighet.
  */
-export declare function projectSourceState(state: any, actor: any): any;
+export declare function projectSourceState(state: any, actor: any, opts?: {}): any;
 /** Utvärdera en namngiven vy (eller ad-hoc filter) mot ett Source-dokument med valfri aktörsprojektion. */
-export declare function evaluateSourceView(state: any, viewIdOrFilter?: string, { actor, limit }?: {
+export declare function evaluateSourceView(state: any, viewIdOrFilter?: string, { actor, limit, audienceView, showVotes, anonymous }?: {
     actor?: null | undefined;
+    anonymous?: undefined;
+    audienceView?: boolean | undefined;
     limit?: null | undefined;
+    showVotes?: undefined;
 }): {
     view: any;
     items: any[];
@@ -207,6 +160,9 @@ export declare const SOURCE_OPS: {
         error: any;
     } | {
         ok: boolean;
+        obj: any;
+    } | {
+        ok: boolean;
         state: any;
         touched: {
             objects: any[];
@@ -215,6 +171,9 @@ export declare const SOURCE_OPS: {
     'source.upsertBatch'(state: any, op: any, actor: any, at: any): {
         ok: boolean;
         error: any;
+    } | {
+        ok: boolean;
+        obj: any;
     } | {
         ok: boolean;
         state: any;
@@ -273,7 +232,47 @@ export declare const SOURCE_OPS: {
             rules: boolean;
         };
     };
-    'rule.runAll'(state: any, _op: any, actor: any): {
+    'rule.runAll'(state: any, op: any, actor: any, at: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            objects: string[];
+        };
+    };
+    'rule:accept'(state: any, op: any, actor: any, at: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            objects: string[];
+        };
+    };
+    'rule.accept'(state: any, op: any, actor: any, at: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            objects: string[];
+        };
+    };
+    'rule:revert'(state: any, op: any, actor: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            objects: string[];
+        };
+    };
+    'rule.revert'(state: any, op: any, actor: any): {
         ok: boolean;
         error: any;
     } | {

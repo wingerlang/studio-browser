@@ -4,10 +4,14 @@
 import {evaluateSyncMathOrBuiltin, getLiveClockCadence, resolveBuiltinConst} from '../protocol/graph.mjs';
 import {
  computeCountdownDisplay,
+ computePomodoroDisplay,
+ computeStopwatchDisplay,
  computeTimerStateDisplay,
  formatCountdownMs,
  parseCountdownSpec,
  parseCountdownToken,
+ parsePomodoroToken,
+ parseStopwatchToken,
  parseTimerSpec,
  parseTimerToken
 } from './liveWidgets.mjs';
@@ -37,6 +41,14 @@ function queryOne(el, selector) {
 /**
  * Kopplar ett lättviktigt ticker-intervall till `rootEl` som uppdaterar `.c-chip-lbl` in-place
  * för live-klockor (`.c-chip[data-live-clock]`) och timer-/nedräkningstokens (`[data-live-timer]`, `[data-live-countdown]`).
+ * @param {HTMLElement | ShadowRoot | null} rootEl
+ * @param {{
+ *   getRoomTimer?: ((id: string, now?: number) => unknown) | null,
+ *   getWidgetState?: ((id: string, now?: number) => unknown) | null,
+ *   getRoomContext?: (() => unknown) | null,
+ *   now?: (() => number) | number,
+ *   onTick?: ((stats: unknown) => void) | null
+ * }} [opts]
  */
 export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetState = null, now = () => Date.now(), onTick = null} = {}) {
  let timerId = null;
@@ -56,9 +68,10 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
  const scanTargets = () => {
   const clocks = queryAll(rootEl, '.c-chip[data-live-clock]');
   const timers = queryAll(rootEl, '[data-live-timer], [data-live-countdown]');
+  const wfClocks = queryAll(rootEl, '[data-live-workflow-clock]');
   let targetMs = 0;
 
-  if (timers.length > 0) {
+  if (timers.length > 0 || wfClocks.length > 0) {
    targetMs = 1000;
   } else {
    for (const chip of clocks) {
@@ -75,10 +88,10 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
    }
   }
 
-  return {clocks, timers, targetMs};
+  return {clocks, timers, wfClocks, targetMs};
  };
 
- const updateElements = ({clocks, timers}) => {
+ const updateElements = ({clocks, timers, wfClocks = []}) => {
   const currentNow = readNow();
   let changedCount = 0;
 
@@ -200,7 +213,23 @@ export function attachLiveTokenTicker(rootEl, {getRoomTimer = null, getWidgetSta
     }
    }
   }
-  return {now: currentNow, changedCount, clockCount: clocks.length, timerCount: timers.length};
+  for (const el of wfClocks) {
+   const kind = readAttr(el, 'data-live-workflow-clock', 'liveWorkflowClock');
+   const wid = readAttr(el, 'data-widget-id', 'widgetId');
+   const raw = readAttr(el, 'data-chip-raw', 'chipRaw');
+   const state = wid && typeof getWidgetState === 'function' ? getWidgetState(wid, currentNow) : null;
+   const parsed = kind === 'pomodoro' ? parsePomodoroToken(raw) : parseStopwatchToken(raw);
+   if (!parsed) continue;
+   const disp = kind === 'pomodoro' ? computePomodoroDisplay(parsed, state, currentNow) : computeStopwatchDisplay(parsed, state, currentNow);
+   const lbl = queryOne(el, '.c-chip-lbl');
+   if (lbl && lbl.textContent !== disp.display) {
+    lbl.textContent = disp.display;
+    changedCount += 1;
+   }
+   el.classList?.toggle?.('is-running', Boolean(disp.running));
+   if (kind === 'pomodoro') el.classList?.toggle?.('is-done', Boolean(disp.done));
+  }
+  return {now: currentNow, changedCount, clockCount: clocks.length, timerCount: timers.length + wfClocks.length};
  };
 
  const syncCadence = targetMs => {

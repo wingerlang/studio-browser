@@ -33,6 +33,10 @@ export declare const DEFAULT_SUITE_BRAND: Readonly<{
             name: "Source";
             tagline: "Kurateringsbart källflöde med inkorg, regler, vyer och gemensam Blob Store.";
         }>;
+        messages: Readonly<{
+            name: "Messages";
+            tagline: "Enhetlig kommunikationsbas för mejl, meddelanden, @notiser och förhandsvisade utskick.";
+        }>;
         studio: Readonly<{
             name: "Space";
             tagline: "Master-arbetsyta med flikar, dynamisk split-screen, dra-för-att-dela och samlad rapport.";

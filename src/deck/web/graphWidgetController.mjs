@@ -2,11 +2,28 @@
 
 import {escHtml} from '../../core/sanitize.mjs';
 import {evaluateSyncMathOrBuiltin, getLiveClockCadence, resolveBuiltinConst} from '../../protocol/graph.mjs';
-import {renderRichConceptHtml} from '../../suite/conceptChips.mjs';
+import {convertBracketTokensToReadable, renderRichConceptHtml} from '../../suite/conceptChips.mjs';
 import {evalGraphExpression, fetchGraphCatalog, queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
 import {getHostAdapter} from '../../suite/hostAdapter.mjs';
-import {buildWidgetUpdateOp, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
+import {buildWidgetUpdateOp, parsePomodoroToken, parseStopwatchToken, parseTimerEditSpec, renderLiveWidgetsToPlainText} from '../../suite/liveWidgets.mjs';
+import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
 import {resolveDeckTokens, toIsoDateStockholm} from '../model.mjs';
+
+function scheduleSoftDeckRender(el) {
+ if (!el.isConnected || typeof globalThis.document?.createElement !== 'function') return;
+ const until = Number(el._slideAnimUntil) || 0;
+ const remain = until - Date.now();
+ if (remain <= 0) {
+  el.render();
+  return;
+ }
+ clearTimeout(el._deferredBgRenderTimer);
+ el._deferredBgRenderTimer = setTimeout(() => {
+  el._deferredBgRenderTimer = null;
+  if (el.isConnected && typeof globalThis.document?.createElement === 'function') el.render();
+ }, remain + 16);
+ el._deferredBgRenderTimer.unref?.();
+}
 
 export function ensureDeckGraphCatalog(el, force = false) {
  if (el._graphCatalog && !force) return el._graphCatalog;
@@ -25,7 +42,8 @@ export function ensureDeckGraphCatalog(el, force = false) {
     el.refreshEmbedPickerList?.(el.currentSlide);
     return;
    }
-   el.render();
+   if (el._lastRenderedDocSig !== undefined) scheduleSoftDeckRender(el);
+   else el.render();
   })
   .catch(() => {})
   .finally(() => {
@@ -60,6 +78,49 @@ export async function uploadDeckWorkspaceImage(el, file) {
  }
 }
 
+function inferMaterialKind(file) {
+ const mime = String(file?.type || '').toLowerCase();
+ const name = String(file?.name || '').toLowerCase();
+ if (mime.startsWith('audio/') || /\.(?:mp3|wav|ogg|m4a|aac|flac)$/i.test(name)) return 'audio';
+ if (mime.startsWith('video/') || /\.(?:mp4|webm|mov|ogv)$/i.test(name)) return 'video';
+ if (mime.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|avif)$/i.test(name)) return 'image';
+ return 'document';
+}
+
+export async function uploadDeckWorkspaceMedia(el, file) {
+ if (!file) return null;
+ const materialKind = inferMaterialKind(file);
+ try {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('title', String(file.name || 'Media').replace(/\.[^.]+$/, ''));
+  fd.append('material_kind', materialKind);
+  const hdrs = {...el.graphHeaders(), ...el.csrfHeaders()};
+  delete hdrs['content-type'];
+  const res = await fetch(`${el.apiBase}/api/workspace/media`, {
+   method: 'POST',
+   credentials: 'same-origin',
+   headers: hdrs,
+   body: fd
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const asset = data?.asset || data;
+  if (!asset?.url) return null;
+  globalThis.dispatchEvent?.(new CustomEvent('concept-catalog-dirty'));
+  void ensureDeckGraphCatalog(el, true);
+  return {
+   url: asset.url,
+   title: asset.title || file.name || 'Fil',
+   kind: materialKind,
+   mime: asset.mime_type || file.type || '',
+   name: file.name || asset.title || ''
+  };
+ } catch {
+  return null;
+ }
+}
+
 export async function insertDeckImageFreeBlock(el, slide, item) {
  if (!slide || !item?.url || !el.canInteractiveEdit) return;
  const id = `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
@@ -89,7 +150,7 @@ export async function resolveDeckGraphTokensAsync(el, tokens = []) {
     el.graphResolved.set(raw, raw);
    }
   }
-  if (changed) el.render();
+  if (changed) scheduleSoftDeckRender(el);
  } catch {
   // Ignorera offline-fel tills nästa push/render
  } finally {
@@ -123,7 +184,7 @@ export async function fetchDeckLiveSourceView(el, binding, {force = false} = {})
   el.sourceViewCache.set(cacheKey, {ok: false, items: [], error: err?.message || 'Nätverksfel.', fetchedAt: Date.now()});
  } finally {
   el.sourceViewFetching.delete(cacheKey);
-  el.render();
+  scheduleSoftDeckRender(el);
  }
 }
 
@@ -195,10 +256,27 @@ export function resolveDeckTok(el, val, slide = null, idx = 0) {
  return out;
 }
 
+export function humanizeDeckLabel(el, val, slide = null, idx = 0) {
+ const raw = String(val ?? '');
+ if (!raw) return '';
+ const resolved = resolveDeckTok(el, raw, slide, idx);
+ const ctxOpts = {
+  catalog: el._graphCatalog,
+  getWidgetState: id => el.getWidgetStateValue(id),
+  getRoomTimer: id => el.getRoomTimerValue(id),
+  getRoomContext: () => el.getRoomContextValue()
+ };
+ let out = convertBracketTokensToReadable(resolved, ctxOpts);
+ out = renderLiveWidgetsToPlainText(out, ctxOpts);
+ if ((parseStopwatchToken(raw) || /\{\{\s*(?:tidtagning|stopwatch)\b/i.test(raw)) && !out.includes('⏱')) return `⏱ ${out}`;
+ if ((parsePomodoroToken(raw) || /\{\{\s*pomodoro\b/i.test(raw)) && !out.includes('🍅')) return `🍅 ${out}`;
+ return out;
+}
+
 export function renderDeckChromeTokens(el, val, slide = null, idx = 0) {
  const str = String(val ?? '');
  if (!str) return '';
- if (el.deckContext?.frozenAt) return escHtml(resolveDeckTok(el, str, slide, idx));
+ if (el.deckContext?.frozenAt) return escHtml(humanizeDeckLabel(el, str, slide, idx));
  const liveTokRe =
   /\{\{[\s\S]*?\}\}|\[\[ref:(?:konst|const):[^\]]+\]\]|@(?:konst|const)\.[a-zA-ZåäöÅÄÖ_][a-zA-Z0-9åäöÅÄÖ_.:-]*|(?:^|(?<=[^A-Za-z0-9ÅÄÖåäö_.]))@(?:hh:mm(?::ss)?|tid|klocka|clock|time|datum|vecka)(?![A-Za-z0-9ÅÄÖåäö_:-])/gi;
  let out = '';
@@ -206,7 +284,7 @@ export function renderDeckChromeTokens(el, val, slide = null, idx = 0) {
  for (const m of str.matchAll(liveTokRe)) {
   const full = m[0];
   const mIdx = m.index ?? 0;
-  if (mIdx > lastIdx) out += escHtml(resolveDeckTok(el, str.slice(lastIdx, mIdx), slide, idx));
+  if (mIdx > lastIdx) out += escHtml(humanizeDeckLabel(el, str.slice(lastIdx, mIdx), slide, idx));
   const cadence = getLiveClockCadence(full);
   if (cadence) {
    const inner = full.startsWith('{{') && full.endsWith('}}') ? full.slice(2, -2).trim() : full;
@@ -214,11 +292,11 @@ export function renderDeckChromeTokens(el, val, slide = null, idx = 0) {
    const liveKey = full.startsWith('{{') ? inner : hit?.key || inner;
    out += `<span class="c-chip c-chip-clock c-live-tok" data-live-clock="${escHtml(cadence)}" data-live-key="${escHtml(liveKey)}"><span class="c-chip-lbl">${escHtml(resolveDeckTok(el, full, slide, idx))}</span></span>`;
   } else {
-   out += escHtml(resolveDeckTok(el, full, slide, idx));
+   out += escHtml(humanizeDeckLabel(el, full, slide, idx));
   }
   lastIdx = mIdx + full.length;
  }
- if (lastIdx < str.length) out += escHtml(resolveDeckTok(el, str.slice(lastIdx), slide, idx));
+ if (lastIdx < str.length) out += escHtml(humanizeDeckLabel(el, str.slice(lastIdx), slide, idx));
  return out;
 }
 
@@ -254,15 +332,18 @@ export function getDeckRoomContextValue(el) {
  };
  if (el.me) addOnline(el.me);
  for (const p of peerList) addOnline(p);
- return {
-  doc: el.doc,
-  actorId: el.me?.id || el.me?.userId || el.me?.name || '',
-  actor: el.me || null,
-  onlineCount: Math.max(1, onlineIds.size || peerList.length + (el.me ? 1 : 0)),
-  onlineParticipants: [...onlineMap.values()],
-  participants: [...map.values()],
-  roomUrl: el.getShareJoinUrl?.() || ''
- };
+ return buildWorkspaceEmbedContext(
+  {
+   doc: el.doc,
+   actorId: el.me?.id || el.me?.userId || el.me?.name || '',
+   actor: el.me || null,
+   onlineCount: Math.max(1, onlineIds.size || peerList.length + (el.me ? 1 : 0)),
+   onlineParticipants: [...onlineMap.values()],
+   participants: [...map.values()],
+   roomUrl: el.getShareJoinUrl?.() || ''
+  },
+  el
+ );
 }
 
 export function handleDeckWidgetAction(el, act) {
@@ -312,7 +393,8 @@ export function renderDeckRichHtml(el, val, slide = null, idx = 0) {
   catalog: el._graphCatalog,
   getWidgetState: id => el.getWidgetStateValue(id),
   getRoomTimer: id => getDeckRoomTimerValue(el, id),
-  getRoomContext: () => getDeckRoomContextValue(el)
+  getRoomContext: () => getDeckRoomContextValue(el),
+  preserveContextTokens: true
  });
 }
 

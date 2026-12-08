@@ -1,9 +1,23 @@
 export type ConceptChip = import('./conceptChipsTokens.mjs').ConceptChip;
 /** @typedef {import('./conceptChipsTokens.mjs').ConceptChip} ConceptChip */
 export declare const CHIP_ICON_BY_KIND: {
+    todo: "☑";
+    decision: "⚖";
+    checkin: "📍";
+    goal: "🎯";
+    view: "🔎";
+    counter: "🔢";
+    rating: "★";
+    coin: "🪙";
+    wheel: "🎡";
+    rag: "🚦";
+    stopwatch: "⏱";
+    pomodoro: "🍅";
+    approve: "✍";
     link: string;
     clock: string;
     stream: string;
+    msg: string;
     timer: string;
     status: string;
     poll: string;
@@ -13,13 +27,15 @@ export declare const CHIP_ICON_BY_KIND: {
     progress: string;
     qr: string;
     dice: string;
+    slider: string;
+    chart: string;
 };
 export declare function renderChipSpanHtml(chip: any, occ?: number): string;
 /**
  * Renders raw Concept text (with [[ref:...]], [[link:...]], {{...}}, @konst.*, [[img:...]], @hh:mm och live-widgets) as safe rich HTML
  * with sleek non-editable Concept chips inside text/edit surfaces.
  */
-export declare function renderRichConceptHtml(rawText: any, { resolveToken, graphResolved, catalog, allowUnmatchedMention, getWidgetState, getRoomTimer, getRoomContext, widgetScope, now }?: {
+export declare function renderRichConceptHtml(rawText: any, { resolveToken, graphResolved, catalog, allowUnmatchedMention, getWidgetState, getRoomTimer, getRoomContext, widgetScope, now, preserveContextTokens }?: {
     allowUnmatchedMention?: boolean | undefined;
     catalog?: null | undefined;
     getRoomContext?: null | undefined;
@@ -27,6 +43,7 @@ export declare function renderRichConceptHtml(rawText: any, { resolveToken, grap
     getWidgetState?: null | undefined;
     graphResolved?: null | undefined;
     now?: number | undefined;
+    preserveContextTokens?: boolean | undefined;
     resolveToken?: null | undefined;
     widgetScope?: string | undefined;
 }): string;

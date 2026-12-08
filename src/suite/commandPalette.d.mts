@@ -1,64 +1,6 @@
-/** Returnerar `true` när den gemensamma Ctrl+K-kommandopaletten är öppen. */
-export declare function isCommandPaletteOpen(): boolean;
-/** Registrerar eller avregistrerar en öppen modal-backdrop (även inne i Shadow DOM). */
-export declare function trackOpenSuiteModal(backdropEl: any, isOpen?: boolean): void;
-/** Returnerar `true` när Ctrl+K-paletten eller en gemensam Concept-modal (/about, /revisions, media-viewer) är öppen. */
-export declare function isSuiteModalOpen(): boolean;
-/** Returnerar `true` om en tangentbordshändelse kommer inifrån en gemensam palett eller svit-modal. */
-export declare function isEventInsideSuiteModal(e: any): any;
-/**
- * Registrerar en Concept-komponent som värd för global `Ctrl+K` / `Cmd+K`-kommandopalett.
- */
-export declare function registerCommandHost(hostEl: any, getProvider?: () => {}): () => void;
-export declare function listRegisteredCommandHosts(): any[];
-/** Läser och rensar en väntande palett-intention (t.ex. öppna via Ctrl+K i hybrid-läge i stället för rent Infoga-läge). */
-export declare function consumePendingPaletteIntent(): any;
-/**
- * Samlar kapabiliteter och kontext från aktivt verktyg, `docBar`-provider samt bubblande `concept-command-collect`.
- */
-export declare function collectCommandContext(hostEl: any, overrides?: {}): {
-    hostEl: any;
-    tool: any;
-    readonly roomId: string;
-    readonly server: string;
-    hasFinder: boolean;
-    getTitle: () => string;
-    getAccess: () => any;
-    isAdmin: () => boolean;
-    getShareUrl: () => string;
-    getTheme: () => string;
-    toast: (msg: any) => any;
-    getOpenTabs: () => any[];
-    getHostDocs: () => any[];
-    getLiveActions: () => any[];
-    getMoveActions: () => any[];
-    extraCommands: any[];
-    save: any;
-    undo: any;
-    redo: any;
-    openSearch: any;
-    setTheme: any;
-    openQr: any;
-    openExport: any;
-    exportFormat: any;
-    openHistory: any;
-    openAi: any;
-    openInbox: any;
-    renameDoc: any;
-    listDocs: any;
-    openDoc: any;
-    duplicateDoc: any;
-    newDoc: any;
-    setAccess: any;
-    inviteEmail: any;
-    copyShareUrl: any;
-    metadata: any;
-    openShareModal: any;
-    openAbout: any;
-    openRevisions: any;
-    openClipboard: any;
-    sendToTool: any;
-};
+export { collectCommandContext } from './commandPaletteContext.mjs';
+export { consumePendingPaletteIntent, getTopSuiteOverlay, hasOpenSuiteOverlay, isCommandPaletteOpen, isEventInsideSuiteModal, isSuiteModalOpen, listRegisteredCommandHosts, registerCommandHost, trackOpenSuiteModal } from './commandPaletteHosts.mjs';
+export { BUILTIN_MASTER_COMMANDS, COMMAND_COLLECT_EVENT, registerGlobalCommand, unregisterGlobalCommand } from './commands.mjs';
 /**
  * Öppnar den gemensamma Ctrl+K-kommandopaletten & Magic Finder i angiven container.
  * @param {{
@@ -72,12 +14,17 @@ export declare function collectCommandContext(hostEl: any, overrides?: {}): {
  *  onCreateTool?: ((spec: Record<string, unknown>) => void | Promise<void>) | null,
  *  initialMode?: 'hybrid' | 'insert',
  *  initialQuery?: string,
+ *  workspace?: Record<string, unknown> | Array<Record<string, unknown>> | null,
  *  contextOverrides?: Record<string, unknown> | null,
  *  finderHelpers?: {
  *   CATEGORIES?: Array<{ id: string, label: string }>,
  *   INSERT_MODES?: Array<{ id: string, label: string, hint: string }>,
  *   extractRoomSlices?: (tool: string, doc: unknown, roomId: string, title?: string) => Array<Record<string, unknown>>,
  *   extractFileSlices?: (file?: { name?: string, mimeType?: string, textContent?: string, dataUrl?: string }) => Array<Record<string, unknown>>,
+ *   filterFinderItems?: (items: Array<Record<string, unknown>>, query?: string, ctx?: Record<string, unknown>) => Array<Record<string, unknown>>,
+ *   searchWorkspaceFinder?: (workspaceInput: Record<string, unknown>, query?: string, ctx?: Record<string, unknown>) => Array<Record<string, unknown>>,
+ *   queryWorkspaceForPalette?: (workspaceInput: Record<string, unknown> | Array<Record<string, unknown>>, query?: string, ctx?: Record<string, unknown>) => Record<string, unknown>,
+ *   fetchRemoteWorkspacePaletteQuery?: (apiBase: string, query?: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown> | null>,
  *   prepareFinderInsertItems?: (items: unknown[], mode: string) => unknown[],
  *   readLocalFile?: (file: File) => Promise<Array<Record<string, unknown>>>,
  *   listFinderProviders?: () => Array<{ search: (query: string, ctx: Record<string, unknown>) => unknown }>,
@@ -86,7 +33,7 @@ export declare function collectCommandContext(hostEl: any, overrides?: {}): {
  *  } | null
  * }} [opts]
  */
-export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBase, unlockedTools, getSourceDocs, onInsert, onCreateTool, initialMode, initialQuery, contextOverrides, finderHelpers }?: {
+export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBase, unlockedTools, getSourceDocs, onInsert, onCreateTool, initialMode, initialQuery, workspace, contextOverrides, finderHelpers }?: {
     mountEl?: HTMLElement | ShadowRoot | null;
     hostEl?: HTMLElement | null;
     targetTool?: string;
@@ -104,6 +51,7 @@ export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBas
     onCreateTool?: ((spec: Record<string, unknown>) => void | Promise<void>) | null;
     initialMode?: 'hybrid' | 'insert';
     initialQuery?: string;
+    workspace?: Record<string, unknown> | Array<Record<string, unknown>> | null;
     contextOverrides?: Record<string, unknown> | null;
     finderHelpers?: {
         CATEGORIES?: Array<{
@@ -122,6 +70,10 @@ export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBas
             textContent?: string;
             dataUrl?: string;
         }) => Array<Record<string, unknown>>;
+        filterFinderItems?: (items: Array<Record<string, unknown>>, query?: string, ctx?: Record<string, unknown>) => Array<Record<string, unknown>>;
+        searchWorkspaceFinder?: (workspaceInput: Record<string, unknown>, query?: string, ctx?: Record<string, unknown>) => Array<Record<string, unknown>>;
+        queryWorkspaceForPalette?: (workspaceInput: Record<string, unknown> | Array<Record<string, unknown>>, query?: string, ctx?: Record<string, unknown>) => Record<string, unknown>;
+        fetchRemoteWorkspacePaletteQuery?: (apiBase: string, query?: string, opts?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
         prepareFinderInsertItems?: (items: unknown[], mode: string) => unknown[];
         readLocalFile?: (file: File) => Promise<Array<Record<string, unknown>>>;
         listFinderProviders?: () => Array<{
@@ -139,12 +91,20 @@ export declare function openCommandPalette({ mountEl, hostEl, targetTool, apiBas
 /**
  * Öppnar den enade kommandopaletten för ett registrerat Concept-verktyg (eller dess aktiva Studio-flik).
  * @param {HTMLElement | null} hostEl
- * @param {{ initialMode?: 'hybrid' | 'insert', initialQuery?: string, toggle?: boolean }} [opts]
+ * @param {{ initialMode?: 'hybrid' | 'insert', initialQuery?: string, toggle?: boolean, workspace?: Record<string, unknown> | Array<Record<string, unknown>> | null, contextOverrides?: Record<string, unknown> | null }} [opts]
  */
-export declare function openPaletteForHost(hostEl: HTMLElement | null, { initialMode, initialQuery, toggle }?: {
+export declare function openPaletteForHost(hostEl: HTMLElement | null, { initialMode, initialQuery, toggle, workspace, contextOverrides }?: {
     initialMode?: 'hybrid' | 'insert';
     initialQuery?: string;
     toggle?: boolean;
+    workspace?: Record<string, unknown> | Array<Record<string, unknown>> | null;
+    contextOverrides?: Record<string, unknown> | null;
 }): any;
 export declare function openPaletteForActiveHost(opts?: {}): any;
-export { BUILTIN_MASTER_COMMANDS, COMMAND_COLLECT_EVENT, registerGlobalCommand, unregisterGlobalCommand } from './commands.mjs';
+/**
+ * Öppnar klassiska Öppna-väljaren (Ctrl+O) för angiven Concept-värd (eller aktiv Studio-flik).
+ * @param {HTMLElement | null} hostEl
+ * @param {Record<string, unknown>} [opts]
+ */
+export declare function openDocumentPickerForHost(hostEl: HTMLElement | null, opts?: Record<string, unknown>): any;
+export declare function openDocumentPickerForActiveHost(opts?: {}): any;

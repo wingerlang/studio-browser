@@ -1,8 +1,10 @@
 // Beroendegraf och härledningskedja ("Formula X-Ray" + Goal Seek-kandidater) för Concept | Ark.
 
 import {cellKey, evaluateSheet, extractFormulaRefTokens, expandRange, parseCellKey, parseColumnRangeRef, parseRangeRef} from './formula.mjs';
+import {finalizeArkLayerProjection, prepareArkLayerProjection} from '../core/layerSecurity.mjs';
 import {expandPrincipalIds} from '../core/security.mjs';
 import {projectSheetItemMetaForPrincipal} from './cellSecurityShift.mjs';
+import {projectSheetGroupEstimatesForPrincipal} from './groupEstimate.mjs';
 
 function cleanSheetToken(sheetPrefix) {
  const raw = String(sheetPrefix || '').trim();
@@ -527,23 +529,19 @@ export function computeFormulaTaint(doc, sheetId, cellSecurityByKey = {}, {decla
 }
 
 /**
- * Evaluerar ett Ark-blad på servern och projicerar celler för `principalId` med formel-taint.
- * Obehöriga eller tainted celler skickar 0 bytes av råvärde eller formel, och `taintedKeys` röjer aldrig dolda celler.
+ * Evaluerar ett Ark-blad på servern och projicerar celler + lagerskydd för `principalId` med formel-taint.
  * @param {Record<string, any>} doc
  * @param {string} sheetId
  * @param {string} principalId
- * @param {Record<string, { labels?: string[], rules?: any[], inheritParent?: boolean, denyMode?: 'invisible' | 'redacted' }>} [cellSecurityByKey]
- * @param {{ directory?: any, labelRegistry?: any, declassifiedKeys?: Iterable<string>, sheetAccessAllowed?: boolean }} [opts]
+ * @param {Record<string, any>} [cellSecurityByKey]
+ * @param {{ directory?: any, labelRegistry?: any, declassifiedKeys?: Iterable<string>, sheetAccessAllowed?: boolean, audienceView?: boolean, placeId?: string | null, parentPlaceIds?: string[], resolver?: any }} [opts]
  */
-export function projectArkSheetForPrincipal(
- doc,
- sheetId,
- principalId,
- cellSecurityByKey = {},
- {directory = null, labelRegistry = null, declassifiedKeys = new Set(), sheetAccessAllowed = true} = {}
-) {
+export function projectArkSheetForPrincipal(doc, sheetId, principalId, cellSecurityByKey = {}, opts = {}) {
+ const {directory = null, labelRegistry = null, declassifiedKeys = new Set(), sheetAccessAllowed = true} = opts || {};
  const evaluated = evaluateSheet(doc, sheetId);
- const taint = computeFormulaTaint(doc, sheetId, cellSecurityByKey, {declassifiedKeys});
+ const prepared = prepareArkLayerProjection(doc, sheetId, principalId, cellSecurityByKey, opts);
+ const effSec = prepared.effectiveCellSecurity;
+ const taint = computeFormulaTaint(doc, sheetId, effSec, {declassifiedKeys});
  const expanded = expandPrincipalIds(directory, principalId);
  const projectedCells = {};
 
@@ -657,45 +655,49 @@ export function projectArkSheetForPrincipal(
  const projectedDeclassifiedKeys = Array.isArray(rawSheet?.declassifiedKeys) ? rawSheet.declassifiedKeys.filter(k => isKeyAllowed(k)) : [];
  const projectedScenarios = Array.isArray(rawSheet?.scenarios)
   ? rawSheet.scenarios.map(sc => {
-     if (!sc || typeof sc !== 'object' || !sc.overrides || typeof sc.overrides !== 'object') return sc;
+     if (!sc?.overrides || typeof sc.overrides !== 'object') return sc;
      const nextOverrides = {};
-     for (const [k, v] of Object.entries(sc.overrides)) {
-      if (isKeyAllowed(k)) nextOverrides[k] = v;
-     }
+     for (const [k, v] of Object.entries(sc.overrides)) if (isKeyAllowed(k)) nextOverrides[k] = v;
      return {...sc, overrides: nextOverrides};
     })
   : undefined;
  const {cellMeta: projectedCellMeta, rowMeta: projectedRowMeta} = projectSheetItemMetaForPrincipal(rawSheet, taint.byKey, isKeyAllowed, sheetAccessAllowed);
- return {
-  id: evaluated.id,
-  name: evaluated.name,
-  cells: projectedCells,
-  taintedKeys: [...taint.taintedKeys].filter(k => Boolean(projectedCells[k]) && !projectedCells[k].redacted),
-  cellHistory: projectedCellHistory,
-  cellSecurity: projectedCellSecurity,
-  declassifiedKeys: projectedDeclassifiedKeys,
-  ...(projectedScenarios !== undefined ? {scenarios: projectedScenarios} : {}),
-  ...(projectedCellMeta !== undefined ? {cellMeta: projectedCellMeta} : {}),
-  ...(projectedRowMeta !== undefined ? {rowMeta: projectedRowMeta} : {})
- };
+ const projectedGroupEstimates = projectSheetGroupEstimatesForPrincipal(rawSheet, doc?.facilitate, isKeyAllowed, principalId, projectedCells);
+ return finalizeArkLayerProjection(
+  rawSheet,
+  {
+   id: evaluated.id,
+   name: evaluated.name,
+   cells: projectedCells,
+   taintedKeys: [...taint.taintedKeys].filter(k => Boolean(projectedCells[k]) && !projectedCells[k].redacted),
+   cellHistory: projectedCellHistory,
+   cellSecurity: projectedCellSecurity,
+   declassifiedKeys: projectedDeclassifiedKeys,
+   ...(projectedScenarios !== undefined ? {scenarios: projectedScenarios} : {}),
+   ...(projectedCellMeta !== undefined ? {cellMeta: projectedCellMeta} : {}),
+   ...(projectedRowMeta !== undefined ? {rowMeta: projectedRowMeta} : {}),
+   ...(projectedGroupEstimates !== undefined ? {groupEstimates: projectedGroupEstimates} : {})
+  },
+  prepared
+ );
 }
 
 /**
  * Beräknar riktade impuls-kanter nedströms när en eller flera celler ändras
  * (för live animerad spänningsimpuls längs beroendepilar, inkl. transitiva kedjor som A1 -> B2 -> C3).
  */
-export function computeImpulseEdges(doc, sheetId, changedKeys = [], prevEvalCells = null, nextEvalCells = null, {maxDepth = 5, maxEdges = 28} = {}) {
+export function computeImpulseEdges(doc, sheetId, changedKeys = [], prevEvalCells = null, nextEvalCells = null, {maxDepth = 24, maxEdges = 200} = {}) {
+ const sheet = doc?.sheets?.[sheetId];
+ if (!sheet) return {sourceKeys: [], targetKeys: [], edges: []};
  const normalizedStarts = [];
  const seenStarts = new Set();
  for (const k of Array.isArray(changedKeys) ? changedKeys : []) {
   const canon = parseCellKey(k)?.key;
-  if (!canon || seenStarts.has(canon)) continue;
+  if (!canon || seenStarts.has(canon) || sheet.cells?.[canon]?.redacted) continue;
   seenStarts.add(canon);
   normalizedStarts.push(canon);
  }
- if (!normalizedStarts.length || !doc?.sheets?.[sheetId]) {
-  return {sourceKeys: [], targetKeys: [], edges: []};
- }
+ if (!normalizedStarts.length) return {sourceKeys: [], targetKeys: [], edges: []};
 
  const graph = buildSheetDependencyGraph(doc, sheetId);
  const edges = [];
@@ -709,6 +711,7 @@ export function computeImpulseEdges(doc, sheetId, changedKeys = [], prevEvalCell
   if (depth >= maxDepth) continue;
   const deps = [...(graph.dependents.get(key) || [])];
   for (const depKey of deps) {
+   if (sheet.cells?.[depKey]?.redacted) continue;
    const sig = `${key}->${depKey}`;
    if (!seenEdges.has(sig)) {
     seenEdges.add(sig);

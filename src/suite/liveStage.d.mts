@@ -1,12 +1,6 @@
-export declare const STAGE_TRANSITION_MODES: readonly string[];
+import { STAGE_TRANSITION_MODES, buildCompactQrSvg, buildMobileMorphModel, resolveEffectiveTransition, resolveLiveStageAnchor } from './liveStageCheckin.mjs';
+export { STAGE_TRANSITION_MODES, buildCompactQrSvg, buildMobileMorphModel, resolveEffectiveTransition, resolveLiveStageAnchor };
 export declare const STAGE_MODES: readonly string[];
-/**
- * Löser vilken övergångseffekt som ska användas, och stänger av 3D-rotationer när
- * `prefers-reduced-motion` (`reducedMotion: true`) är aktivt.
- */
-export declare function resolveEffectiveTransition(requested?: string, { reducedMotion }?: {
-    reducedMotion?: boolean | undefined;
-}): string;
 /**
  * Bygger Alt-Tab-kortrutnät från sessionens `stageCards` (filtrerar bort `redacted`).
  */
@@ -14,42 +8,19 @@ export declare function buildAltTabGridModel(sessionView: any, { selectedIndex }
     selectedIndex?: number | undefined;
 }): any;
 /**
- * Mappar sessionens projicerade läge och aktiva Facilitate-fas/synlighet till deltagarmobilens automatiska mobilmorfning.
- */
-export declare function buildMobileMorphModel(sessionView: any, { reducedMotion, facilitate, now }?: {
-    facilitate?: null | undefined;
-    now?: number | undefined;
-    reducedMotion?: boolean | undefined;
-}): {
-    screen: any;
-    status: any;
-    nodeId: any;
-    nodeTitle: any;
-    title: any;
-    interactive: boolean;
-    canInteract: boolean;
-    ctaLabel: any;
-    transition: string;
-    joinCode: any;
-    locked: boolean;
-    showVotes: boolean;
-    showAuthors: boolean;
-    showHidden: boolean;
-    anonymous: boolean;
-    phaseId: string | null;
-    phaseLabel: string | null;
-    remainingMs: number | null;
-    morphState: string;
-};
-/**
  * Bygger presenterarens/regissörens vy-modell inklusive Alt-Tab, körschema, Board-som-slide, Facilitate & Audience View-status.
  */
-export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTabIndex, reducedMotion, qrUrl, canControl, facilitate, now }?: {
+export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTabIndex, reducedMotion, qrUrl, canControl, facilitate, pulseState, attendanceStore, eventId, entraPeople, checkinMode, now }?: {
     altTabIndex?: number | undefined;
     altTabOpen?: boolean | undefined;
+    attendanceStore?: null | undefined;
     canControl?: boolean | undefined;
+    checkinMode?: boolean | undefined;
+    entraPeople?: never[] | undefined;
+    eventId?: string | undefined;
     facilitate?: null | undefined;
     now?: number | undefined;
+    pulseState?: null | undefined;
     qrUrl?: string | undefined;
     reducedMotion?: boolean | undefined;
     sessionView?: null | undefined;
@@ -76,6 +47,21 @@ export declare function buildLiveDirectorModel({ sessionView, altTabOpen, altTab
         label: string;
         title: string;
     } | null;
+    attendance: {
+        enabled: boolean;
+        eventId: string;
+        title: string;
+        checkinCount: number;
+        uniqueParticipants: number;
+        verifiedCount: number;
+        averageRating: number;
+        ratingCount: number;
+        myCheckedIn: boolean;
+        myRating: any;
+        min: number;
+        max: number;
+        liveCounterLabel: string;
+    };
     runOrder: {
         index: any;
         total: any;
@@ -116,6 +102,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -139,6 +140,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -167,6 +183,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -190,6 +221,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -218,6 +264,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -241,6 +302,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -269,6 +345,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -292,6 +383,183 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
+        runOrder: {
+            index: any;
+            total: any;
+            canPrev: boolean;
+            canNext: boolean;
+        };
+        qrSvgHtml: string;
+    };
+    applyPulseState: (nextPulse: any) => {
+        screen: any;
+        status: any;
+        nodeId: any;
+        nodeTitle: any;
+        title: any;
+        interactive: boolean;
+        canInteract: boolean;
+        ctaLabel: any;
+        transition: string;
+        joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
+    } | {
+        sessionId: any;
+        status: any;
+        joinCode: any;
+        activeNodeId: any;
+        activeTitle: any;
+        activeAppType: any;
+        interactionMode: string;
+        roomToggleLabel: string;
+        transition: string;
+        audienceViewActive: boolean;
+        audienceViewLabel: string;
+        canControl: boolean;
+        canReturnFromEmbed: boolean;
+        altTabOpen: boolean;
+        altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
+        runOrder: {
+            index: any;
+            total: any;
+            canPrev: boolean;
+            canNext: boolean;
+        };
+        qrSvgHtml: string;
+    };
+    applyAttendanceStore: (nextStore: any) => {
+        screen: any;
+        status: any;
+        nodeId: any;
+        nodeTitle: any;
+        title: any;
+        interactive: boolean;
+        canInteract: boolean;
+        ctaLabel: any;
+        transition: string;
+        joinCode: any;
+        locked: boolean;
+        showVotes: boolean;
+        showAuthors: boolean;
+        showHidden: boolean;
+        anonymous: boolean;
+        phaseId: string | null;
+        phaseLabel: string | null;
+        remainingMs: number | null;
+        morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
+    } | {
+        sessionId: any;
+        status: any;
+        joinCode: any;
+        activeNodeId: any;
+        activeTitle: any;
+        activeAppType: any;
+        interactionMode: string;
+        roomToggleLabel: string;
+        transition: string;
+        audienceViewActive: boolean;
+        audienceViewLabel: string;
+        canControl: boolean;
+        canReturnFromEmbed: boolean;
+        altTabOpen: boolean;
+        altTabGrid: any;
+        facilitate: {
+            active: boolean;
+            locked: boolean;
+            icon: string;
+            label: string;
+            title: string;
+        } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -322,6 +590,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -345,6 +628,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -373,6 +671,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -396,6 +709,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;
@@ -424,6 +752,21 @@ export declare function createLiveStageController(options?: {}): {
         phaseLabel: string | null;
         remainingMs: number | null;
         morphState: string;
+        checkin: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
     } | {
         sessionId: any;
         status: any;
@@ -447,6 +790,21 @@ export declare function createLiveStageController(options?: {}): {
             label: string;
             title: string;
         } | null;
+        attendance: {
+            enabled: boolean;
+            eventId: string;
+            title: string;
+            checkinCount: number;
+            uniqueParticipants: number;
+            verifiedCount: number;
+            averageRating: number;
+            ratingCount: number;
+            myCheckedIn: boolean;
+            myRating: any;
+            min: number;
+            max: number;
+            liveCounterLabel: string;
+        };
         runOrder: {
             index: any;
             total: any;

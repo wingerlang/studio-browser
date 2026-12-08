@@ -28,17 +28,17 @@ export declare const NOTES_MANIFEST: {
         error: string;
         failedIndex: number;
         failedOp?: undefined;
-        count?: undefined;
         maxRisk?: undefined;
         state?: undefined;
+        count?: undefined;
     } | {
         ok: boolean;
         error: any;
         failedIndex: number;
         failedOp: any;
-        count?: undefined;
         maxRisk?: undefined;
         state?: undefined;
+        count?: undefined;
     } | {
         failedIndex?: undefined;
         failedOp?: undefined;

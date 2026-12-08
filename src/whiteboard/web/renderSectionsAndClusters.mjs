@@ -174,12 +174,13 @@ ${el.sectionCardOrder(id).length >= 2 ? `<button type="button" data-s="stack">${
  btn.closest('.section').append(pop);
  el.openPop = pop;
  pop.addEventListener('click', async e => {
-  const secTone = e.target.closest('[data-sec-tone]')?.dataset.secTone;
+  const tgt = e.target instanceof Element ? e.target : null;
+  const secTone = /** @type {HTMLElement | null} */ (tgt?.closest('[data-sec-tone]'))?.dataset.secTone;
   if (secTone) {
    await el.op({type: 'section.update', id, patch: {color: secTone}});
    return renderPop();
   }
-  const act = e.target.closest('[data-s]')?.dataset.s;
+  const act = /** @type {HTMLElement | null} */ (tgt?.closest('[data-s]'))?.dataset.s;
   if (!act) return;
   const sec = el.doc.sections[id];
   if (!sec) return el.closePopover();

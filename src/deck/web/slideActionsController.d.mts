@@ -38,3 +38,5 @@ export declare function checkNewDeckReactions(el: any): void;
 export declare function updateDeckTimerChip(el: any): void;
 export declare function syncDeckLiveClockTimer(el: any, slide: any): void;
 export declare function updateDeckOnlineChips(el: any): void;
+export declare function showDeckToast(el: any, message: any, durationMs?: number): void;
+export declare function applyDeckSuggestedEdit(el: any, review: any): Promise<boolean>;

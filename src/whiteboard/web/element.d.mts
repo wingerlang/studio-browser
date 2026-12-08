@@ -9,6 +9,7 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     doc: any;
     me: any;
     meta: any;
+    rt: any;
     selected: any;
     editing: any;
     editingTitle: boolean;
@@ -133,10 +134,10 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     static observedAttributes: string[];
     constructor();
     _setNodeHtml(node: any, html: any): void;
-    get server(): any;
+    get server(): string;
     get apiBase(): string;
     get boardId(): string;
-    get adminKey(): any;
+    get adminKey(): string;
     get isAdmin(): boolean;
     graphHeaders(): {
         'content-type': string;
@@ -151,16 +152,29 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     getRoomTimerValue(id: any): any;
     getRoomUrl(): string;
     getRoomContextValue(): {
-        doc: any;
-        actorId: any;
-        actor: any;
-        onlineCount: number;
-        onlineParticipants: any[];
-        participants: {
-            id: any;
-            name: any;
-        }[];
-        roomUrl: any;
+        actorId?: string;
+        trackDocCycle?: boolean;
+        graph?: unknown;
+        directory?: unknown;
+        labelRegistry?: unknown;
+        now?: string | number;
+        scopeId?: string;
+        workspace?: unknown;
+        attendanceStore?: unknown;
+        entraPeople?: unknown;
+        onlineCount?: number;
+        doc: (Record<string, unknown> & {
+            id?: string;
+            liveWidgets?: Record<string, unknown>;
+            audienceView?: boolean;
+        }) | null;
+        viewerPrincipalId: string;
+        audienceView: boolean;
+        embedDepth: number;
+        maxEmbedDepth: number;
+        visitedIds: Set<string>;
+        resolveGoal: (dsl: any, parsed?: null) => Record<string, unknown>;
+        resolveView: (dsl: any, nextCtx?: {}) => Record<string, unknown>;
     };
     updateOnlineChips(): void;
     handleWidgetAction(act: any): any;
@@ -254,6 +268,12 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     cancelDrag(): void;
     select(id: any): void;
     openSearch(): void;
+    openFinder(): {
+        close: () => void;
+        handleEscape: () => void;
+        isClosed: () => boolean;
+        backdrop: HTMLDivElement;
+    } | null;
     copySelectedNotes(e?: null, opts?: {}): boolean;
     handleCopyEvent(e: any): void;
     handleBoardPasteEvent(e: any): void;
@@ -266,33 +286,16 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     hideStackPeek(): void;
     canAddNotes(): boolean;
     closeTopPopover(): boolean;
-    buildNoteCloneOp(note: any, dx?: number, dy?: number): {
-        type: string;
-        id: string;
-        kind: any;
-        shape: any;
-        title: string;
-        text: string;
-        color: any;
-        pinned: boolean;
-        tabId: any;
-        x: number;
-        y: number;
-        w: any;
-        h: any;
-        cardStyle: any;
-        font?: any;
-        tags?: any[] | undefined;
-        collapsed?: boolean | undefined;
-        anonymous?: boolean | undefined;
-        liveRef?: any;
-    };
+    buildNoteCloneOp(note: any, dx?: number, dy?: number): Record<string, unknown>;
     commitBatchOps(ops: any, label: any): Promise<boolean>;
     duplicateSelectedNotes(): Promise<boolean>;
     bulkDeleteSelected(): Promise<void>;
     runBoardSpatialLayout(action: any, targetNotes?: null): Promise<boolean>;
     renderBulkBar(): void;
-    getSearchPeople(): any;
+    getSearchPeople(): {
+        id: any;
+        name: any;
+    }[];
     applySearchState(): void;
     focusSearchMatch(idx: any): void;
     startEdit(id: any, opts?: {}): void;
@@ -300,7 +303,7 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     startTitleEdit(): void;
     startSectionEdit(id: any, field?: string): void;
     noteAction(act: any, id: any, btn: any): any;
-    popover(kind: any, id: any, btn: any): void;
+    openNotePopover(kind: any, id: any, btn: any): void;
     closePopover: (e: any) => void;
     toggleThemePop(): void;
     closeThemePop: (e: any) => void;
@@ -411,5 +414,5 @@ export declare class EmergensWhiteboard extends ConceptToolElement {
     renderNudge(): void;
     importToolItems(items: any): Promise<void>;
     renderEmbeds(): void;
-    applySuggestedEdit(review: any): boolean;
+    applySuggestedEdit(review: any): Promise<boolean>;
 }

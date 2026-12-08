@@ -161,7 +161,6 @@ export function renderBoardParticipantsDrawer(el) {
   renderParticipantsDrawerHtml({
    participants,
    selectedId: el.highlightPersonId,
-   open: el.drawerOpen,
    pinned: el.drawerPinned,
    anonymousMode: anon,
    followingId: el.following,

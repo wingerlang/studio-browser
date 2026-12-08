@@ -2,7 +2,9 @@
 // Ren ESM utan Node-beroenden.
 
 import {mergeItemMetaList, stripItemMetaForRedacted} from '../core/itemMeta.mjs';
+import {normalizeColumnSecurityKey, normalizeRowSecurityKey} from '../core/layerSecurity.mjs';
 import {cellKey, parseCellKey} from './formula.mjs';
+import {colIndexToLabel} from './formulaRanges.mjs';
 
 function splitSheetPrefix(rawKey) {
  const s = String(rawKey ?? '').trim();
@@ -173,6 +175,32 @@ export function shiftSheetCellSecurity(sheet, dCol, dRow, {minCol = 0, minRow = 
   }
   sheet.declassifiedKeys = nextDeclass;
  }
+
+ if (dCol !== 0 && sheet.columnSecurity && typeof sheet.columnSecurity === 'object') {
+  const nextColSec = {};
+  for (const [rawK, rule] of Object.entries(sheet.columnSecurity)) {
+   const col = normalizeColumnSecurityKey(rawK);
+   if (col < 0) continue;
+   if (dCol < 0 && col >= minCol && col < minCol - dCol) continue;
+   const newCol = col >= minCol ? col + dCol : col;
+   if (newCol < 0) continue;
+   const outKey = /^\d+$/.test(String(rawK).trim()) ? String(newCol) : colIndexToLabel(newCol);
+   nextColSec[outKey] = rule;
+  }
+  sheet.columnSecurity = nextColSec;
+ }
+
+ if (dRow !== 0 && sheet.rowSecurity && typeof sheet.rowSecurity === 'object') {
+  const nextRowSec = {};
+  for (const [rawK, rule] of Object.entries(sheet.rowSecurity)) {
+   const row = normalizeRowSecurityKey(rawK);
+   if (row < 0) continue;
+   if (dRow < 0 && row >= minRow && row < minRow - dRow) continue;
+   const newRow = row >= minRow ? row + dRow : row;
+   if (newRow >= 0) nextRowSec[String(newRow)] = rule;
+  }
+  sheet.rowSecurity = nextRowSec;
+ }
 }
 
 /**
@@ -241,6 +269,17 @@ export function remapSheetCellMetadata(sheet, resolveMovedCoord) {
    nextRowMeta[String(targetRow)] = meta;
   }
   sheet.rowMeta = nextRowMeta;
+ }
+
+ if (sheet.lockedTargets && typeof sheet.lockedTargets === 'object') {
+  const nextLocks = {};
+  for (const [rawTKey, lock] of Object.entries(sheet.lockedTargets)) {
+   if (!lock || typeof lock !== 'object') continue;
+   const nextT = remapRawKey(lock.targetKey || rawTKey);
+   const nextB = lock.byKey ? remapRawKey(lock.byKey) : '';
+   nextLocks[nextT] = {...lock, targetKey: nextT, ...(nextB ? {byKey: nextB} : {})};
+  }
+  sheet.lockedTargets = nextLocks;
  }
 }
 

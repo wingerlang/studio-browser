@@ -1,10 +1,24 @@
 // Delad Apple-stilren @-, {{…}}-, /link-, /data-, /sum- & /img-referensväljare för alla Concept-editorer.
 // Visas enbart vid aktiv trigger — noll brus i viloläge. Infogar levande Concept-chips i contenteditable.
 
-import {createChipElement, evaluateSyncChipExpression, resolveClockBuiltinToken} from './conceptChips.mjs';
+import {classifyTokenToChip, createChipElement, evaluateSyncChipExpression, resolveClockBuiltinToken} from './conceptChips.mjs';
 import {fetchGraphCatalog, fetchMediaCatalog, queryLiveSpaceDocs} from './graphClient.mjs';
-import {STATUS_STATES, createCountdownToken, createQrToken, createTimerToken, createWidgetId, parseCountdownSpec, parseTimerSpec} from './liveWidgets.mjs';
-import {escHtml} from './tokens.mjs';
+import {
+ STATUS_STATES,
+ WORKFLOW_CHIP_ICONS,
+ WORKFLOW_SLASH_MODES,
+ buildSlashWidgetCatalog,
+ buildWorkflowSlashSuggestions,
+ createCountdownToken,
+ createQrToken,
+ createTimerToken,
+ createWidgetId,
+ parseCountdownSpec,
+ parseDiceToken,
+ parseTimerSpec
+} from './liveWidgets.mjs';
+import {escHtml, resolveElementThemeMode} from './tokens.mjs';
+import {handleTopSuiteOverlayEscape, hasOpenSuiteOverlay, isTopSuiteOverlay, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 const boundRoots = new WeakSet();
 
@@ -15,6 +29,7 @@ const KIND_BADGES = {
  'entra-org': '🏢',
  const: '⚡',
  stream: '◉',
+ msg: '✉',
  clock: '🕒',
  'ark-range': '⊞',
  'room-link': '↗',
@@ -23,6 +38,7 @@ const KIND_BADGES = {
  'action-finder': '✦',
  'action-open-data': '📊',
  'action-open-media': '🗂',
+ 'action-open-messages': '✉️',
  'action-upload-image': '📤',
  'deck-token': '⚡',
  'slash-action': '⌘',
@@ -33,7 +49,10 @@ const KIND_BADGES = {
  'widget-pick': '🎲',
  'widget-progress': '✅',
  'widget-online': '👥',
- 'widget-qr': '▣'
+ 'widget-qr': '▣',
+ ...Object.fromEntries(Object.entries(WORKFLOW_CHIP_ICONS).map(([k, v]) => [`widget-${k}`, v])),
+ 'widget-signera': '✍',
+ 'widget-dice': '🎲'
 };
 
 const QUICK_CLOCK_SPECS = [
@@ -92,6 +111,100 @@ function buildQuickWidgetAtSuggestions() {
    detail: 'Antal aktiva i rummet'
   }
  ];
+}
+
+const MUSTACHE_DICE_PRESETS = [
+ {spec: 'dice', token: 'dice', detail: 'Slå 1d6 tärning', key: 'dice tärning tarning d6'},
+ {spec: '2d6', token: '2d6', detail: 'Slå 2×6-sidig tärning', key: '2d6 dice tärning'},
+ {spec: 'd20', token: 'd20', detail: 'Slå 20-sidig tärning', key: 'd20 1d20 dice tärning'},
+ {spec: 'd100', token: 'd100', detail: 'Slå 100-sidig tärning', key: 'd100 dice tärning procent'}
+];
+
+function buildMustacheQuickWidgetSuggestions() {
+ return [
+  {
+   kind: 'widget-timer',
+   id: 'w:timer:5m',
+   key: 'timer 5m nedräkning',
+   label: '{{timer}}',
+   formulaToken: 'timer',
+   insertText: '{{timer}}',
+   detail: 'Nedräkningstimer (5 min)'
+  },
+  {
+   kind: 'widget-timer',
+   id: 'w:timer:10m',
+   key: 'timer 10m paus',
+   label: '{{timer:10m; Paus}}',
+   formulaToken: 'timer:10m; Paus',
+   insertText: '{{timer:10m; Paus}}',
+   detail: '10 min paus-timer'
+  },
+  {
+   kind: 'widget-stopwatch',
+   id: 'w:stopwatch',
+   key: 'tidtagning stopwatch',
+   label: '{{tidtagning}}',
+   formulaToken: 'tidtagning',
+   insertText: '{{tidtagning}}',
+   detail: 'Uppräknande tidtagning'
+  },
+  {
+   kind: 'widget-pomodoro',
+   id: 'w:pomodoro',
+   key: 'pomodoro fokus',
+   label: '{{pomodoro}}',
+   formulaToken: 'pomodoro',
+   insertText: '{{pomodoro}}',
+   detail: 'Fokustimer (25/5 min)'
+  }
+ ];
+}
+
+function makeDiceSuggestionItem(spec, token, detail, key) {
+ return {
+  kind: 'widget-dice',
+  id: `widget:dice:${spec}`,
+  key: key || `${spec} dice tärning`,
+  label: `{{${token}}}`,
+  formulaToken: token,
+  insertText: `{{${token}}}`,
+  detail
+ };
+}
+
+function buildMustacheDiceSuggestions(query) {
+ const rawQ = String(query || '')
+  .trim()
+  .toLowerCase();
+ const items = [];
+ const seen = new Set();
+ const addItem = (spec, token, detail, key) => {
+  const k = token.toLowerCase();
+  if (seen.has(k)) return;
+  seen.add(k);
+  items.push(makeDiceSuggestionItem(spec, token, detail, key));
+ };
+ if (rawQ) {
+  const parsed = parseDiceToken(`{{${rawQ}}}`);
+  if (parsed) {
+   const countTxt = parsed.count > 1 ? `${parsed.count}×` : '';
+   addItem(parsed.spec, parsed.spec, `Slå ${countTxt}${parsed.sides}-sidig tärning`, `${parsed.spec} ${rawQ} dice tärning`);
+  }
+  const partialMatch = rawQ.match(/^(\d{0,2})d$/i);
+  if (partialMatch) {
+   const prefix = partialMatch[1] ? `${Math.max(1, Math.min(12, Number(partialMatch[1])))}` : '';
+   for (const sides of [6, 10, 20]) {
+    const spec = `${prefix}d${sides}`;
+    const countTxt = prefix && Number(prefix) > 1 ? `${prefix}×` : '';
+    addItem(spec, spec, `Slå ${countTxt}${sides}-sidig tärning`, `${spec} ${rawQ} dice tärning`);
+   }
+  }
+ }
+ for (const p of MUSTACHE_DICE_PRESETS) {
+  addItem(p.spec, p.token, p.detail, p.key);
+ }
+ return items;
 }
 
 function buildWidgetSlashSuggestions(mode, rawQuery) {
@@ -357,7 +470,7 @@ function getEditableTextContext(el, shadowRoot) {
  return {before: full, after: '', caret: full.length, textNode: null, nodeOffset: full.length};
 }
 
-function matchTriggerInText(before, after, pos, {enableSlash = false} = {}) {
+export function matchTriggerInText(before, after, pos, {enableSlash = false} = {}) {
  const openIdx = before.lastIndexOf('{{');
  const closeIdx = before.lastIndexOf('}}');
  if (openIdx >= 0 && openIdx > closeIdx) {
@@ -426,6 +539,14 @@ function matchTriggerInText(before, after, pos, {enableSlash = false} = {}) {
   return {mode: '/img', start, end: pos, query};
  }
 
+ const msgMatch = before.match(/(?:^|[\s(])(\/(?:msg|mejl|meddelande)(?:\s+([^\n]*))?)$/i);
+ if (msgMatch) {
+  const fullToken = msgMatch[1];
+  const query = (msgMatch[2] || '').trim();
+  const start = pos - fullToken.length;
+  return {mode: '/msg', start, end: pos, query};
+ }
+
  const widgetSlashPatterns = [
   {mode: '/timer', re: /(?:^|[\s(])(\/timer(?:\s+([^\n]*))?)$/i},
   {mode: '/status', re: /(?:^|[\s(])(\/status(?:\s+([^\n]*))?)$/i},
@@ -433,7 +554,21 @@ function matchTriggerInText(before, after, pos, {enableSlash = false} = {}) {
   {mode: '/countdown', re: /(?:^|[\s(])(\/(?:countdown|nedräkning|nedrakning)(?:\s+([^\n]*))?)$/i},
   {mode: '/slumpa', re: /(?:^|[\s(])(\/(?:slumpa|pick)(?:\s+([^\n]*))?)$/i},
   {mode: '/progress', re: /(?:^|[\s(])(\/(?:progress|framsteg)(?:\s+([^\n]*))?)$/i},
-  {mode: '/qr', re: /(?:^|[\s(])(\/qr(?:\s+([^\n]*))?)$/i}
+  {mode: '/qr', re: /(?:^|[\s(])(\/qr(?:\s+([^\n]*))?)$/i},
+  {mode: '/todo', re: /(?:^|[\s(])(\/(?:todo|attgöra|attgora)(?:\s+([^\n]*))?)$/i},
+  {mode: '/beslut', re: /(?:^|[\s(])(\/(?:beslut|decision)(?:\s+([^\n]*))?)$/i},
+  {mode: '/checka-in', re: /(?:^|[\s(])(\/(?:checka-in|checkain|checkin)(?:\s+([^\n]*))?)$/i},
+  {mode: '/mål', re: /(?:^|[\s(])(\/(?:mål|mal|goal)(?:\s+([^\n]*))?)$/i},
+  {mode: '/vy', re: /(?:^|[\s(])(\/(?:vy|view)(?:\s+([^\n]*))?)$/i},
+  {mode: '/räknare', re: /(?:^|[\s(])(\/(?:räknare|raknare|counter)(?:\s+([^\n]*))?)$/i},
+  {mode: '/betyg', re: /(?:^|[\s(])(\/(?:betyg|rating)(?:\s+([^\n]*))?)$/i},
+  {mode: '/slantsingling', re: /(?:^|[\s(])(\/(?:slantsingling|coin)(?:\s+([^\n]*))?)$/i},
+  {mode: '/hjul', re: /(?:^|[\s(])(\/(?:hjul|wheel)(?:\s+([^\n]*))?)$/i},
+  {mode: '/trafikljus', re: /(?:^|[\s(])(\/(?:trafikljus|rag)(?:\s+([^\n]*))?)$/i},
+  {mode: '/tidtagning', re: /(?:^|[\s(])(\/(?:tidtagning|stopwatch)(?:\s+([^\n]*))?)$/i},
+  {mode: '/pomodoro', re: /(?:^|[\s(])(\/(?:pomodoro|fokus)(?:\s+([^\n]*))?)$/i},
+  {mode: '/signera', re: /(?:^|[\s(])(\/(?:signera|approve|godkänn|godkann)(?:\s+([^\n]*))?)$/i},
+  {mode: '/tärning', re: /(?:^|[\s(])(\/(?:tärning|tarning|dice)(?:\s+([^\n]*))?)$/i}
  ];
  for (const {mode, re} of widgetSlashPatterns) {
   const m = before.match(re);
@@ -484,6 +619,7 @@ function resolveInsertionText(item, triggerInfo, {humanMentions = false} = {}) {
   item.kind === 'slash-action' ||
   item.kind === 'action-open-data' ||
   item.kind === 'action-open-media' ||
+  item.kind === 'action-open-messages' ||
   item.kind === 'action-upload-image' ||
   item.kind === 'media-image'
  ) {
@@ -511,6 +647,7 @@ function shouldInsertRichChip(item, triggerInfo, {humanMentions = false} = {}) {
   item.kind === 'room-link' ||
   item.kind === 'const' ||
   item.kind === 'stream' ||
+  item.kind === 'msg' ||
   item.kind === 'ark-range' ||
   item.kind === 'formula' ||
   item.kind === 'clock' ||
@@ -530,10 +667,19 @@ function shouldInsertRichChip(item, triggerInfo, {humanMentions = false} = {}) {
 function chipDisplayLabel(item, rawToken) {
  if (String(item.kind || '').startsWith('widget-')) return '';
  if (item.kind === 'entra-person') {
-  const handle = String(item.handle || item.displayName || '')
+  const rawHandle = String(item.handle || item.displayName || '')
    .replace(/^@+/, '')
    .trim()
    .split(/\s+/)[0];
+  const firstDisp = String(item.displayName || '')
+   .trim()
+   .split(/\s+/)[0];
+  const fold = s =>
+   String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const handle = firstDisp && rawHandle && fold(firstDisp) === fold(rawHandle) ? firstDisp : rawHandle;
   return `@${handle || 'kollega'}`;
  }
  if (item.kind === 'room-link') return String(item.title || item.label || 'Dokument');
@@ -546,6 +692,9 @@ function chipDisplayLabel(item, rawToken) {
    return `${item.value}${item.unit ? ` ${item.unit}` : ''}`;
   }
   return item.label || rawToken;
+ }
+ if (item.kind === 'msg') {
+  return String(item.subject || item.label || rawToken);
  }
  if (item.kind === 'clock') {
   return String(item.value || resolveClockBuiltinToken(rawToken)?.value || rawToken);
@@ -670,7 +819,9 @@ function createPickerSession({
  getExtraItems = null,
  enableSlash = false,
  onAction = null,
- humanMentions = false
+ humanMentions = false,
+ resolveToken = null,
+ preserveContextTokens = false
 }) {
  let pop = null;
  let items = [];
@@ -684,6 +835,7 @@ function createPickerSession({
  const close = () => {
   clearTimeout(blurTimer);
   blurTimer = null;
+  if (pop) removeSuiteOverlay(pop);
   pop?.remove();
   pop = null;
   items = [];
@@ -738,7 +890,10 @@ function createPickerSession({
    const sel = shadowRoot?.getSelection?.() || globalThis.getSelection?.();
 
    if (richChipItem && replacementText && typeof document?.createTextNode === 'function' && trig.textNode.parentNode) {
-    const chipEl = createChipElement(richChipItem, chipDisplayLabel(richChipItem, replacementText), replacementText);
+    const chipEl = createChipElement(richChipItem, chipDisplayLabel(richChipItem, replacementText), replacementText, {
+     resolveToken,
+     preserveContextTokens
+    });
     replaceTextNodeRangeWithChip({textNode: trig.textNode, start, end, chipEl, shadowRoot});
    } else {
     trig.textNode.textContent = `${beforeNode}${replacementText}${afterNode}`;
@@ -762,7 +917,10 @@ function createPickerSession({
     }
    }
   } else if (richChipItem && replacementText && typeof document?.createTextNode === 'function') {
-   const chipEl = createChipElement(richChipItem, chipDisplayLabel(richChipItem, replacementText), replacementText);
+   const chipEl = createChipElement(richChipItem, chipDisplayLabel(richChipItem, replacementText), replacementText, {
+    resolveToken,
+    preserveContextTokens
+   });
    const childNodes = Array.from(el.childNodes || []);
    const hasExistingMarkup = childNodes.some(n => n?.nodeType === 1);
    if (hasExistingMarkup) {
@@ -854,6 +1012,12 @@ function createPickerSession({
    onOpenView?.('media');
    return;
   }
+  if (item.kind === 'action-open-messages') {
+   removeTriggerFromElement(el, prevTrigger, '');
+   close();
+   onOpenView?.('messages');
+   return;
+  }
   if (item.kind === 'action-upload-image') {
    removeTriggerFromElement(el, prevTrigger, '');
    close();
@@ -918,24 +1082,33 @@ function createPickerSession({
 
  const renderPop = () => {
   if (!items.length || !activeEl) {
+   if (pop) removeSuiteOverlay(pop);
    pop?.remove();
    pop = null;
    return;
   }
+  const isLight = resolveElementThemeMode(popoverHostEl || shadowRoot || activeEl) === 'light';
   if (!pop) {
    pop = document.createElement('div');
    pop.className = 'suite-ref-popover';
    pop.setAttribute('role', 'listbox');
-   pop.style.cssText =
-    'position:fixed;z-index:9999;min-width:292px;max-width:420px;max-height:280px;overflow-y:auto;padding:6px;border-radius:2px;background:rgba(15,23,42,.98);color:#f8fafc;border:1px solid rgba(148,163,184,.34);box-shadow:0 18px 40px rgba(0,0,0,.52);font-family:system-ui,sans-serif;font-size:12.5px';
+   pop.setAttribute('data-theme-mode', isLight ? 'light' : 'dark');
+   pop.style.cssText = isLight
+    ? 'position:fixed;z-index:10080;min-width:292px;max-width:420px;max-height:280px;overflow-y:auto;padding:6px;border-radius:10px;background:var(--surface,#ffffff);color:var(--ink,#0f172a);border:1px solid var(--line-strong,rgba(15,23,42,.18));box-shadow:0 16px 36px rgba(15,23,42,.18);font-family:var(--font,system-ui,sans-serif);font-size:12.5px'
+    : 'position:fixed;z-index:10080;min-width:292px;max-width:420px;max-height:280px;overflow-y:auto;padding:6px;border-radius:10px;background:var(--surface,rgba(15,23,42,.98));color:var(--ink,#f8fafc);border:1px solid var(--line-strong,rgba(148,163,184,.34));box-shadow:0 18px 40px rgba(0,0,0,.52);font-family:var(--font,system-ui,sans-serif);font-size:12.5px';
    const host = popoverHostEl || shadowRoot || document.body;
    host.appendChild(pop);
+   pushSuiteOverlay({el: pop, kind: 'ref-picker', close});
   }
-  const rect = typeof activeEl.getBoundingClientRect === 'function' ? activeEl.getBoundingClientRect() : {left: 16, bottom: 80};
+  const rect = typeof activeEl.getBoundingClientRect === 'function' ? activeEl.getBoundingClientRect() : {left: 16, top: 48, bottom: 80};
   const vw = globalThis.innerWidth || 1000;
   const vh = globalThis.innerHeight || 700;
   pop.style.left = `${Math.round(Math.max(10, Math.min(vw - 430, rect.left)))}px`;
-  pop.style.top = `${Math.round(Math.max(10, Math.min(vh - 290, rect.bottom + 6)))}px`;
+  const estH = Math.min(280, items.length * 34 + 16);
+  const flipAbove = typeof rect.top === 'number' && rect.bottom + estH + 12 > vh && rect.top > estH + 12;
+  const topPx = flipAbove ? Math.max(10, Math.round(rect.top - estH - 6)) : Math.round(Math.max(10, Math.min(vh - 290, rect.bottom + 6)));
+  pop.style.top = `${topPx}px`;
+  const selBg = isLight ? 'var(--accent-soft,rgba(29,78,216,.12))' : 'var(--accent-soft,rgba(56,189,248,.22))';
   pop.innerHTML = items
    .map((it, idx) => {
     const selected = idx === selectedIdx;
@@ -943,7 +1116,7 @@ function createPickerSession({
      it.kind === 'media-image' && it.url
       ? `<img src="${escHtml(it.url)}" alt="" style="width:24px;height:24px;object-fit:cover;border-radius:2px;flex-shrink:0">`
       : `<span aria-hidden="true" style="opacity:.85;font-size:12px">${KIND_BADGES[it.kind] || '•'}</span>`;
-    return `<button type="button" role="option" aria-selected="${selected ? 'true' : 'false'}" data-rp-idx="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;border:0;border-radius:2px;padding:6px 8px;background:${selected ? 'rgba(56,189,248,.22)' : 'transparent'};color:inherit;cursor:pointer;text-align:left">
+    return `<button type="button" role="option" aria-selected="${selected ? 'true' : 'false'}" data-rp-idx="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;border:0;border-radius:2px;padding:6px 8px;background:${selected ? selBg : 'transparent'};color:inherit;cursor:pointer;text-align:left">
      <span style="display:flex;align-items:center;gap:7px;min-width:0">${thumb}<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(it.label)}</strong></span>
      <span style="opacity:.72;font-size:11px;white-space:nowrap;flex-shrink:0">${escHtml(it.detail || '')}</span>
     </button>`;
@@ -958,22 +1131,80 @@ function createPickerSession({
   });
  };
 
- const tryAutoChipClosedMustache = el => {
+ const makeMustacheChipEl = rawToken => {
+  const inner = String(rawToken || '')
+   .slice(2, -2)
+   .trim();
+  if (!inner) return null;
+  const syncRes = evaluateSyncChipExpression(inner, {});
+  if (syncRes?.matched && syncRes?.ok) {
+   const display = syncRes.display !== undefined && syncRes.display !== '' ? String(syncRes.display) : inner;
+   return createChipElement({kind: 'formula', previewDisplay: display}, display, rawToken);
+  }
+  const widgetChip = classifyTokenToChip(rawToken, {resolveToken, preserveContextTokens});
+  if (widgetChip) {
+   const kindTag = widgetChip.kind === 'data' ? 'deck-token' : `widget-${widgetChip.kind}`;
+   return createChipElement({kind: kindTag, ...widgetChip}, widgetChip.display || inner, rawToken, {
+    resolveToken,
+    preserveContextTokens
+   });
+  }
+  return null;
+ };
+
+ const tryAutoChipClosedMustache = (el, {scanAll = false} = {}) => {
   if (!el || isFormTextControl(el)) return false;
+  if (scanAll) {
+   let converted = 0;
+   let safety = 0;
+   let changed = true;
+   while (changed && safety < 24) {
+    changed = false;
+    safety += 1;
+    const stack = [...(el.childNodes?.length ? el.childNodes : el.children || [])];
+    while (stack.length) {
+     const node = stack.shift();
+     if (!node) continue;
+     if (node.nodeType === 3) {
+      const txt = String(node.textContent || '');
+      const m = txt.match(/\{\{([^{}]+)\}\}/);
+      if (!m || m.index === undefined) continue;
+      const chipEl = makeMustacheChipEl(m[0]);
+      if (!chipEl) continue;
+      if (replaceTextNodeRangeWithChip({textNode: node, start: m.index, end: m.index + m[0].length, chipEl, shadowRoot})) {
+       converted += 1;
+       changed = true;
+       break;
+      }
+     } else if (node.nodeType === 1 && !node.classList?.contains?.('c-chip') && node.getAttribute?.('contenteditable') !== 'false') {
+      const kids = node.childNodes?.length ? node.childNodes : node.children;
+      if (kids?.length) stack.unshift(...kids);
+     }
+    }
+   }
+   if (converted > 0) {
+    close();
+    const synthEv = new Event('input', {bubbles: true});
+    suppressingEvent = synthEv;
+    try {
+     el.dispatchEvent?.(synthEv);
+    } finally {
+     suppressingEvent = null;
+    }
+    return true;
+   }
+   return false;
+  }
+
   const info = getEditableTextContext(el, shadowRoot);
   if (!info.textNode || info.textNode.nodeType !== 3 || !el.contains?.(info.textNode)) return false;
   const m = info.before.match(/\{\{([^{}]+)\}\}$/);
   if (!m) return false;
-  const inner = m[1].trim();
-  if (!inner) return false;
-  const syncRes = evaluateSyncChipExpression(inner, {});
-  if (!syncRes?.matched || !syncRes?.ok) return false;
+  const chipEl = makeMustacheChipEl(m[0]);
+  if (!chipEl) return false;
 
-  const rawToken = m[0];
-  const start = info.before.length - rawToken.length;
+  const start = info.before.length - m[0].length;
   const end = info.before.length;
-  const display = syncRes.display !== undefined && syncRes.display !== '' ? String(syncRes.display) : inner;
-  const chipEl = createChipElement({kind: 'formula', previewDisplay: display}, display, rawToken);
   if (!replaceTextNodeRangeWithChip({textNode: info.textNode, start, end, chipEl, shadowRoot})) {
    return false;
   }
@@ -1011,15 +1242,10 @@ function createPickerSession({
     {kind: 'slash-mode', nextModeText: '/link ', label: '/link · Länka dokument i Concept', detail: 'Öppna länk-väljaren'},
     {kind: 'slash-mode', nextModeText: '/data ', label: '/data · Live-datapunkt (@konst.*)', detail: 'Klistra in nyckeltal'},
     {kind: 'slash-mode', nextModeText: '/stream ', label: '/stream · Levande stream (@stream.*)', detail: 'Webhook, öppet API & MCP'},
+    {kind: 'slash-mode', nextModeText: '/msg ', label: '/msg · Referera till mejl eller meddelande', detail: 'Länka från Concept | Messages'},
     {kind: 'slash-mode', nextModeText: '/sum ', label: '/sum · Beräkna summa / snitt', detail: 'Skapa formel'},
     {kind: 'slash-mode', nextModeText: '/img ', label: '/img · Bild från Bildbanken', detail: 'Välj eller ladda upp'},
-    {kind: 'slash-mode', nextModeText: '/timer ', label: '/timer · Nedräkningstimer', detail: 't.ex. /timer 5m Paus'},
-    {kind: 'slash-mode', nextModeText: '/status ', label: '/status · Statusbricka', detail: 'Pågår · Blockerad · Klar'},
-    {kind: 'slash-mode', nextModeText: '/poll ', label: '/poll · Snabbomröstning', detail: '👍 · 🤔 · ✋'},
-    {kind: 'slash-mode', nextModeText: '/countdown ', label: '/countdown · Nedräkning till datum/tid', detail: 't.ex. 2026-12-24'},
-    {kind: 'slash-mode', nextModeText: '/slumpa ', label: '/slumpa · Slumpa deltagare', detail: 'Välj slumpmässigt'},
-    {kind: 'slash-mode', nextModeText: '/progress ', label: '/progress · Dokumentprogress', detail: 'Klara / totalt'},
-    {kind: 'slash-mode', nextModeText: '/qr ', label: '/qr · QR-kod', detail: 'Skanningsbar rumslänk'}
+    ...buildSlashWidgetCatalog().map(w => ({kind: 'slash-mode', nextModeText: `${w.trigger} `, label: w.label, detail: w.detail}))
    ];
    items = [...coreSlashModes, ...extra]
     .filter(
@@ -1032,7 +1258,7 @@ function createPickerSession({
        .toLowerCase()
        .includes(q)
     )
-    .slice(0, 18);
+    .slice(0, 26);
    selectedIdx = 0;
    renderPop();
    return;
@@ -1048,6 +1274,13 @@ function createPickerSession({
    trig.mode === '/qr'
   ) {
    items = [...buildWidgetSlashSuggestions(trig.mode, trig.query), ...extra].slice(0, 14);
+   selectedIdx = 0;
+   renderPop();
+   return;
+  }
+
+  if (WORKFLOW_SLASH_MODES.has(trig.mode)) {
+   items = [...buildWorkflowSlashSuggestions(trig.mode, trig.query), ...extra].slice(0, 14);
    selectedIdx = 0;
    renderPop();
    return;
@@ -1103,12 +1336,23 @@ function createPickerSession({
   } else if (trig.mode === '/stream') {
    const manageItem = typeof onOpenView === 'function' ? [{kind: 'action-open-data', label: 'Hantera Streams (@stream.*)...', detail: '/c/data'}] : [];
    pool = [...(cat.streams || []), ...manageItem];
+  } else if (trig.mode === '/msg') {
+   const openMsgItem = typeof onOpenView === 'function' ? [{kind: 'action-open-messages', label: 'Öppna Concept | Messages…', detail: '/c/messages'}] : [];
+   pool = [...(cat.messages || []), ...openMsgItem];
   } else if (trig.mode === '/sum') {
    pool = [...buildFormulaSuggestions(cat), ...(cat.constants || []), ...(cat.streams || [])];
   } else if (trig.mode === '{{@') {
    pool = [...(cat.entra || []), ...quickClock, ...(cat.constants || []), ...(cat.streams || []), ...(cat.ranges || []), ...extra];
   } else if (trig.mode === '{{') {
-   pool = [...extra, ...(cat.ranges || []), ...(cat.constants || []), ...(cat.streams || []), ...(cat.entra || [])];
+   pool = [
+    ...extra,
+    ...buildMustacheQuickWidgetSuggestions(),
+    ...(cat.ranges || []),
+    ...(cat.constants || []),
+    ...(cat.streams || []),
+    ...(cat.entra || []),
+    ...buildMustacheDiceSuggestions(trig.query)
+   ];
   } else {
    pool = [
     ...extra,
@@ -1117,6 +1361,7 @@ function createPickerSession({
     ...buildQuickWidgetAtSuggestions(),
     ...(cat.constants || []),
     ...(cat.streams || []),
+    ...(cat.messages || []),
     ...(cat.ranges || [])
    ];
   }
@@ -1154,7 +1399,12 @@ function createPickerSession({
   renderPop();
  };
 
- const handleKeyDown = e => {
+ const handleKeyDown = (e, targetEl = null) => {
+  const host = targetEl || activeEl;
+  if ((!pop || !items.length) && e.key === 'Enter' && host && !isFormTextControl(host)) {
+   tryAutoChipClosedMustache(host, {scanAll: true});
+   return;
+  }
   if (!pop || !items.length) return;
   if (e.key === 'ArrowDown') {
    e.preventDefault();
@@ -1169,10 +1419,17 @@ function createPickerSession({
    e.stopPropagation();
    applyInsertion(items[selectedIdx]);
   } else if (e.key === 'Escape') {
-   e.preventDefault();
-   e.stopPropagation();
-   close();
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(pop)) return;
+   handleTopSuiteOverlayEscape(e, pop, close);
   }
+ };
+
+ const handlePaste = el => {
+  if (!el || isFormTextControl(el)) return;
+  activeEl = el;
+  setTimeout(() => {
+   tryAutoChipClosedMustache(el, {scanAll: true});
+  }, 0);
  };
 
  const scheduleClose = () => {
@@ -1183,7 +1440,7 @@ function createPickerSession({
   blurTimer.unref?.();
  };
 
- return {handleInput, handleKeyDown, scheduleClose, close};
+ return {handleInput, handleKeyDown, handlePaste, scheduleClose, close};
 }
 
 /**
@@ -1206,7 +1463,9 @@ export function attachRootRefPicker(
   getExtraItems = null,
   enableSlash = false,
   onAction = null,
-  humanMentions = false
+  humanMentions = false,
+  resolveToken = null,
+  preserveContextTokens = false
  } = {}
 ) {
  if (!shadowRoot || typeof shadowRoot.addEventListener !== 'function' || boundRoots.has(shadowRoot)) {
@@ -1229,7 +1488,9 @@ export function attachRootRefPicker(
   getExtraItems,
   enableSlash,
   onAction,
-  humanMentions
+  humanMentions,
+  resolveToken,
+  preserveContextTokens
  });
 
  const resolveTarget = e => e?.composedPath?.()?.[0] || e?.target || null;
@@ -1243,7 +1504,13 @@ export function attachRootRefPicker(
  const onKeyDown = e => {
   const target = resolveTarget(e);
   if (!isEligibleRefTarget(target)) return;
-  session.handleKeyDown(e);
+  session.handleKeyDown(e, target);
+ };
+
+ const onPaste = e => {
+  const target = resolveTarget(e);
+  if (!isEligibleRefTarget(target)) return;
+  session.handlePaste(target);
  };
 
  const onFocusOut = () => {
@@ -1252,6 +1519,7 @@ export function attachRootRefPicker(
 
  shadowRoot.addEventListener('input', onInput);
  shadowRoot.addEventListener('keydown', onKeyDown, true);
+ shadowRoot.addEventListener('paste', onPaste);
  shadowRoot.addEventListener('focusout', onFocusOut);
 
  return () => {
@@ -1259,6 +1527,7 @@ export function attachRootRefPicker(
   boundRoots.delete(shadowRoot);
   shadowRoot.removeEventListener('input', onInput);
   shadowRoot.removeEventListener('keydown', onKeyDown, true);
+  shadowRoot.removeEventListener('paste', onPaste);
   shadowRoot.removeEventListener('focusout', onFocusOut);
  };
 }
@@ -1280,7 +1549,9 @@ export function attachRefPicker(
   getExtraItems = null,
   enableSlash = false,
   onAction = null,
-  humanMentions = false
+  humanMentions = false,
+  resolveToken = null,
+  preserveContextTokens = false
  } = {}
 ) {
  if (!el || el.dataset?.refPickerBound) return () => {};
@@ -1301,17 +1572,21 @@ export function attachRefPicker(
   getExtraItems,
   enableSlash,
   onAction,
-  humanMentions
+  humanMentions,
+  resolveToken,
+  preserveContextTokens
  });
 
  const onInput = e => {
   void session.handleInput(el, e);
  };
- const onKeyDown = e => session.handleKeyDown(e);
+ const onKeyDown = e => session.handleKeyDown(e, el);
+ const onPaste = () => session.handlePaste(el);
  const onBlur = () => session.scheduleClose();
 
  el.addEventListener('input', onInput);
  el.addEventListener('keydown', onKeyDown, true);
+ el.addEventListener('paste', onPaste);
  el.addEventListener('blur', onBlur);
 
  return () => {
@@ -1319,6 +1594,7 @@ export function attachRefPicker(
   delete el.dataset.refPickerBound;
   el.removeEventListener('input', onInput);
   el.removeEventListener('keydown', onKeyDown, true);
+  el.removeEventListener('paste', onPaste);
   el.removeEventListener('blur', onBlur);
  };
 }

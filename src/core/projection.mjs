@@ -5,8 +5,76 @@
 
 import {anonymizeWorkbookInMemory, createPseudonymMapper} from '../ark/anonymize.mjs';
 import {projectArkSheetForPrincipal} from '../ark/deps.mjs';
+import {parseCellKey} from '../ark/formulaRanges.mjs';
+import {projectMessagesState} from '../messages/record.mjs';
+import {projectSourceState} from '../source/model.mjs';
+import {buildEntityBacklinkIndex} from './entityBacklinks.mjs';
+import {mergeProjectedRoomState, prepareArkLayerProjection, projectDeckDocForPrincipal, projectNotesDocForPrincipal} from './layerSecurity.mjs';
 import {getChildren, getNode, resolveRefTarget} from './node.mjs';
+import {scrubTopLevelScenarios} from './scenarioProjection.mjs';
 import {evaluateAccess, expandPrincipalIds} from './security.mjs';
+
+export {mergeProjectedRoomState};
+
+function collectRestrictedSheetInfo(origDoc, sid, origSheet, projSheet, principalId, opts) {
+ const secMap = opts?.cellSecurityMap || origSheet?.cellSecurity || {};
+ const prep = prepareArkLayerProjection(origDoc, sid, principalId, secMap, opts);
+ const hasRestricted =
+  Boolean(opts?.audienceView && (projSheet?.hiddenByAudienceCount || 0) > 0) ||
+  Object.keys(origSheet?.cellSecurity || {}).length > 0 ||
+  Object.keys(origSheet?.columnSecurity || {}).length > 0 ||
+  Object.keys(origSheet?.rowSecurity || {}).length > 0 ||
+  Object.keys(projSheet?.cells || {}).length !== Object.keys(origSheet?.cells || {}).length ||
+  Object.values(projSheet?.cells || {}).some(c => Boolean(c?.redacted));
+ const isAllowedKey = rawKey => {
+  const parsed = parseCellKey(rawKey);
+  const canon =
+   parsed?.key ||
+   String(rawKey || '')
+    .trim()
+    .toUpperCase();
+  if (!canon) return false;
+  if (parsed && (prep.hiddenColumns.has(parsed.col) || prep.hiddenRows.has(parsed.row))) return false;
+  if (projSheet?.cells?.[canon]?.redacted) return false;
+  if (origSheet?.cells?.[canon] && !projSheet?.cells?.[canon]) return false;
+  if (origSheet?.cellSecurity?.[canon] && !projSheet?.cellSecurity?.[canon]) return false;
+  if (prep.effectiveCellSecurity?.[canon]?.rules?.some(r => r.effect === 'DENY')) return false;
+  return true;
+ };
+ return {hasRestricted, isAllowedKey};
+}
+
+function scrubArkDocRestrictedState(doc, origDoc, nextSheets, principalId, opts, demoAnonymize = false, cellSecurityBySheet = null) {
+ const sheetChecks = {};
+ let hasRestricted = false;
+ for (const [sid, nextSheet] of Object.entries(nextSheets || {})) {
+  const origSheet = origDoc?.sheets?.[sid];
+  const secMap = cellSecurityBySheet?.[sid] || origSheet?.cellSecurity || {};
+  const info = collectRestrictedSheetInfo(origDoc, sid, origSheet, nextSheet, principalId, {...opts, cellSecurityMap: secMap});
+  sheetChecks[sid] = info;
+  if (origSheet?.id && origSheet.id !== sid) sheetChecks[origSheet.id] = info;
+  if (info.hasRestricted || Object.keys(secMap).length > 0) hasRestricted = true;
+ }
+ if (hasRestricted || demoAnonymize) {
+  delete doc.editLog;
+  delete doc.proposals;
+ }
+ if (hasRestricted) {
+  delete doc.ruleTemplates;
+ }
+ if (doc.scenarios) {
+  doc.scenarios = scrubTopLevelScenarios(doc.scenarios, sheetChecks);
+ }
+ return hasRestricted;
+}
+
+function actorForPrincipalId(principalId) {
+ const pid = String(principalId || '').trim();
+ if (!pid || pid === 'anonymous' || pid.startsWith('g:') || pid.startsWith('guest')) {
+  return {id: pid || 'g:anon', role: 'guest', isGuest: true};
+ }
+ return {id: pid, principalId: pid, role: 'member'};
+}
 
 function scrubPayloadForDemo(value, mapper, depth = 0) {
  if (depth > 8 || value === null || value === undefined) return value;
@@ -52,6 +120,9 @@ function buildRedactedStub(node, access) {
  *  cellSecurityBySheet?: Record<string, any> | null,
  *  declassifiedKeysBySheet?: Record<string, unknown> | null,
  *  stripSpeakerNotes?: boolean,
+ *  audienceView?: boolean,
+ *  parentPlaceIds?: string[],
+ *  resolver?: import('../types/core.d.mts').PersonIdentityResolver | null,
  *  _demoMapper?: { scrubText: (text: string) => string, mapPerson?: (orig: string) => string, mapEmail?: (orig: string, linked?: string | null) => string, mapEntity?: (kind: string, orig: string) => string } | null
  * }} [ctx]
  */
@@ -67,6 +138,7 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
   cellSecurityBySheet = null,
   declassifiedKeysBySheet = null,
   stripSpeakerNotes = false,
+  audienceView = false,
   _demoMapper = null
  } = ctx;
 
@@ -88,8 +160,8 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
 
  const isArkPayload = (node.appType === 'ark' || payload?.kind === 'ark') && payload?.sheets && typeof payload.sheets === 'object';
  if (isArkPayload) {
+  const origPayload = payload;
   const nextSheets = {};
-  let hasRestrictedCells = false;
   for (const [sheetId, sheet] of Object.entries(payload.sheets)) {
    const secMap = cellSecurityBySheet?.[sheetId] || sheet?.cellSecurity || {};
    const declassList = declassifiedKeysBySheet?.[sheetId] || sheet?.declassifiedKeys || [];
@@ -97,20 +169,21 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
     directory,
     labelRegistry,
     declassifiedKeys: new Set(declassList),
-    sheetAccessAllowed: true
+    sheetAccessAllowed: true,
+    audienceView: Boolean(audienceView),
+    placeId: node.properties?.placeId ?? null,
+    parentPlaceIds: ctx.parentPlaceIds || [],
+    resolver: ctx.resolver || null
    });
-   if (
-    Object.keys(secMap).length > 0 ||
-    Object.keys(sheetProj.cells || {}).length !== Object.keys(sheet?.cells || {}).length ||
-    Object.values(sheetProj.cells || {}).some(c => Boolean(c?.redacted))
-   ) {
-    hasRestrictedCells = true;
-   }
    const nextSheet = {
     ...sheet,
     cells: sheetProj.cells,
-    taintedKeys: sheetProj.taintedKeys
+    taintedKeys: sheetProj.taintedKeys,
+    hiddenByAudienceCount: sheetProj.hiddenByAudienceCount || 0
    };
+   if ('columns' in sheetProj) nextSheet.columns = sheetProj.columns;
+   if ('columnSecurity' in sheetProj) nextSheet.columnSecurity = sheetProj.columnSecurity;
+   if ('rowSecurity' in sheetProj) nextSheet.rowSecurity = sheetProj.rowSecurity;
    if ('cellHistory' in sheet) nextSheet.cellHistory = sheetProj.cellHistory;
    if ('cellSecurity' in sheet) nextSheet.cellSecurity = sheetProj.cellSecurity;
    if ('declassifiedKeys' in sheet) nextSheet.declassifiedKeys = sheetProj.declassifiedKeys;
@@ -119,14 +192,16 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
    if ('rowMeta' in sheet) nextSheet.rowMeta = sheetProj.rowMeta ?? {};
    nextSheets[sheetId] = nextSheet;
   }
+  const arkOpts = {
+   directory,
+   labelRegistry,
+   audienceView: Boolean(audienceView),
+   placeId: node.properties?.placeId ?? null,
+   parentPlaceIds: ctx.parentPlaceIds || [],
+   resolver: ctx.resolver || null
+  };
   payload = {...payload, sheets: nextSheets};
-  if (hasRestrictedCells || demoAnonymize) {
-   delete payload.editLog;
-   delete payload.proposals;
-  }
-  if (hasRestrictedCells) {
-   delete payload.ruleTemplates;
-  }
+  scrubArkDocRestrictedState(payload, origPayload, nextSheets, principalId, arkOpts, demoAnonymize, cellSecurityBySheet);
   if (demoAnonymize) {
    payload = anonymizeWorkbookInMemory(payload, {seed: demoSeed || `demo_${node.id}`});
   }
@@ -134,16 +209,39 @@ export function projectNodeForPrincipal(graph, nodeId, principalId, ctx = {}) {
 
  const isDeckPayload = (node.appType === 'deck' || payload?.kind === 'deck') && Array.isArray(payload?.slides);
  if (isDeckPayload) {
-  const canSeeSpeakerNotes =
+  const canSeeWithoutAudience =
    !stripSpeakerNotes &&
    (evaluateAccess(graph, node.id, principalId, 'WRITE', {directory, labelRegistry}).allowed ||
     evaluateAccess(graph, node.id, principalId, 'PRESENT', {directory, labelRegistry}).allowed);
-  if (!canSeeSpeakerNotes) {
-   payload = {
-    ...payload,
-    slides: payload.slides.map(slide => (slide && typeof slide === 'object' ? {...slide, notes: ''} : slide))
-   };
-  }
+  const canSeeSpeakerNotes = !audienceView && canSeeWithoutAudience;
+  payload = projectDeckDocForPrincipal(payload, principalId, {
+   directory,
+   labelRegistry,
+   audienceView: Boolean(audienceView),
+   placeId: node.properties?.placeId ?? null,
+   parentPlaceIds: ctx.parentPlaceIds || [],
+   resolver: ctx.resolver || null,
+   canSeeSpeakerNotes,
+   canSeeSpeakerNotesWithoutAudience: canSeeWithoutAudience
+  }).doc;
+ }
+
+ const isNotesPayload = (node.appType === 'notes' || payload?.kind === 'notes') && payload?.pages;
+ if (isNotesPayload) {
+  payload = projectNotesDocForPrincipal(payload, principalId, {
+   directory,
+   labelRegistry,
+   audienceView: Boolean(audienceView),
+   placeId: node.properties?.placeId ?? null,
+   parentPlaceIds: ctx.parentPlaceIds || [],
+   resolver: ctx.resolver || null
+  }).doc;
+ }
+
+ if ((node.appType === 'messages' || payload?.kind === 'messages') && payload && typeof payload === 'object') {
+  payload = projectMessagesState(payload, actorForPrincipalId(principalId), {audienceView: Boolean(audienceView)});
+ } else if ((node.appType === 'source' || payload?.kind === 'source') && payload && typeof payload === 'object') {
+  payload = projectSourceState(payload, actorForPrincipalId(principalId), {audienceView: Boolean(audienceView)});
  }
 
  const out = {
@@ -362,4 +460,53 @@ export function projectExportTree(graph, rootId, principalId, {format = 'json', 
   return projected ? renderMarkdownNode(projected, 1) : '';
  }
  return projected;
+}
+
+/**
+ * Bygger Zero-Leak-säkrat korsverktygs-index ovanpå en Concept Graph via serverns `projectNodeForPrincipal`.
+ * @param {Record<string, unknown>} [input]
+ */
+export function buildEntityBacklinkIndexForGraph(input = {}) {
+ return buildEntityBacklinkIndex({...input, projectNode: projectNodeForPrincipal});
+}
+
+/**
+ * Projicerar ett enskilt rumstillstånd (`ark`, `notes`, `deck`, `messages`, `source`) för `principalId` med `audienceView` och lagerskydd.
+ * @param {Record<string, any> | null | undefined} state
+ * @param {string} principalId
+ * @param {Record<string, any>} [ctx]
+ */
+export function projectRoomStateForPrincipal(state, principalId, ctx = {}) {
+ if (!state || typeof state !== 'object') return state;
+ const audienceView = Boolean(ctx?.audienceView);
+ if (state.sheets && typeof state.sheets === 'object') {
+  const nextSheets = {};
+  let totalHiddenByAud = 0;
+  for (const [sid, sheet] of Object.entries(state.sheets)) {
+   const proj = projectArkSheetForPrincipal(state, sid, principalId, sheet?.cellSecurity || {}, {...ctx, audienceView, sheetAccessAllowed: true});
+   totalHiddenByAud += proj.hiddenByAudienceCount || 0;
+   nextSheets[sid] = {...sheet, ...proj};
+  }
+  const nextDoc = {...structuredClone(state), sheets: nextSheets, hiddenByAudienceCount: totalHiddenByAud};
+  scrubArkDocRestrictedState(nextDoc, state, nextSheets, principalId, {...ctx, audienceView}, Boolean(ctx?.demoAnonymize));
+  return nextDoc;
+ }
+ if (state.pages) {
+  return projectNotesDocForPrincipal(state, principalId, {...ctx, audienceView}).doc;
+ }
+ if (Array.isArray(state.slides)) {
+  return projectDeckDocForPrincipal(state, principalId, {
+   ...ctx,
+   audienceView,
+   canSeeSpeakerNotes: !audienceView && Boolean(ctx?.canSeeSpeakerNotes),
+   canSeeSpeakerNotesWithoutAudience: Boolean(ctx?.canSeeSpeakerNotes)
+  }).doc;
+ }
+ if (state.kind === 'messages' || Array.isArray(state.messages)) {
+  return projectMessagesState(state, actorForPrincipalId(principalId), {audienceView});
+ }
+ if (state.kind === 'source' || state.objects) {
+  return projectSourceState(state, actorForPrincipalId(principalId), {audienceView});
+ }
+ return structuredClone(state);
 }

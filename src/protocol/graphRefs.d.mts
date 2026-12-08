@@ -1,0 +1,196 @@
+export declare function formatStableArkRef({ docId, rangeId, docTitle, rangeName }: {
+    docId: any;
+    docTitle?: string | undefined;
+    rangeId: any;
+    rangeName?: string | undefined;
+}): string;
+export declare function formatStableConstRef({ id, key }: {
+    id: any;
+    key: any;
+}): string;
+export declare function formatStableStreamRef({ id, slug, field, title }: {
+    field?: string | undefined;
+    id: any;
+    slug?: string | undefined;
+    title?: string | undefined;
+}): string;
+/** Formatera stabil [[ref:msg:...]]-tagg för ett mejl/meddelande (ev. med fryst snapshot-citat). */
+export declare function formatStableMsgRef({ id, subject, frozenQuote }: {
+    frozenQuote?: string | undefined;
+    id: any;
+    subject?: string | undefined;
+}): string;
+/** Tolkar en enskild stabil- eller mänsklig referenssträng till strukturerad referens. */
+export declare function parseGraphRefToken(raw: any): {
+    field?: undefined;
+    label?: undefined;
+    kind: string;
+    docId: string;
+    rangeId: string;
+    docName: string;
+    rangeName: string;
+    raw: string;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    addr?: undefined;
+    pageName?: undefined;
+} | {
+    field?: undefined;
+    label?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    kind: string;
+    constId: string;
+    constKey: string;
+    raw: string;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    addr?: undefined;
+    docId?: undefined;
+    docName?: undefined;
+    pageName?: undefined;
+} | {
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    kind: string;
+    streamId: string;
+    field: string;
+    slug: string;
+    label: string;
+    raw: string;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    placeId?: undefined;
+    addr?: undefined;
+    docId?: undefined;
+    docName?: undefined;
+    pageName?: undefined;
+} | {
+    kind: string;
+    entraId: string;
+    expr: string;
+    handle: string;
+    raw: string;
+} | {
+    field?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    kind: string;
+    msgId: string;
+    label: string;
+    frozenQuote: string;
+    raw: string;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    addr?: undefined;
+    docId?: undefined;
+    docName?: undefined;
+    pageName?: undefined;
+} | {
+    label?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    kind: string;
+    streamId: string;
+    field: string;
+    slug: string;
+    raw: string;
+    placeId?: undefined;
+    addr?: undefined;
+    docId?: undefined;
+    docName?: undefined;
+    pageName?: undefined;
+} | {
+    field?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    kind: string;
+    placeId: string;
+    label: string;
+    raw: string;
+    addr?: undefined;
+    docId?: undefined;
+    docName?: undefined;
+    pageName?: undefined;
+} | {
+    field?: undefined;
+    label?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    kind: string;
+    docId: string;
+    docName: string;
+    raw: string;
+    addr?: undefined;
+    pageName?: undefined;
+} | {
+    field?: undefined;
+    label?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    kind: string;
+    docId: string;
+    docName: string;
+    addr: string;
+    raw: string;
+    pageName?: undefined;
+} | {
+    field?: undefined;
+    label?: undefined;
+    rangeId?: undefined;
+    rangeName?: undefined;
+    constId?: undefined;
+    constKey?: undefined;
+    msgId?: undefined;
+    frozenQuote?: undefined;
+    streamId?: undefined;
+    slug?: undefined;
+    placeId?: undefined;
+    addr?: undefined;
+    kind: string;
+    docId: string;
+    docName: string;
+    pageName: string;
+    raw: string;
+} | null;
+/** Extrahera alla Concept Graph-referenser i en textsträng eller cellformel. */
+export declare function extractGraphRefs(text: any): any[];
+/** Returnerar uppdateringsintervall ('second' | 'minute' | null) för live-tid/datum-tokens. */
+export declare function getLiveClockCadence(raw: any): string | null;

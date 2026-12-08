@@ -220,3 +220,35 @@ export declare function embedLensCardAsRefNode(graph: any, { targetFacetId, card
     targetFacetId: any;
     title?: string | undefined;
 }): any;
+export declare const CALENDAR_DENSITY_MODES: readonly string[];
+export declare const CALENDAR_DENSITY_STORAGE_KEY = "c3.concept.calendarDensity";
+/**
+ * Normaliserar kalenderns densitetsläge (`'airy'` eller `'compact'`, default `'airy'`).
+ * @param {unknown} raw
+ * @returns {'airy' | 'compact'}
+ */
+export declare function normalizeCalendarDensity(raw: unknown): 'airy' | 'compact';
+/**
+ * Returnerar layout- och täthetstokens för Kalender & Möteslins på widescreen-skärmar (T-1936).
+ * @param {unknown} density
+ * @returns {{
+ *  mode: 'airy' | 'compact',
+ *  maxWidthPx: number,
+ *  cellMinHeightPx: number,
+ *  weekDayMinHeightPx: number,
+ *  gridGapClass: string,
+ *  cardPaddingClass: string,
+ *  maxVisibleEventsPerDay: number,
+ *  showDescriptions: boolean
+ * }}
+ */
+export declare function computeCalendarDensityTokens(density?: unknown): {
+    mode: 'airy' | 'compact';
+    maxWidthPx: number;
+    cellMinHeightPx: number;
+    weekDayMinHeightPx: number;
+    gridGapClass: string;
+    cardPaddingClass: string;
+    maxVisibleEventsPerDay: number;
+    showDescriptions: boolean;
+};

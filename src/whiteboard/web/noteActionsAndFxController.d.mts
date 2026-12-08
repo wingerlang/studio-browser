@@ -3,18 +3,31 @@ export declare function playBoardFxLocal(el: any, kind: any, data: any, from?: n
 export declare function triggerBoardFx(el: any, kind: any, data?: null, { persist }?: {
     persist?: boolean | undefined;
 }): void;
-export declare function createBoardNote(el: any, { x, y, w: customW, h: customH, kind, shape, text, title, headers, rows, checklist, color, pinned, screenPin, sectionId, edit }?: {
-    color?: null | undefined;
-    edit?: boolean | undefined;
-    h?: null | undefined;
-    kind?: string | undefined;
-    pinned?: boolean | undefined;
-    screenPin?: null | undefined;
-    sectionId?: null | undefined;
-    shape?: string | undefined;
-    text?: string | undefined;
-    title?: string | undefined;
-    w?: null | undefined;
+/**
+ * @param {import('./element.mjs').EmergensWhiteboard} el
+ * @param {{ x?: number, y?: number, w?: number | null, h?: number | null, kind?: string, shape?: string, text?: string, title?: string, headers?: string[], rows?: string[][], checklist?: Array<{ id?: string, text?: string, done?: boolean }>, color?: string | null, pinned?: boolean, screenPin?: unknown, sectionId?: string | null, edit?: boolean }} [opts]
+ */
+export declare function createBoardNote(el: import('./element.mjs').EmergensWhiteboard, { x, y, w: customW, h: customH, kind, shape, text, title, headers, rows, checklist, color, pinned, screenPin, sectionId, edit }?: {
+    x?: number;
+    y?: number;
+    w?: number | null;
+    h?: number | null;
+    kind?: string;
+    shape?: string;
+    text?: string;
+    title?: string;
+    headers?: string[];
+    rows?: string[][];
+    checklist?: Array<{
+        id?: string;
+        text?: string;
+        done?: boolean;
+    }>;
+    color?: string | null;
+    pinned?: boolean;
+    screenPin?: unknown;
+    sectionId?: string | null;
+    edit?: boolean;
 }): Promise<any>;
 export declare function createBoardSection(el: any): Promise<void>;
 export declare function shuffleBoardTeams(el: any, count?: any): {

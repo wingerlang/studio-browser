@@ -2,6 +2,7 @@
 // Ingen extra verktygsrad: monteras direkt i befintlig header/docbar/liveStage-rad.
 // Enbart säker DOM-nodskapande (0 rå HTML-strängsättning) och < 500 rader.
 
+import {syncOverlayThemeMode} from './themes.mjs';
 import {
  FACILITATE_RECIPES,
  advanceFacilitatePhase,
@@ -23,6 +24,7 @@ import {
  tickFacilitateState
 } from '../core/facilitate.mjs';
 import {getToolManifest} from '../protocol/registry.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 /** @typedef {import('../types/core.d.mts').FacilitateAction} FacilitateAction */
 /** @typedef {import('../types/core.d.mts').FacilitateState} FacilitateState */
@@ -50,13 +52,14 @@ function makeBtn(doc, className, text, onClick, attrs = {}) {
  return btn;
 }
 
-function clampPopoverPos(anchorRect) {
- const vw = globalThis.innerWidth || 1200;
- const vh = globalThis.innerHeight || 800;
- const width = Math.min(352, vw - 20);
+function clampPopoverPos(anchorRect, doc = globalThis.document, actualWidth = 0) {
+ const vw = Math.max(240, Math.min(globalThis.innerWidth || 1200, doc?.documentElement?.clientWidth || Infinity));
+ const vh = Math.max(240, Math.min(globalThis.innerHeight || 800, doc?.documentElement?.clientHeight || Infinity));
+ const width = actualWidth > 0 ? Math.min(actualWidth, vw - 20) : Math.min(352, vw - 20);
+ const rawRight = anchorRect && Number.isFinite(anchorRect.right) ? anchorRect.right : vw - 12;
  return {
-  left: Math.round(Math.max(10, Math.min(vw - width - 10, (anchorRect?.right ?? vw - 20) - width))),
-  top: Math.round(Math.max(10, Math.min(vh - 380, (anchorRect?.bottom ?? 44) + 6)))
+  left: Math.round(Math.max(10, Math.min(vw - width - 10, rawRight - width))),
+  top: Math.round(Math.max(10, Math.min(vh - Math.min(440, vh - 24) - 12, (anchorRect?.bottom ?? 44) + 6)))
  };
 }
 
@@ -92,6 +95,7 @@ export function describeFacilitatePill(state, now = Date.now()) {
  *  getContext?: (() => Record<string, unknown>) | null,
  *  onChange?: ((state: FacilitateState | null, meta?: { source?: string }) => void) | null,
  *  onActions?: ((actions: FacilitateAction[], result: Record<string, unknown>) => void) | null,
+ *  onOpen?: (() => void) | null,
  *  now?: () => number
  * }} [options]
  */
@@ -137,6 +141,7 @@ export function createFacilitateBarController(options = {}) {
  const close = () => {
   if (!open) return false;
   open = false;
+  removeSuiteOverlay(popoverEl);
   popoverEl?.remove?.();
   popoverEl = null;
   syncPill();
@@ -146,15 +151,19 @@ export function createFacilitateBarController(options = {}) {
  const onGlobalPointerDown = ev => {
   if (!open) return;
   const path = typeof ev?.composedPath === 'function' ? ev.composedPath() : [ev?.target];
-  if (path.some(node => node === pillBtn || node === popoverEl || node?.classList?.contains?.('suite-fac-popover'))) return;
+  if (
+   path.some(node => node === pillBtn || node === popoverEl || node?.classList?.contains?.('suite-fac-popover')) ||
+   (ev?.target && (popoverEl?.contains?.(ev.target) || pillBtn?.contains?.(ev.target)))
+  ) {
+   return;
+  }
   close();
  };
 
  const onGlobalKeyDown = ev => {
-  if (ev?.key === 'Escape' && open) {
-   ev.stopPropagation?.();
-   close();
-  }
+  if (!ev || ev.key !== 'Escape' || !open) return;
+  if (popoverEl?.isConnected === false) return void close();
+  handleTopSuiteOverlayEscape(ev, popoverEl, close);
  };
 
  const syncInterval = () => {
@@ -336,41 +345,47 @@ export function createFacilitateBarController(options = {}) {
   const container = host === doc ? doc.body : host;
   if (!container?.appendChild) return;
   if (!popoverEl || !container.contains(popoverEl)) {
+   if (popoverEl) removeSuiteOverlay(popoverEl), popoverEl.remove?.();
    popoverEl = el(doc, 'div', 'suite-doc-popover suite-fac-popover');
    popoverEl.setAttribute('role', 'dialog');
    popoverEl.setAttribute('aria-label', 'Facilitering och regler');
+   syncOverlayThemeMode(popoverEl, mountEl || container);
    container.appendChild(popoverEl);
+   pushSuiteOverlay({el: popoverEl, kind: 'facilitate', close});
+  } else {
+   syncOverlayThemeMode(popoverEl, mountEl || container);
   }
-  const pos = clampPopoverPos(pillBtn?.getBoundingClientRect?.());
+  const pos = clampPopoverPos(pillBtn?.getBoundingClientRect?.(), doc, popoverEl.offsetWidth || 0);
   popoverEl.style.left = `${pos.left}px`;
+  popoverEl.style.right = 'auto';
   popoverEl.style.top = `${pos.top}px`;
   renderPopoverBody();
+  const postPos = clampPopoverPos(pillBtn?.getBoundingClientRect?.(), doc, popoverEl.offsetWidth || 0);
+  popoverEl.style.left = `${postPos.left}px`;
  }
+
+ const onViewportResize = () => {
+  if (open && popoverEl) ensurePopover();
+ };
 
  function openPopover() {
   if (!listenersAttached) {
    globalThis.addEventListener?.('pointerdown', onGlobalPointerDown, true);
    globalThis.addEventListener?.('keydown', onGlobalKeyDown, true);
+   globalThis.addEventListener?.('resize', onViewportResize);
    listenersAttached = true;
   }
+  options.onOpen?.();
   open = true;
   syncPill();
   ensurePopover();
   return true;
  }
 
- function toggle() {
-  return open ? close() : openPopover();
- }
-
- function selectRecipe(recipeId, opts = {}) {
-  return emitState(applyFacilitateRecipe(readState(), recipeId, {now: readNow(), ...opts}), 'recipe');
- }
-
- function startCustomTimer(durationMs = customMinutes * 60_000) {
-  return emitState(startFacilitateTimer(ensureActiveState(), durationMs, {now: readNow()}), 'timer-start');
- }
-
+ const toggle = () => (open ? close() : openPopover());
+ const selectRecipe = (recipeId, opts = {}) => emitState(applyFacilitateRecipe(readState(), recipeId, {now: readNow(), ...opts}), 'recipe');
+ const startCustomTimer = (durationMs = customMinutes * 60_000) =>
+  emitState(startFacilitateTimer(ensureActiveState(), durationMs, {now: readNow()}), 'timer-start');
  function toggleTimer() {
   const cur = ensureActiveState();
   const next = cur.timer?.running
@@ -378,14 +393,8 @@ export function createFacilitateBarController(options = {}) {
    : startFacilitateTimer(cur, cur.timer?.pausedRemainingMs ?? cur.timer?.durationMs ?? customMinutes * 60_000, {now: readNow()});
   return emitState(next, 'timer-toggle');
  }
-
- function resetTimer(durationMs = undefined) {
-  return emitState(resetFacilitateTimer(ensureActiveState(), durationMs), 'timer-reset');
- }
-
- function setPhase(phaseIdOrIndex) {
-  return emitState(setFacilitatePhase(ensureActiveState(), phaseIdOrIndex, {now: readNow(), startTimer: true}), 'phase');
- }
+ const resetTimer = (durationMs = undefined) => emitState(resetFacilitateTimer(ensureActiveState(), durationMs), 'timer-reset');
+ const setPhase = phaseIdOrIndex => emitState(setFacilitatePhase(ensureActiveState(), phaseIdOrIndex, {now: readNow(), startTimer: true}), 'phase');
 
  function toggleVisibility(key, forceVal = undefined) {
   const cur = ensureActiveState();
@@ -432,18 +441,19 @@ export function createFacilitateBarController(options = {}) {
  }
 
  function destroy() {
-  if (intervalId) {
-   clearInterval(intervalId);
-   intervalId = null;
-  }
+  if (intervalId) clearInterval(intervalId);
+  intervalId = null;
   if (listenersAttached) {
    globalThis.removeEventListener?.('pointerdown', onGlobalPointerDown, true);
    globalThis.removeEventListener?.('keydown', onGlobalKeyDown, true);
+   globalThis.removeEventListener?.('resize', onViewportResize);
    listenersAttached = false;
   }
+  open = false;
+  removeSuiteOverlay(popoverEl);
   popoverEl?.remove?.();
-  popoverEl = null;
   pillBtn?.remove?.();
+  popoverEl = null;
   pillBtn = null;
   subscribers.clear();
  }
@@ -476,10 +486,7 @@ export function createFacilitateBarController(options = {}) {
    if (nextPopoverHostEl !== undefined) popoverHostEl = nextPopoverHostEl;
    sync();
   },
-  subscribe(fn) {
-   subscribers.add(fn);
-   return () => subscribers.delete(fn);
-  },
+  subscribe: fn => (subscribers.add(fn), () => subscribers.delete(fn)),
   destroy
  };
 }

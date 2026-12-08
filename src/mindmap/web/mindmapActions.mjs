@@ -6,12 +6,14 @@ import {bindConceptChipInteractions, convertTokenToPlainText} from '../../suite/
 import {queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
 import {bindItemMetaBarDelegation} from '../../suite/itemMetaBar.mjs';
 import {buildWidgetUpdateOp, canVoteInLiveWidgets, parseTimerEditSpec} from '../../suite/liveWidgets.mjs';
+import {buildWorkspaceEmbedContext} from '../../suite/workspaceEmbedBridge.mjs';
 import {attachRootRefPicker} from '../../suite/refPicker.mjs';
 import {resolveShareInfo} from '../../suite/share.mjs';
 import {attachUniversalTextFormatShortcuts, toggleMarkdownWholeText} from '../../suite/textFormat.mjs';
 import {bindRemoteBatchUndo, matchesSearchFilter} from '../../suite/tokens.mjs';
 import {connectRealtime} from '../../realtime/client.mjs';
 import {applyMindmapOp, applyMindmapPatch} from '../model.mjs';
+import {buildContextMapFromDsl} from '../contextMap.mjs';
 import {collectMindmapSubtreeItems, handleMindmapCopyEvent, handleMindmapPasteEvent} from './mindmapClipboard.mjs';
 import {applyMindmapSpatialLayout} from './mindmapPointer.mjs';
 
@@ -40,7 +42,7 @@ export function bindMindmapIntegrations(host, signal) {
     })
    ),
   onConvertToText: ({chipEl, raw, plain, occurrence}) => {
-   const nodeId = chipEl?.closest?.('[data-mm-id]')?.dataset?.mmId;
+   const nodeId = /** @type {HTMLElement | null} */ (chipEl?.closest?.('[data-mm-id]'))?.dataset?.mmId;
    const node = nodeId ? host.doc?.nodes?.[nodeId] : null;
    if (!node || !host.canEdit) return;
    const nextText = convertTokenToPlainText(node.text, raw, plain, occurrence);
@@ -48,7 +50,7 @@ export function bindMindmapIntegrations(host, signal) {
   },
   onUpdateToken: ({chipEl, oldRaw, newRaw, occurrence}) => {
    if (!oldRaw || oldRaw === newRaw) return;
-   const nodeId = chipEl?.closest?.('[data-mm-id]')?.dataset?.mmId;
+   const nodeId = /** @type {HTMLElement | null} */ (chipEl?.closest?.('[data-mm-id]'))?.dataset?.mmId;
    const node = nodeId ? host.doc?.nodes?.[nodeId] : null;
    if (!node || !host.canEdit) return;
    const nextText = convertTokenToPlainText(node.text, oldRaw, newRaw, occurrence);
@@ -102,8 +104,9 @@ export function bindMindmapIntegrations(host, signal) {
    isReadOnly: () => Boolean(host.doc?.closedAt && !host.isAdmin),
    getMeta: targetId => host.doc?.nodes?.[targetId]?.meta || null,
    onOp: async op => {
-    await host.op({...op, id: op.targetId});
-    return host.doc?.nodes?.[op.targetId]?.meta || null;
+    const targetId = String(op.targetId || '');
+    await host.op({...op, id: targetId});
+    return host.doc?.nodes?.[targetId]?.meta || null;
    }
   })
  );
@@ -292,21 +295,24 @@ export function getMindmapRoomContext(host) {
  };
  if (host.me) addOnline(host.me);
  for (const p of peers) addOnline(p);
- return {
-  doc: host.doc,
-  actorId: host.me?.id || host.me?.userId || host.me?.name || '',
-  actor: host.me || null,
-  onlineCount: Math.max(1, onlineIds.size || peers.length + (host.me ? 1 : 0)),
-  onlineParticipants: [...onlineMap.values()],
-  participants: [...map.values()],
-  roomUrl: resolveShareInfo({
-   roomId: host.roomId,
-   tool: 'mindmap',
-   server: host.server,
-   shareUrl: host.getAttribute('share-url') || '',
-   code: host.getAttribute('room-code') || ''
-  }).joinUrl
- };
+ return buildWorkspaceEmbedContext(
+  {
+   doc: host.doc,
+   actorId: host.me?.id || host.me?.userId || host.me?.name || '',
+   actor: host.me || null,
+   onlineCount: Math.max(1, onlineIds.size || peers.length + (host.me ? 1 : 0)),
+   onlineParticipants: [...onlineMap.values()],
+   participants: [...map.values()],
+   roomUrl: resolveShareInfo({
+    roomId: host.roomId,
+    tool: 'mindmap',
+    server: host.server,
+    shareUrl: host.getAttribute('share-url') || '',
+    code: host.getAttribute('room-code') || ''
+   }).joinUrl
+  },
+  host
+ );
 }
 
 export function handleMindmapWidgetAction(host, act) {
@@ -421,6 +427,8 @@ export function wireMindmapBarAndCanvas(host, curNode) {
    host.modalKind = act;
    host.renderModal();
   }
+  if (act === 'live-ark') void host.openLiveArkProjection();
+  if (act === 'context-map') void generateMindmapContextMap(host, host.contextDsl || '');
   if (act === 'convert') host.convertToBoard();
   if (act === 'export') host.exportToBoard();
   if (act === 'expand') host.dispatchEvent(new CustomEvent('tool-expand', {bubbles: true, composed: true, detail: {tool: 'mindmap', room: host.roomId}}));
@@ -556,6 +564,56 @@ export function wireMindmapModalEvents(host, built) {
  }
 }
 
+export async function generateMindmapContextMap(host, dsl = '', opts = {}) {
+ if (!host?.doc || !host.canEdit) return null;
+ const roomCtx = typeof host.getRoomContextValue === 'function' ? host.getRoomContextValue() : {};
+ const audienceView = Boolean(opts.audienceView ?? host.audienceView ?? roomCtx.audienceView);
+ let items = Array.isArray(opts.items) ? opts.items : typeof host.getContextMapItems === 'function' ? await host.getContextMapItems(dsl) : null;
+ if (!items && host.server) {
+  try {
+   const res = await fetch(`${host.server}/api/workspace/query`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: typeof host.graphHeaders === 'function' ? host.graphHeaders() : {'content-type': 'application/json'},
+    body: JSON.stringify({dsl, audienceView})
+   });
+   const data = await res.json().catch(() => null);
+   if (res.ok && Array.isArray(data?.items)) items = data.items;
+  } catch {
+   // Faller tillbaka till lokal katalog utan servernätverk
+  }
+ }
+ if (!items) {
+  items = (host._graphCatalog?.items || []).map(it => ({
+   id: it.id || it.roomId,
+   title: it.title || it.label,
+   itemType: it.kind || it.tool || 'koncept',
+   appType: it.tool || null,
+   tags: it.tags || [],
+   visibilityPartition: it.visibilityPartition || 'office',
+   status: it.status || 'gällande'
+  }));
+ }
+ const built = buildContextMapFromDsl({
+  dsl,
+  title: opts.title || host.doc.title || 'Sammanhangskarta',
+  items,
+  viewerPrincipalId: opts.viewerPrincipalId || roomCtx.actorId || '',
+  audienceView
+ });
+ const rootId = host.doc.rootId || 'root';
+ for (const n of Object.values(host.doc.nodes || {})) {
+  if (n && n.parentId === rootId && String(n.id).startsWith('ctx_')) {
+   await host.op({type: 'node.delete', id: n.id});
+  }
+ }
+ for (const op of built.ops) {
+  await host.op(op.parentId === 'root' ? {...op, parentId: rootId} : op);
+ }
+ host.showToast?.(`Sammanhangskarta uppdaterad (${built.summary.totalItems} träffar) ✓`);
+ return built;
+}
+
 export function wireMindmapBulkBar(host, ids) {
  host.bulkEl.onclick = e => {
   e.stopPropagation();
@@ -581,4 +639,40 @@ export function wireMindmapBulkBar(host, ids) {
    );
   }
  };
+}
+
+/** Öppnar eller skapar 1:1 Live-Ark-projektion från Mindmap utan att belasta element.mjs. */
+export async function openMindmapLiveArkProjection(host) {
+ if (!host.roomId || !host.doc) return null;
+ try {
+  const res = await fetch(`${host.server}/api/live-projection`, {
+   method: 'POST',
+   credentials: 'same-origin',
+   headers: host.graphHeaders(),
+   body: JSON.stringify({sourceTool: 'mindmap', sourceRoomId: host.roomId, title: `${host.doc.title || 'Tankekarta'} · Live-Ark`})
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+   host.showToast(data?.error || 'Kunde inte starta Live-Ark.');
+   return null;
+  }
+  if (data.adminKey && data.arkId && typeof localStorage?.setItem === 'function') {
+   localStorage.setItem(`emergens.board.admin.${data.arkId}`, data.adminKey);
+  }
+  const targetUrl = data.adminUrl || data.joinUrl || `${host.server}/a/${data.arkId}`;
+  const unhandled = host.dispatchEvent(
+   new CustomEvent('concept-open-room', {
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+    detail: {roomUuid: data.arkId, roomId: data.arkId, url: targetUrl, tool: 'ark', title: `${host.doc.title || 'Tankekarta'} · Live-Ark`}
+   })
+  );
+  if (unhandled && typeof globalThis.open === 'function') globalThis.open(targetUrl, '_blank', 'noopener');
+  host.showToast(data.reused ? 'Live-Ark 1:1 aktiv.' : 'Synkad 1:1 med Live-Ark ✓');
+  return data;
+ } catch {
+  host.showToast('Kunde inte nå servern för Live-Ark.');
+  return null;
+ }
 }

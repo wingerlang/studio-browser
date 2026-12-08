@@ -8,23 +8,28 @@ import {saveViewState, toggleSelection} from '../../suite/tokens.mjs';
 import {canEditNotes} from '../model.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText, tableToChecklistItems, textToBlocks} from '../parsers.mjs';
 import {notesToHtml, notesToMarkdown} from '../report.mjs';
+import {openNotesPersonLinker} from './graphWidgetController.mjs';
+import {claimNotesBind} from './sync.mjs';
 
 const TRANSFER_MIME = 'application/x-emergens-studio';
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
 
 export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
+ const onOnce = (node, type, fn) => {
+  if (node && claimNotesBind(node, 'notesNavBound')) node.addEventListener(type, fn);
+ };
  // Title
- s.querySelector('.n-title-input')?.addEventListener('change', e => {
+ onOnce(s.querySelector('.n-title-input'), 'change', e => {
   el.sendOp({type: 'note:setTitle', title: e.target.value});
  });
 
  // View toggle
  s.querySelectorAll('[data-view]').forEach(btn => {
-  btn.addEventListener('click', () => el.sendOp({type: 'note:setViewMode', viewMode: btn.dataset.view}));
+  onOnce(btn, 'click', () => el.sendOp({type: 'note:setViewMode', viewMode: btn.dataset.view}));
  });
 
  // Search & tags
- s.querySelector('.n-search')?.addEventListener('input', e => {
+ onOnce(s.querySelector('.n-search'), 'input', e => {
   el.searchQuery = e.target.value;
   el.render();
   const input = el.root.querySelector('.n-search');
@@ -34,17 +39,17 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   }
  });
  s.querySelectorAll('[data-tag]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    el.activeTag = btn.dataset.tag;
    el.render();
   });
  });
 
  // Quick capture
- el._detachQuickPicker?.();
- el._detachQuickPicker = null;
  const qForm = s.querySelector('[data-quick-form]');
- if (qForm) {
+ if (qForm && claimNotesBind(qForm, 'notesNavBound')) {
+  el._detachQuickPicker?.();
+  el._detachQuickPicker = null;
   qForm.querySelectorAll('[data-qcolor]').forEach(sw => {
    sw.addEventListener('click', () => {
     el.quickColor = sw.dataset.qcolor;
@@ -167,9 +172,10 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
 
  // Keep cards
  s.querySelectorAll('[data-stop-card]').forEach(node => {
-  node.addEventListener('click', e => e.stopPropagation());
+  if (node && claimNotesBind(node, 'notesStopCardBound')) node.addEventListener('click', e => e.stopPropagation());
  });
  s.querySelectorAll('[data-card-id]').forEach(card => {
+  if (!claimNotesBind(card, 'notesNavBound')) return;
   card.addEventListener('click', e => {
    if (e.target.closest('.c-chip, .c-hover-card')) return;
    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
@@ -224,13 +230,13 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
  });
 
  s.querySelectorAll('[data-pin]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    el.sendOp({type: 'page:togglePin', pageId: btn.dataset.pin});
   });
  });
  s.querySelectorAll('[data-open-notebook]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    el.doc.activePageId = btn.dataset.openNotebook;
    el.sendOp({type: 'note:setViewMode', viewMode: 'notebook'});
@@ -239,12 +245,13 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
 
  // Keep section filter pills & notebook nav
  s.querySelectorAll('[data-keep-sec]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    el.activeKeepSectionId = btn.dataset.keepSec || '';
    el.render();
   });
  });
  s.querySelectorAll('[data-select-sec]').forEach(btn => {
+  if (!claimNotesBind(btn, 'notesNavBound')) return;
   btn.addEventListener('click', () => {
    el.doc.activeSectionId = btn.dataset.selectSec;
    const first = Object.values(el.doc.pages || {}).find(p => !p.archived && p.sectionId === btn.dataset.selectSec);
@@ -263,14 +270,14 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-select-page]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    el.doc.activePageId = btn.dataset.selectPage;
    saveViewState(el.roomId, {activePageId: el.doc.activePageId});
    el.render();
   });
  });
  s.querySelectorAll('[data-action="add-section"]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    const secId = `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
    const pageId = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
    const nextNum = Object.keys(el.doc.sections || {}).length + 1;
@@ -295,14 +302,14 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-rename-sec]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    el.editingSectionId = btn.dataset.renameSec;
    el.render();
   });
  });
  s.querySelectorAll('[data-delete-sec]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    const secId = btn.dataset.deleteSec;
    if (el.activeKeepSectionId === secId) el.activeKeepSectionId = '';
@@ -310,7 +317,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
  });
  const secRenameInput = s.querySelector('[data-rename-sec-input]');
- if (secRenameInput) {
+ if (secRenameInput && claimNotesBind(secRenameInput, 'notesNavBound')) {
   requestAnimationFrame(() => {
    secRenameInput.focus();
    secRenameInput.select?.();
@@ -343,7 +350,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
   secRenameInput.addEventListener('blur', commitRename);
  }
- s.querySelector('[data-page-section]')?.addEventListener('change', e => {
+ onOnce(s.querySelector('[data-page-section]'), 'change', e => {
   const secId = e.target.value;
   el.doc.activeSectionId = secId;
   el.sendOp({
@@ -353,7 +360,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-action="add-page"]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
    el.sendOp({
     type: 'page:add',
@@ -363,7 +370,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
    });
   });
  });
- s.querySelector('[data-compact-page]')?.addEventListener('change', e => {
+ onOnce(s.querySelector('[data-compact-page]'), 'change', e => {
   const pageId = e.target.value;
   const page = el.doc.pages?.[pageId];
   if (!page) return;
@@ -378,7 +385,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
 
  // Page editor header controls
  const titleInput = s.querySelector('[data-page-title]');
- if (titleInput) {
+ if (titleInput && claimNotesBind(titleInput, 'notesNavBound')) {
   const key = `title:${titleInput.dataset.pageTitle}`;
   titleInput.addEventListener('input', e => {
    el.scheduleTextOp(key, {
@@ -397,7 +404,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   titleInput.addEventListener('blur', () => el.flushTextOps(key));
  }
  s.querySelectorAll('[data-page-color]').forEach(sw => {
-  sw.addEventListener('click', () => {
+  onOnce(sw, 'click', () => {
    el.sendOp({
     type: 'page:setColor',
     pageId: sw.dataset.pageColor,
@@ -405,7 +412,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
    });
   });
  });
- s.querySelector('[data-add-tag]')?.addEventListener('keydown', e => {
+ onOnce(s.querySelector('[data-add-tag]'), 'keydown', e => {
   if (e.key === 'Enter' && e.target.value.trim()) {
    e.preventDefault();
    el.sendOp({
@@ -416,7 +423,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   }
  });
  s.querySelectorAll('[data-rm-tag]').forEach(x => {
-  x.addEventListener('click', () => {
+  onOnce(x, 'click', () => {
    el.sendOp({
     type: 'page:removeTag',
     pageId: x.dataset.pageId,
@@ -427,14 +434,14 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
 
  // Quick image & card image preview enlarge
  s.querySelectorAll('.n-quick-img').forEach(img => {
-  img.addEventListener('click', e => {
+  onOnce(img, 'click', e => {
    e.stopPropagation();
    const src = img.getAttribute('src') || img.src;
    if (src) openMediaViewer(el.root, {src, title: img.alt || 'Bild'});
   });
  });
  s.querySelectorAll('.n-card-img').forEach(img => {
-  img.addEventListener('dblclick', e => {
+  onOnce(img, 'dblclick', e => {
    e.stopPropagation();
    const src = img.getAttribute('src') || img.src;
    if (src) openMediaViewer(el.root, {src, title: img.alt || 'Bild'});
@@ -443,7 +450,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
 
  // Send page to Deck / Board / Mind
  s.querySelectorAll('[data-send-page]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    const page = el.doc.pages?.[btn.dataset.sendPage];
    if (page) el.emitTransfer(btn.dataset.target, pageToTransferItems(page, el.roomId));
@@ -451,53 +458,56 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
  });
 
  // Topbar modals & theme picker
- s.querySelector('[data-action="theme-pop"]')?.addEventListener('click', e => {
+ onOnce(s.querySelector('[data-action="theme-pop"]'), 'click', e => {
   e.stopPropagation();
   el.themePopOpen = !el.themePopOpen;
   el.render();
  });
  s.querySelectorAll('[data-notes-theme-opt]').forEach(btn => {
-  btn.addEventListener('click', e => {
+  onOnce(btn, 'click', e => {
    e.stopPropagation();
    el.setThemeInstant(btn.dataset.notesThemeOpt);
   });
  });
- s.querySelector('[data-action="undo"]')?.addEventListener('click', () => void el.undo());
- s.querySelector('[data-action="redo"]')?.addEventListener('click', () => void el.redo());
- s.querySelector('[data-action="save"]')?.addEventListener('click', () => void el.saveNow());
- s.querySelector('[data-action="finder"]')?.addEventListener('click', () => el.openFinder());
- s.querySelector('[data-action="search"]')?.addEventListener('click', () => el.openSearch());
- s.querySelector('[data-action="qr"]')?.addEventListener('click', () => el.openNotesQrModal());
- s.querySelector('[data-action="send-menu"]')?.addEventListener('click', e => {
+ onOnce(s.querySelector('[data-action="undo"]'), 'click', () => void el.undo());
+ onOnce(s.querySelector('[data-action="redo"]'), 'click', () => void el.redo());
+ onOnce(s.querySelector('[data-action="save"]'), 'click', () => void el.saveNow());
+ onOnce(s.querySelector('[data-action="finder"]'), 'click', () => el.openFinder());
+ onOnce(s.querySelector('[data-action="search"]'), 'click', () => el.openSearch());
+ onOnce(s.querySelector('[data-action="qr"]'), 'click', () => el.openNotesQrModal());
+ onOnce(s.querySelector('[data-action="send-menu"]'), 'click', e => {
   const page = el.doc.pages?.[el.doc.activePageId] || Object.values(el.doc.pages || {}).find(p => !p.archived);
   if (!page) return;
   const r = e.currentTarget.getBoundingClientRect();
   el.openSendContextMenu(r.left, r.bottom + 6, {page});
  });
- s.querySelector('[data-action="paste-data"]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-action="paste-data"]'), 'click', () => {
   el.modalKind = 'paste-data';
   el.render();
  });
- s.querySelector('[data-action="facilitate"]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-action="link-people"]'), 'click', () => {
+  void openNotesPersonLinker(el);
+ });
+ onOnce(s.querySelector('[data-action="facilitate"]'), 'click', () => {
   el.modalKind = 'facilitate';
   el.render();
  });
- s.querySelector('[data-action="report"]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-action="report"]'), 'click', () => {
   el.modalKind = 'report';
   el.render();
  });
 
  // Modal actions
  s.querySelectorAll('[data-close-modal]').forEach(node => {
-  node.addEventListener('click', () => {
+  onOnce(node, 'click', () => {
    el.modalKind = null;
    el.render();
   });
  });
- s.querySelector('[data-stop-modal]')?.addEventListener('click', e => e.stopPropagation());
+ onOnce(s.querySelector('[data-stop-modal]'), 'click', e => e.stopPropagation());
 
  s.querySelectorAll('[data-import-as]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    const raw = s.querySelector('#n-paste-input')?.value || '';
    const intoActive = Boolean(s.querySelector('#n-paste-into-active')?.checked);
    const activePage = el.doc.pages?.[el.doc.activePageId];
@@ -539,7 +549,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
  });
 
  s.querySelectorAll('[data-timer-min]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    const mins = Number(btn.dataset.timerMin);
    el.sendOp({
     type: 'note:setTimer',
@@ -555,7 +565,7 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
   });
  });
 
- s.querySelector('[data-save-fac]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-save-fac]'), 'click', () => {
   const editMode = s.querySelector('#n-fac-perm')?.value || 'collab';
   const theme = s.querySelector('#n-fac-theme')?.value || 'space';
   const preset = s.querySelector('#n-fac-wm-preset')?.value || 'none';
@@ -568,22 +578,22 @@ export function bindNotesNavAndModalEvents(el, s, pageToTransferItems) {
  });
 
  s.querySelectorAll('[data-rep-tab]').forEach(btn => {
-  btn.addEventListener('click', () => {
+  onOnce(btn, 'click', () => {
    el.reportTab = btn.dataset.repTab;
    el.render();
   });
  });
- s.querySelector('[data-copy-report]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-copy-report]'), 'click', () => {
   const text = el.reportTab === 'md' ? notesToMarkdown(el.doc) : notesToHtml(el.doc);
   navigator.clipboard?.writeText?.(text);
   el.showToast('Rapport kopierad!');
  });
- s.querySelector('[data-copy-transfer]')?.addEventListener('click', () => {
+ onOnce(s.querySelector('[data-copy-transfer]'), 'click', () => {
   navigator.clipboard?.writeText?.(JSON.stringify(el.pendingTransfer, null, 2));
   el.modalKind = null;
   el.showToast('JSON kopierad!');
  });
- s.querySelector('[data-post-transfer]')?.addEventListener('click', async () => {
+ onOnce(s.querySelector('[data-post-transfer]'), 'click', async () => {
   const room = s.querySelector('#n-target-room')?.value?.trim();
   if (!room || !el.pendingTransfer) return;
   el.dispatchEvent(

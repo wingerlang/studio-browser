@@ -4,13 +4,20 @@
  * Skapar en nyckelstyrd throttle (leading + trailing) med explicit flush/clear.
  * Första ändringen inom ett fönster sänds direkt; snabba efterföljande ändringar
  * samlas ihop och skickas efter högst `delayMs` ms.
+ * @param {{
+ *   delayMs?: number,
+ *   now?: () => number,
+ *   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>,
+ *   clearTimer?: (id: ReturnType<typeof setTimeout> | null) => void,
+ *   onSend?: ((key: string, payload: unknown) => void) | null
+ * }} [opts]
  */
 export function createKeyedThrottle({
  delayMs = 50,
  now = () => Date.now(),
  setTimer = (fn, ms) => setTimeout(fn, ms),
  clearTimer = id => clearTimeout(id),
- onSend
+ onSend = null
 } = {}) {
  const entries = new Map();
 
@@ -90,6 +97,23 @@ export function createKeyedThrottle({
  }
 
  return {schedule, flush, clear, pendingCount};
+}
+
+/** Markerar och hävdar engångsbindning på en DOM-nod via `dataset`. */
+export function claimNotesBind(node, key = 'notesBound') {
+ if (!node) return false;
+ if (node.dataset?.[key] === '1') return false;
+ if (node.dataset) node.dataset[key] = '1';
+ return true;
+}
+
+/** Returnerar `container` (om den matchar `selector`) samt alla matchande underordnade noder. */
+export function querySelfAndAll(container, selector) {
+ if (!container) return [];
+ const out = [];
+ if (typeof container.matches === 'function' && container.matches(selector)) out.push(container);
+ if (typeof container.querySelectorAll === 'function') out.push(...container.querySelectorAll(selector));
+ return out;
 }
 
 /** Grupperar kollegors live-närvaro per blockId och pageId (exkluderar alltid egen användare). */

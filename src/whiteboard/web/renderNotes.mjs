@@ -328,8 +328,16 @@ export function renderBoardNotes(el) {
    for (let ti = 0; ti < THEME_PALETTE_SIZE; ti++) node.classList.remove(`tone-${ti}`);
    delete node.dataset.tone;
    node.style.removeProperty('--card-ink');
-   node.style.setProperty('--c', n.color === '#18181b' ? 'var(--ink)' : n.color);
-  } else applyToneClass(node, n.color, {fallbackInk: n.kind === 'note'});
+   const isLightMode = (el.boardEl?.getAttribute?.('data-theme-mode') || el.getAttribute?.('data-theme-mode')) === 'light';
+   const rawColor = String(n.color || '').trim();
+   const isLightDefault = /^#(?:fff(?:fff)?|f8fafc|f1f5f9|e2e8f0)$/i.test(rawColor);
+   if (isLightDefault) node.dataset.lightDefault = '1';
+   else delete node.dataset.lightDefault;
+   node.style.setProperty('--c', rawColor === '#18181b' || (isLightMode && isLightDefault) ? 'var(--ink)' : n.color);
+  } else {
+   delete node.dataset.lightDefault;
+   applyToneClass(node, n.color, {fallbackInk: n.kind === 'note'});
+  }
   node.dataset.style = n.cardStyle || 'solid';
   if (n.font) node.dataset.font = n.font;
   else delete node.dataset.font;

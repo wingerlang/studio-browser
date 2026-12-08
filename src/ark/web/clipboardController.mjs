@@ -21,9 +21,54 @@ function resolveEvalValueString(cellObj, rec) {
  return raw.startsWith('=') ? '' : raw;
 }
 
+/** Beräknar omslutande rektangel, ev. spridd urvalsmängd och visningsref (inkl. Ctrl-klickade extraSelections). */
+function resolveCopyGeometry(host) {
+ const rawSegs = [host.selectionBounds()];
+ for (const seg of host.extraSelections || []) {
+  if (!seg?.anchor || !seg?.focus) continue;
+  rawSegs.push({
+   c1: Math.min(seg.anchor.col, seg.focus.col),
+   c2: Math.max(seg.anchor.col, seg.focus.col),
+   r1: Math.min(seg.anchor.row, seg.focus.row),
+   r2: Math.max(seg.anchor.row, seg.focus.row)
+  });
+ }
+ if (rawSegs.length === 1) {
+  const b = rawSegs[0];
+  return {
+   c1: b.c1,
+   c2: b.c2,
+   r1: b.r1,
+   r2: b.r2,
+   isMulti: false,
+   selectedKeys: null,
+   rangeStr: `${cellKey(b.c1, b.r1)}:${cellKey(b.c2, b.r2)}`
+  };
+ }
+ let c1 = Infinity;
+ let c2 = -Infinity;
+ let r1 = Infinity;
+ let r2 = -Infinity;
+ const selectedKeys = new Set();
+ const refs = [];
+ for (const b of rawSegs) {
+  if (b.c1 < c1) c1 = b.c1;
+  if (b.c2 > c2) c2 = b.c2;
+  if (b.r1 < r1) r1 = b.r1;
+  if (b.r2 > r2) r2 = b.r2;
+  const fromRef = cellKey(b.c1, b.r1);
+  const toRef = cellKey(b.c2, b.r2);
+  refs.push(fromRef === toRef ? fromRef : `${fromRef}:${toRef}`);
+  for (let r = b.r1; r <= b.r2; r++) {
+   for (let c = b.c1; c <= b.c2; c++) selectedKeys.add(cellKey(c, r));
+  }
+ }
+ return {c1, c2, r1, r2, isMulti: true, selectedKeys, rangeStr: refs.join(', ')};
+}
+
 /** Kopierar markerade celler med formler, värden, stilar och intern urklippshistorik. */
 export function handleCopyEvent(host, e) {
- if (host.isEditingFocusedElement()) return;
+ if (host.isEditingFocusedElement() || host.selectionCleared) return;
  if (e && !isToolElementActiveForClipboard(host, e)) return;
  const sheet = host.activeSheet();
  if (!sheet) return;
@@ -42,9 +87,7 @@ export function handleCopyEvent(host, e) {
   }
   return;
  }
- const {c1, c2, r1, r2} = host.selectionBounds();
- const rangeStr = `${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
- const tsv = arkToTsv(host.workingDoc(), sheet.id, rangeStr);
+ const {c1, c2, r1, r2, isMulti, selectedKeys, rangeStr} = resolveCopyGeometry(host);
  const evalCells = host.evaluatedSheet(sheet.id).cells || {};
  const matrixRaw = [];
  const matrixValues = [];
@@ -57,6 +100,12 @@ export function handleCopyEvent(host, e) {
   for (let c = c1; c <= c2; c++) {
    const k = cellKey(c, r);
    const cellObj = sheet.cells?.[k];
+   if ((selectedKeys && !selectedKeys.has(k)) || cellObj?.redacted) {
+    rowRaw.push('');
+    rowVals.push('');
+    rowStyles.push({});
+    continue;
+   }
    const raw = cellObj?.raw ?? '';
    if (raw.startsWith('=')) hasFormula = true;
    rowRaw.push(raw);
@@ -74,6 +123,7 @@ export function handleCopyEvent(host, e) {
   matrixValues.push(rowVals);
   matrixStyles.push(rowStyles);
  }
+ const tsv = isMulti ? matrixValues.map(row => row.join('\t')).join('\n') : arkToTsv(host.workingDoc(), sheet.id, rangeStr);
  host.internalClipboard = {
   tsv,
   matrixRaw,
@@ -116,11 +166,10 @@ export function handleCopyEvent(host, e) {
 
 /** Kopierar utvärderade värden utan formler (Ctrl+Shift+C). */
 export function copySelectionValuesOnly(host, e = null) {
- if (host.isEditingFocusedElement()) return false;
+ if (host.isEditingFocusedElement() || host.selectionCleared) return false;
  const sheet = host.activeSheet();
  if (!sheet) return false;
- const {c1, c2, r1, r2} = host.selectionBounds();
- const rangeStr = `${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
+ const {c1, c2, r1, r2, selectedKeys, rangeStr} = resolveCopyGeometry(host);
  const evalCells = host.evaluatedSheet(sheet.id).cells || {};
  const matrixValues = [];
  const matrixStyles = [];
@@ -130,7 +179,9 @@ export function copySelectionValuesOnly(host, e = null) {
   const rowStyles = [];
   for (let c = c1; c <= c2; c++) {
    const k = cellKey(c, r);
-   rowVals.push(resolveEvalValueString(sheet.cells?.[k], evalCells[k]));
+   const cellObj = sheet.cells?.[k];
+   const excluded = (selectedKeys && !selectedKeys.has(k)) || cellObj?.redacted;
+   rowVals.push(excluded ? '' : resolveEvalValueString(cellObj, evalCells[k]));
    rowStyles.push({});
   }
   matrixValues.push(rowVals);

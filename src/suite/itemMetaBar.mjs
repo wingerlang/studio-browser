@@ -11,6 +11,9 @@ import {
  normalizeItemMeta
 } from '../core/itemMeta.mjs';
 import {escHtml} from '../core/sanitize.mjs';
+import {iconSvg} from './icons.mjs';
+import {appendMetaIcon, buildMetaCommentsSection, formatMetaTargetTitle, isFloatingPickerOrCard} from './itemMetaCommentRender.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 /**
  * @typedef {import('../types/core.d.mts').ItemMeta} ItemMeta
@@ -61,41 +64,54 @@ export function renderItemMetaBadgesHtml(meta, opts) {
  const showAdd = opts?.showAdd !== false && !opts?.readOnly;
  if (empty && !showAdd) return '';
 
+ const compact = Boolean(opts?.compact);
  const tid = escHtml(targetId);
  const parts = [];
  if (norm.icon)
   parts.push(`<button type="button" class="c-meta-pill is-icon" data-meta-open="${tid}" title="Ikon: ${escHtml(norm.icon)}">${escHtml(norm.icon)}</button>`);
- for (const [emoji, users] of Object.entries(norm.reactions || {})) {
-  if (!users.length) continue;
+ const rxEntries = Object.entries(norm.reactions || {}).filter(([, users]) => users.length > 0);
+ const visibleRx = compact ? rxEntries.slice(0, 2) : rxEntries;
+ for (const [emoji, users] of visibleRx) {
   const mine = actorId && users.includes(actorId);
   parts.push(
    `<button type="button" class="c-meta-pill is-rx${mine ? ' is-mine' : ''}" data-meta-react="${escHtml(emoji)}" data-meta-target="${tid}" aria-pressed="${mine ? 'true' : 'false'}" title="${escHtml(emoji)} (${users.length})">${escHtml(emoji)} <span>${users.length}</span></button>`
   );
  }
+ if (compact && rxEntries.length > visibleRx.length) {
+  parts.push(
+   `<button type="button" class="c-meta-pill is-more" data-meta-open="${tid}" title="Visa alla reaktioner">+${rxEntries.length - visibleRx.length}</button>`
+  );
+ }
  const likes = countLikes(norm);
  if (likes > 0) {
   const mine = actorId && (norm.likes || []).includes(actorId);
+  const likeIco = compact ? iconSvg('heart', {size: 10}) : '♥';
   parts.push(
-   `<button type="button" class="c-meta-pill is-like${mine ? ' is-mine' : ''}" data-meta-like="1" data-meta-target="${tid}" aria-pressed="${mine ? 'true' : 'false'}" title="Gillanden (${likes})">♥ <span>${likes}</span></button>`
+   `<button type="button" class="c-meta-pill is-like${mine ? ' is-mine' : ''}" data-meta-like="1" data-meta-target="${tid}" aria-pressed="${mine ? 'true' : 'false'}" title="Gillanden (${likes})">${likeIco} <span>${likes}</span></button>`
   );
  }
  const votes = countVotes(norm);
  if (votes !== 0) {
   const myVote = actorId ? Number(norm.votes?.[actorId] || 0) : 0;
+  const voteIco = compact ? iconSvg('arrowUp', {size: 10}) : '▲';
   parts.push(
-   `<button type="button" class="c-meta-pill is-vote${myVote !== 0 ? ' is-mine' : ''}" data-meta-vote="1" data-meta-target="${tid}" aria-pressed="${myVote !== 0 ? 'true' : 'false'}" title="Röster (${votes})">▲ <span>${votes}</span></button>`
+   `<button type="button" class="c-meta-pill is-vote${myVote !== 0 ? ' is-mine' : ''}" data-meta-vote="1" data-meta-target="${tid}" aria-pressed="${myVote !== 0 ? 'true' : 'false'}" title="Röster (${votes})">${voteIco} <span>${votes}</span></button>`
   );
  }
  const comments = countComments(norm);
- if (comments > 0)
+ if (comments > 0) {
+  const cmtIco = compact ? iconSvg('messageCircle', {size: 10}) : '💬';
   parts.push(
-   `<button type="button" class="c-meta-pill is-comment" data-meta-open="${tid}" title="Kommentarer (${comments})">💬 <span>${comments}</span></button>`
+   `<button type="button" class="c-meta-pill is-comment" data-meta-open="${tid}" title="Kommentarer (${comments})">${cmtIco} <span>${comments}</span></button>`
   );
- if (showAdd)
+ }
+ if (showAdd) {
+  const addIco = compact ? iconSvg('smile', {size: 11}) : '+';
   parts.push(
-   `<button type="button" class="c-meta-add" data-meta-open="${tid}" aria-label="Reagera, rösta eller kommentera" title="Reagera, rösta, ikon eller kommentera">+</button>`
+   `<button type="button" class="c-meta-add" data-meta-open="${tid}" aria-label="Reagera, rösta eller kommentera" title="Reagera, rösta, ikon eller kommentera">${addIco}</button>`
   );
- return `<span class="c-meta-bar${opts?.compact ? ' is-compact' : ''}${empty ? ' is-empty' : ''}" data-meta-bar="${tid}">${parts.join('')}</span>`;
+ }
+ return `<span class="c-meta-bar${compact ? ' is-compact' : ''}${empty ? ' is-empty' : ''}" data-meta-bar="${tid}">${parts.join('')}</span>`;
 }
 
 function positionPopover(pop, anchorEl) {
@@ -115,7 +131,7 @@ function positionPopover(pop, anchorEl) {
 
 /**
  * Öppnar klick-utanför-stängbar snabbpopover för reaktioner, like, röst, ikon & kommentar.
- * @param {{ anchorEl?: Element | null, popoverHostEl?: Element | ShadowRoot | null, meta?: ItemMeta | null, targetId: string, actorId?: string | null, actorRole?: string | null, canEdit?: boolean, readOnly?: boolean, onOp?: MetaOpHandler, onClose?: () => void }} opts
+ * @param {{ anchorEl?: Element | null, popoverHostEl?: Element | ShadowRoot | null, meta?: ItemMeta | null, targetId: string, actorId?: string | null, actorRole?: string | null, canEdit?: boolean, readOnly?: boolean, getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null, getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null, onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null, onOp?: MetaOpHandler, onClose?: () => void }} opts
  */
 export function openItemMetaPopover(opts) {
  if (activePopoverClose) activePopoverClose();
@@ -136,12 +152,14 @@ export function openItemMetaPopover(opts) {
  pop.dataset.metaTarget = targetId;
 
  const header = el(doc, 'div', 'c-meta-pop-head');
- const closeBtn = mkBtn(doc, 'c-meta-pop-close', '×', null);
+ const closeBtn = mkBtn(doc, 'c-meta-pop-close', null, null);
+ appendMetaIcon(doc, closeBtn, 'x', '×', 13);
  closeBtn.title = 'Stäng (Esc)';
- header.append(el(doc, 'span', 'c-meta-pop-title', 'Reaktioner & anteckning'), closeBtn);
+ header.append(el(doc, 'span', 'c-meta-pop-title', formatMetaTargetTitle(targetId)), closeBtn);
 
  const body = el(doc, 'div', 'c-meta-pop-body');
  pop.append(header, body);
+ const localDiceMap = new Map();
 
  const runOp = async payload => {
   if (readOnly || typeof opts?.onOp !== 'function') return;
@@ -153,6 +171,7 @@ export function openItemMetaPopover(opts) {
  };
 
  const renderBody = () => {
+  const draftText = body.querySelector?.('.c-meta-cmt-input')?.value ?? '';
   body.textContent = '';
   const m = currentMeta;
 
@@ -170,21 +189,19 @@ export function openItemMetaPopover(opts) {
   const actSec = el(doc, 'div', 'c-meta-sec c-meta-split');
   const likeCount = countLikes(m);
   const liked = (m.likes || []).includes(actorId);
-  const likeBtn = mkBtn(
-   doc,
-   `c-meta-btn${liked ? ' is-mine' : ''}`,
-   likeCount ? `♥ Gilla (${likeCount})` : '♥ Gilla',
-   () => void runOp({type: 'meta:toggleLike'}),
-   readOnly,
-   'data-pop-like',
-   '1'
-  );
+  const likeBtn = mkBtn(doc, `c-meta-btn${liked ? ' is-mine' : ''}`, null, () => void runOp({type: 'meta:toggleLike'}), readOnly, 'data-pop-like', '1');
+  appendMetaIcon(doc, likeBtn, 'heart', '♥', 12);
+  likeBtn.append(el(doc, 'span', '', likeCount ? `Gilla (${likeCount})` : 'Gilla'));
+
   const voteWrap = el(doc, 'div', 'c-meta-vote-grp');
   const voteCount = countVotes(m);
   const myVote = Number(m.votes?.[actorId] || 0);
+  const voteVal = el(doc, 'span', `c-meta-vote-val${myVote !== 0 ? ' is-mine' : ''}`);
+  appendMetaIcon(doc, voteVal, 'arrowUp', '▲', 11);
+  voteVal.append(el(doc, 'span', '', String(voteCount)));
   voteWrap.append(
    mkBtn(doc, 'c-meta-btn sm', '−', () => void runOp({type: 'meta:setVote', delta: -1}), readOnly, 'data-pop-vote-delta', '-1'),
-   el(doc, 'span', `c-meta-vote-val${myVote !== 0 ? ' is-mine' : ''}`, `▲ ${voteCount}`),
+   voteVal,
    mkBtn(doc, 'c-meta-btn sm', '+', () => void runOp({type: 'meta:setVote', delta: 1}), readOnly, 'data-pop-vote-delta', '1')
   );
   actSec.append(likeBtn, voteWrap);
@@ -207,50 +224,28 @@ export function openItemMetaPopover(opts) {
     );
    }
    if (m.icon && canEdit) {
-    const clr = mkBtn(doc, 'c-meta-chip', '✕', () => void runOp({type: 'meta:setIcon', icon: ''}));
-    clr.title = 'Rensa ikon';
+    const clr = mkBtn(doc, 'c-meta-chip', null, () => void runOp({type: 'meta:setIcon', icon: ''}));
+    appendMetaIcon(doc, clr, 'x', '✕', 11);
+    clr.title = 'Rensa markör';
     icoRow.append(clr);
    }
-   body.append(mkSection(doc, 'Ikon', icoRow));
+   body.append(mkSection(doc, 'Markör', icoRow));
   }
 
-  const comments = m.comments || [];
-  const cmtSec = mkSection(doc, `Kommentarer (${comments.length})`);
-  if (comments.length > 0) {
-   const listEl = el(doc, 'div', 'c-meta-cmt-list');
-   for (const c of comments) {
-    const row = el(doc, 'div', 'c-meta-cmt-row');
-    const metaLine = el(doc, 'div', 'c-meta-cmt-meta');
-    metaLine.append(el(doc, 'strong', '', c.byName || c.by || 'Deltagare'));
-    if (!readOnly && (c.by === actorId || (actorRole === 'admin' && c.visibility !== 'private'))) {
-     const del = mkBtn(doc, 'c-meta-cmt-del', '×', () => void runOp({type: 'meta:deleteComment', commentId: c.id}), false, 'data-pop-del-comment', c.id);
-     del.title = 'Ta bort kommentar';
-     metaLine.append(del);
-    }
-    row.append(metaLine, el(doc, 'div', 'c-meta-cmt-text', c.text));
-    listEl.append(row);
-   }
-   cmtSec.append(listEl);
-  }
-  if (!readOnly) {
-   const form = /** @type {HTMLFormElement} */ (el(doc, 'form', 'c-meta-cmt-form'));
-   const input = /** @type {HTMLInputElement} */ (el(doc, 'input', 'c-meta-cmt-input'));
-   input.type = 'text';
-   input.placeholder = 'Skriv en kommentar…';
-   input.maxLength = 1000;
-   const sendBtn = mkBtn(doc, 'c-meta-btn primary', 'Skicka', null);
-   sendBtn.type = 'submit';
-   form.append(input, sendBtn);
-   form.addEventListener('submit', e => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    void runOp({type: 'meta:addComment', text});
-   });
-   cmtSec.append(form);
-  }
-  body.append(cmtSec);
+  body.append(
+   buildMetaCommentsSection(doc, {
+    comments: m.comments || [],
+    targetId,
+    actorId,
+    actorRole,
+    readOnly,
+    draftText,
+    localDiceMap,
+    opts,
+    runOp,
+    onRerender: renderBody
+   })
+  );
  };
 
  renderBody();
@@ -260,31 +255,35 @@ export function openItemMetaPopover(opts) {
  let closed = false;
  const onOutside = ev => {
   const path = typeof ev?.composedPath === 'function' ? ev.composedPath() : [ev?.target];
-  if (path.includes(pop) || (opts?.anchorEl && path.includes(opts.anchorEl))) return;
+  if (path.includes(pop) || (opts?.anchorEl && path.includes(opts.anchorEl)) || path.some(isFloatingPickerOrCard)) return;
   close();
  };
  const onKey = ev => {
+  if (closed) return;
+  if (pop.isConnected === false) return close();
   if (ev?.key === 'Escape') {
-   ev.preventDefault?.();
-   ev.stopPropagation?.();
-   close();
+   handleTopSuiteOverlayEscape(ev, pop, close);
   }
  };
  const close = () => {
   if (closed) return;
   closed = true;
+  removeSuiteOverlay(pop);
   pop.remove();
   doc.removeEventListener?.('pointerdown', onOutside, true);
   doc.removeEventListener?.('keydown', onKey, true);
+  globalThis.removeEventListener?.('keydown', onKey, true);
   if (activePopoverClose === close) activePopoverClose = null;
   opts?.onClose?.();
  };
 
  closeBtn.addEventListener('click', close);
+ pushSuiteOverlay({el: pop, kind: 'item-meta', close});
+ globalThis.addEventListener?.('keydown', onKey, true);
+ doc.addEventListener?.('keydown', onKey, true);
  const bindTimer = setTimeout(() => {
   if (closed) return;
   doc.addEventListener?.('pointerdown', onOutside, true);
-  doc.addEventListener?.('keydown', onKey, true);
  }, 0);
  bindTimer?.unref?.();
 
@@ -399,7 +398,7 @@ export function createItemMetaBar(opts) {
 /**
  * Kopplar gemensam klick-delegering för `renderItemMetaBadgesHtml` på en ShadowRoot eller container.
  * @param {Element | ShadowRoot | null | undefined} rootEl
- * @param {{ getMeta: (targetId: string) => ItemMeta | null | undefined, onOp: MetaOpHandler, getActorId?: () => string | null | undefined, getActorRole?: () => string | null | undefined, canEdit?: (targetId: string) => boolean, isReadOnly?: () => boolean, getPopoverHost?: () => Element | ShadowRoot | null | undefined }} opts
+ * @param {{ getMeta: (targetId: string) => ItemMeta | null | undefined, onOp: MetaOpHandler, getActorId?: () => string | null | undefined, getActorRole?: () => string | null | undefined, canEdit?: (targetId: string) => boolean, isReadOnly?: () => boolean, getPopoverHost?: () => Element | ShadowRoot | null | undefined, getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null, getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null, onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null }} opts
  * @returns {() => void}
  */
 export function bindItemMetaBarDelegation(rootEl, opts) {
@@ -438,6 +437,11 @@ export function bindItemMetaBarDelegation(rootEl, opts) {
     actorRole: opts?.getActorRole?.() || 'member',
     canEdit: opts?.canEdit ? opts.canEdit(targetId) : true,
     readOnly: Boolean(opts?.isReadOnly?.()),
+    getCatalog: opts?.getCatalog,
+    getWidgetState: opts?.getWidgetState,
+    getRoomTimer: opts?.getRoomTimer,
+    getRoomContext: opts?.getRoomContext,
+    onWidgetAction: opts?.onWidgetAction,
     onOp: async op => (await opts?.onOp?.(op)) ?? opts?.getMeta?.(targetId),
     onClose: () => {
      openTargetId = null;
@@ -446,6 +450,8 @@ export function bindItemMetaBarDelegation(rootEl, opts) {
    });
    return;
   }
+
+  if (opts?.canEdit && !opts.canEdit(targetId)) return;
 
   const op = btn.hasAttribute('data-meta-react')
    ? {type: 'meta:toggleReaction', targetId, emoji: btn.getAttribute('data-meta-react')}

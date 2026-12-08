@@ -215,7 +215,8 @@ export function projectBoardToArk(boardDoc, arkDoc, binding, opts = {}) {
     continue;
    }
    const sec = item.section;
-   const bg = item.kind === 'section' ? sanitizeToneOrBg(sec?.color) : '';
+   const rawBg = item.kind === 'section' ? sanitizeToneOrBg(sec?.color) : '';
+   const bg = rawBg && rawBg.toLowerCase() !== '#f1f3f5' ? rawBg : '';
    nextCells[cellKey(0, rowIdx)] = {raw: item.kind === 'unassigned' ? 'Utan sektion' : safeStr(sec?.title || 'Sektion'), bold: true, ...(bg ? {bg} : {})};
    nextCells[cellKey(1, rowIdx)] = {raw: 'Grupp', bold: true};
    const childCount = item.childCount || 0;
@@ -426,11 +427,15 @@ export function projectArkToBoard(arkDoc, boardDoc, binding, opts = {}) {
    }
   }
 
-  if (!opts.arkOp || !isItemMetaOpType(opts.arkOp.type)) {
+  if (!touchedKeys && (!opts.arkOp || !isItemMetaOpType(opts.arkOp.type))) {
    const arkMeta = pruneItemMeta(sheet.rowMeta?.[String(r)] || sheet.cellMeta?.[cellKey(0, r)]);
    const curMeta = pruneItemMeta(note.meta);
-   if ((arkMeta || curMeta) && JSON.stringify(arkMeta || null) !== JSON.stringify(curMeta || null)) {
-    patch.meta = arkMeta || {};
+   const hiddenComments = (curMeta?.comments || []).filter(
+    c => c.visibility && c.visibility !== 'all' && !(arkMeta?.comments || []).some(ac => ac.id === c.id)
+   );
+   const mergedBack = hiddenComments.length ? pruneItemMeta({...(arkMeta || {}), comments: [...(arkMeta?.comments || []), ...hiddenComments]}) : arkMeta;
+   if ((mergedBack || curMeta) && JSON.stringify(mergedBack || null) !== JSON.stringify(curMeta || null)) {
+    patch.meta = mergedBack || {};
    }
   }
 

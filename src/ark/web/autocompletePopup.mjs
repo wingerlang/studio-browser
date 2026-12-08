@@ -145,7 +145,7 @@ export function renderAutocompletePopup(host, anchorInput) {
   btn.dataset.acIdx = String(idx);
   if (isSlash) {
    btn.append(
-    makeAcSpan('a-ac-slash-ico', it.icon || '⚡'),
+    makeAcSpan('a-ac-slash-ico', it.icon || '/'),
     makeAcSpan('a-ac-name', it.trigger || ''),
     makeAcSpan('a-ac-syntax', it.syntax || ''),
     makeAcSpan('a-ac-kind', it.category || ''),

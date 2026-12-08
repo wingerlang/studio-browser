@@ -405,12 +405,10 @@ function sampleGammaGe1(alpha, rng) {
  return d;
 }
 
-/**
- * Dra ett deterministiskt stickprov från en parsad probabilistisk specifikation.
+/** Dra ett deterministiskt stickprov från en parsad probabilistisk specifikation.
  * @param {any} spec
  * @param {{ next: () => number }} rng
- * @returns {number}
- */
+ * @returns {number} */
 export function sampleProbabilisticSpec(spec, rng) {
  if (!spec || typeof spec !== 'object') return 0;
  const u = rng.next();
@@ -450,17 +448,19 @@ export function sampleProbabilisticSpec(spec, rng) {
    if (hit) return spec.hitSpec ? sampleProbabilisticSpec(spec.hitSpec, rng) : Number(spec.hitVal) || 0;
    return spec.missSpec ? sampleProbabilisticSpec(spec.missSpec, rng) : Number(spec.missVal) || 0;
   }
+  case 'empirical': {
+   const vals = Array.isArray(spec.values) ? spec.values : [];
+   return vals.length ? vals[Math.min(vals.length - 1, Math.floor(u * vals.length))] : Number(spec.expectedValue) || 0;
+  }
   default:
    return Number(spec.expectedValue) || 0;
  }
 }
 
-/**
- * Skapa en anonymiserad/jitterad version av ett probabilistiskt celluttryck (bevarar syntax/typ).
+/** Skapa en anonymiserad/jitterad version av ett probabilistiskt celluttryck (bevarar syntax/typ).
  * @param {string} raw
  * @param {{ float: (a: number, b: number, d?: number) => number }} prng
- * @returns {string}
- */
+ * @returns {string} */
 export function jitterProbabilisticSpec(raw, prng) {
  const spec = parseProbabilisticSpec(raw);
  if (!spec) return safeStr(raw);
@@ -487,11 +487,9 @@ export function jitterProbabilisticSpec(raw, prng) {
  return safeStr(raw);
 }
 
-/**
- * Kort läsbar sammanfattning på svenska av en probabilistisk cell.
+/** Kort läsbar sammanfattning på svenska av en probabilistisk cell.
  * @param {any} spec
- * @returns {string}
- */
+ * @returns {string} */
 export function describeProbSpec(spec) {
  if (!spec) return '';
  const u = spec.unit || 'number';
@@ -508,6 +506,7 @@ export function describeProbSpec(spec) {
   const hitStr = spec.hitSpec ? describeProbSpec(spec.hitSpec) : formatCompactProbNumber(Number(spec.hitVal) || 0, u);
   return `${pct}% chans → ${hitStr}`;
  }
+ if (spec.kind === 'empirical') return `Gruppgissning (${Array.isArray(spec.values) ? spec.values.length : 0} st)`;
  return safeStr(spec.raw);
 }
 
@@ -569,11 +568,9 @@ export const PROB_QUICK_TEMPLATES = Object.freeze([
  }
 ]);
 
-/**
- * Matcha `?` eller `~` i cell-/formelfältet för snabbförslag av osäkerhetsuttryck.
+/** Matcha `?` eller `~` i cell-/formelfältet för snabbförslag av osäkerhetsuttryck.
  * @param {string} rawInput
- * @returns {Array<{id: string, name: string, sig: string, desc: string, insert: string}>}
- */
+ * @returns {Array<{id: string, name: string, sig: string, desc: string, insert: string}>} */
 export function matchProbAutocomplete(rawInput) {
  const raw = safeStr(rawInput).trimStart();
  if (!raw.startsWith('?') && !raw.startsWith('~')) return [];

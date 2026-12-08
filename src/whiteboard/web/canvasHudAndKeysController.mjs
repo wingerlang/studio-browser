@@ -13,8 +13,99 @@ import {toast} from './fx.mjs';
 import {handleBoardTimerClick, handleBoardTimerKeydown, handleBoardTimerSubmit} from './graphWidgetController.mjs';
 import {openInserter, openShare} from './panels.mjs';
 
+const boundPinnedHudHosts = new WeakSet();
+const boundTableChecklistHosts = new WeakSet();
+const boundViewportShellHosts = new WeakSet();
+const boundViewportKeyHosts = new WeakSet();
+
+function canEditCard(el, note) {
+ if (!el?.doc || !el?.me || !note) return false;
+ if (el.me.role === 'viewer') return false;
+ if (typeof el.canMutate === 'function' && !el.canMutate()) return false;
+ return Boolean(canEdit(el.doc, note, el.me).ok);
+}
+
+function isInputElement(target) {
+ return Boolean(target && (typeof HTMLInputElement === 'function' ? target instanceof HTMLInputElement : target.tagName === 'INPUT'));
+}
+
+const getChecklistItems = note => note.items || note.checklist || [];
+const getTableHeaders = note => (Array.isArray(note.headers) && note.headers.length ? note.headers : ['Kolumn 1', 'Kolumn 2']);
+const cloneRows = (rows, fallback = []) => (Array.isArray(rows) && rows.length ? rows : fallback).map(r => [...r]);
+
+function stopKeyEvent(e) {
+ e.preventDefault();
+ e.stopPropagation();
+}
+
+function focusField(el, selector) {
+ const field = el.root?.querySelector?.(selector);
+ field?.focus?.({preventScroll: true});
+ return field;
+}
+
+function scheduleCardPatch(el, nid, patch) {
+ clearTimeout(el._tblInputTimer);
+ el._tblInputTimer = setTimeout(() => void el.op({type: 'note.update', id: nid, patch}), 80);
+}
+
+async function commitCardPatch(el, nid, patch, {force = true, render = true} = {}) {
+ clearTimeout(el._tblInputTimer);
+ if (force) el._forceNoteRenderId = nid;
+ await el.op({type: 'note.update', id: nid, patch});
+ if (render) el.render();
+}
+
+function createScreenNoteDrag(el, e, id, sp, resize, resizeAxis, clickEdit) {
+ return {
+  kind: resize ? 'screen-note-resize' : 'screen-note',
+  axis: resizeAxis,
+  id,
+  pointerId: e.pointerId,
+  pointerTarget: el.pinnedHud,
+  captured: false,
+  sx: e.clientX,
+  sy: e.clientY,
+  ox: sp.x,
+  oy: sp.y,
+  ow: sp.w,
+  oh: sp.h,
+  x: sp.x,
+  y: sp.y,
+  w: sp.w,
+  h: sp.h,
+  clickEdit,
+  moved: false
+ };
+}
+
+function handleNoteDblClick(el, note, allowImageViewer = false) {
+ if (!note) return;
+ const editable = () => Boolean(el?.doc && el?.me && canEdit(el.doc, note, el.me).ok);
+ if (note.collapsed && editable()) return el.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
+ if (allowImageViewer && note.kind === 'image' && note.imageUrl) {
+  return openMediaViewer(el.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
+ }
+ if (!note.masked && (note.kind === 'note' || note.kind === 'text' || note.kind === 'heading') && extractSingleTimerToken(note.text) && editable()) {
+  return el.openBoardTimerEditor(note.id, true);
+ }
+ if (note.kind !== 'table' && note.kind !== 'checklist' && note.kind !== 'qr' && editable()) el.startEdit(note.id);
+}
+
+function buildSendMenuItems(el, header, deckLabel, xferItems) {
+ return [
+  {header},
+  {label: 'Anteckningar (kopia)', onSelect: () => el.sendBoardItems('notes', 'copy', xferItems)},
+  {label: 'Anteckningar (live-länk)', hint: 'live', onSelect: () => el.sendBoardItems('notes', 'live', xferItems)},
+  {label: 'Mindmap (kopia)', onSelect: () => el.sendBoardItems('mindmap', 'copy', xferItems)},
+  {label: deckLabel, onSelect: () => el.sendBoardItems('deck', 'copy', xferItems)},
+  {label: 'Pulse (ord)', onSelect: () => el.sendBoardItems('pulse', 'copy', xferItems)}
+ ];
+}
+
 function bindPinnedHudEvents(el) {
- if (!el.pinnedHud) return;
+ if (!el.pinnedHud || boundPinnedHudHosts.has(el.pinnedHud)) return;
+ boundPinnedHudHosts.add(el.pinnedHud);
  el.pinnedHud.addEventListener('dragstart', e => e.preventDefault());
  el.pinnedHud.addEventListener('pointerdown', e => {
   if (e.target.closest('button:not([data-open-qr]), textarea, input, select, .popover, .timer-pop, .theme-pop')) return;
@@ -29,26 +120,7 @@ function bindPinnedHudEvents(el) {
   const hudId = noteEl.dataset.id;
   if (hudId === '__local_qr__') {
    const sp = el.localQr || {x: 24, y: 72, w: 210, h: 250};
-   el.localDrag = {
-    kind: resize ? 'screen-note-resize' : 'screen-note',
-    axis: resizeAxis,
-    id: '__local_qr__',
-    pointerId: e.pointerId,
-    pointerTarget: el.pinnedHud,
-    captured: false,
-    sx: e.clientX,
-    sy: e.clientY,
-    ox: sp.x,
-    oy: sp.y,
-    ow: sp.w,
-    oh: sp.h,
-    x: sp.x,
-    y: sp.y,
-    w: sp.w,
-    h: sp.h,
-    clickEdit: false,
-    moved: false
-   };
+   el.localDrag = createScreenNoteDrag(el, e, '__local_qr__', sp, resize, resizeAxis, false);
    return;
   }
   if (el.connectingFrom) {
@@ -88,35 +160,23 @@ function bindPinnedHudEvents(el) {
   const clickedText = Boolean(e.target.closest('.note-text, .ticket-title'));
   const editableKind = targetNote.kind === 'note' || targetNote.kind === 'ticket' || targetNote.kind === 'heading' || targetNote.kind === 'text';
   const sp = el.getScreenPin(targetNote) || {x: 24, y: 72, w: targetNote.w, h: targetNote.h};
-  el.localDrag = {
-   kind: resize ? 'screen-note-resize' : 'screen-note',
-   axis: resizeAxis,
-   id: targetNote.id,
-   pointerId: e.pointerId,
-   pointerTarget: el.pinnedHud,
-   captured: false,
-   sx: e.clientX,
-   sy: e.clientY,
-   ox: sp.x,
-   oy: sp.y,
-   ow: sp.w,
-   oh: sp.h,
-   x: sp.x,
-   y: sp.y,
-   w: sp.w,
-   h: sp.h,
-   clickEdit: Boolean(!resize && clickedText && editableKind && allowed.ok && !targetNote.masked && !targetNote.collapsed),
-   moved: false
-  };
+  el.localDrag = createScreenNoteDrag(
+   el,
+   e,
+   targetNote.id,
+   sp,
+   resize,
+   resizeAxis,
+   Boolean(!resize && clickedText && editableKind && allowed.ok && !targetNote.masked && !targetNote.collapsed)
+  );
  });
  el.pinnedHud.addEventListener('click', e => {
-  if (handleBoardTimerClick(el, e)) return;
-  if (e.target.closest('[data-local-qr-close]')) {
+  if (e.target.closest?.('[data-local-qr-close]')) {
    e.stopPropagation();
    void el.toggleQrCard(false);
    return;
   }
-  if (e.target.closest('[data-local-qr-copy]')) {
+  if (e.target.closest?.('[data-local-qr-copy]')) {
    e.stopPropagation();
    const fallback = resolveShareInfo({
     roomId: el.boardId,
@@ -134,39 +194,8 @@ function bindPinnedHudEvents(el) {
     sourceTitle: el.doc?.title || 'Board'
    });
    toast(el.boardEl, 'QR-länk och kod kopierade till urklipp.');
-   return;
-  }
-  if (e.target.closest('[data-open-qr]')) {
-   if (el._suppressHudClick) {
-    el._suppressHudClick = false;
-    return;
-   }
-   e.stopPropagation();
-   openShare(el);
-   return;
-  }
-  const btn = e.target.closest('[data-act]');
-  if (btn) {
-   e.stopPropagation();
-   el.noteAction(btn.dataset.act, btn.closest('.note')?.dataset.id, btn);
-   return;
-  }
-  const scBtn = e.target.closest('[data-open-shortcut]');
-  if (scBtn) {
-   e.stopPropagation();
-   const n = el.doc?.notes?.[scBtn.dataset.openShortcut];
-   if (n?.shortcut)
-    el.dispatchEvent(
-     new CustomEvent('studio-open-room', {
-      bubbles: true,
-      composed: true,
-      detail: {tool: n.shortcut.targetTool, roomId: n.shortcut.targetRoomId, sliceId: n.shortcut.sliceId, label: n.shortcut.label}
-     })
-    );
   }
  });
- el.pinnedHud.addEventListener('submit', e => handleBoardTimerSubmit(el, e));
- el.pinnedHud.addEventListener('keydown', e => handleBoardTimerKeydown(el, e));
  el.pinnedHud.addEventListener('dblclick', e => {
   if (
    e.target.closest(
@@ -176,21 +205,13 @@ function bindPinnedHudEvents(el) {
    return;
   const noteEl = e.target.closest('.note');
   if (!noteEl) return;
-  const note = el.doc?.notes?.[noteEl.dataset.id];
-  if (note?.collapsed && canEdit(el.doc, note, el.me).ok) return el.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
-  if (
-   note &&
-   !note.masked &&
-   (note.kind === 'note' || note.kind === 'text' || note.kind === 'heading') &&
-   extractSingleTimerToken(note.text) &&
-   canEdit(el.doc, note, el.me).ok
-  )
-   return el.openBoardTimerEditor(note.id, true);
-  if (note && note.kind !== 'table' && note.kind !== 'checklist' && note.kind !== 'qr' && canEdit(el.doc, note, el.me).ok) el.startEdit(note.id);
+  handleNoteDblClick(el, el.doc?.notes?.[noteEl.dataset.id]);
  });
 }
 
 function bindViewportDblClickAndContextMenu(el, vp) {
+ if (!vp || boundViewportShellHosts.has(vp)) return;
+ boundViewportShellHosts.add(vp);
  vp.addEventListener('dblclick', e => {
   const stack = el.root.elementsFromPoint ? el.root.elementsFromPoint(e.clientX, e.clientY) : [];
   const hit = sel => e.target.closest(sel) || stack.find(n => n.matches?.(sel) || n.closest?.(sel))?.closest?.(sel) || null;
@@ -202,18 +223,7 @@ function bindViewportDblClickAndContextMenu(el, vp) {
    return;
   const noteEl = hit('.note');
   if (noteEl) {
-   const note = el.doc?.notes[noteEl.dataset.id];
-   if (note?.collapsed && canEdit(el.doc, note, el.me).ok) return el.op({type: 'note.update', id: note.id, patch: {collapsed: false}});
-   if (note?.kind === 'image' && note.imageUrl) return openMediaViewer(el.root, {src: note.imageUrl, title: note.title || 'Bild', caption: note.text || ''});
-   if (
-    note &&
-    !note.masked &&
-    (note.kind === 'note' || note.kind === 'text' || note.kind === 'heading') &&
-    extractSingleTimerToken(note.text) &&
-    canEdit(el.doc, note, el.me).ok
-   )
-    return el.openBoardTimerEditor(note.id, true);
-   if (note && note.kind !== 'table' && note.kind !== 'checklist' && note.kind !== 'qr' && canEdit(el.doc, note, el.me).ok) el.startEdit(note.id);
+   handleNoteDblClick(el, el.doc?.notes[noteEl.dataset.id], true);
    return;
   }
   const hintEl = hit('.section-hint');
@@ -258,12 +268,7 @@ function bindViewportDblClickAndContextMenu(el, vp) {
          {divider: true}
         ]
       : []),
-     {header: `Skicka till ${suiteName()}-flik`},
-     {label: 'Anteckningar (kopia)', onSelect: () => el.sendBoardItems('notes', 'copy', xferItems)},
-     {label: 'Anteckningar (live-länk)', hint: 'live', onSelect: () => el.sendBoardItems('notes', 'live', xferItems)},
-     {label: 'Mindmap (kopia)', onSelect: () => el.sendBoardItems('mindmap', 'copy', xferItems)},
-     {label: 'Deck (slide)', onSelect: () => el.sendBoardItems('deck', 'copy', xferItems)},
-     {label: 'Pulse (ord)', onSelect: () => el.sendBoardItems('pulse', 'copy', xferItems)}
+     ...buildSendMenuItems(el, `Skicka till ${suiteName()}-flik`, 'Deck (slide)', xferItems)
     ]
    });
    return;
@@ -287,27 +292,19 @@ function bindViewportDblClickAndContextMenu(el, vp) {
    x: e.clientX,
    y: e.clientY,
    title: `Sektion: ${sec.title || 'Sektion'}`,
-   items: [
-    {header: 'Skicka sektion till'},
-    {label: 'Anteckningar (kopia)', onSelect: () => el.sendBoardItems('notes', 'copy', xferItems)},
-    {label: 'Anteckningar (live-länk)', hint: 'live', onSelect: () => el.sendBoardItems('notes', 'live', xferItems)},
-    {label: 'Mindmap (kopia)', onSelect: () => el.sendBoardItems('mindmap', 'copy', xferItems)},
-    {label: 'Deck (slides)', onSelect: () => el.sendBoardItems('deck', 'copy', xferItems)},
-    {label: 'Pulse (ord)', onSelect: () => el.sendBoardItems('pulse', 'copy', xferItems)}
-   ]
+   items: buildSendMenuItems(el, 'Skicka sektion till', 'Deck (slides)', xferItems)
   });
  });
 }
 
-function bindTableAndChecklistInputs(el, vp) {
- let tblTimer = null;
- vp.addEventListener('input', e => {
+function bindTableAndChecklistHost(el, host) {
+ host.addEventListener('input', e => {
   const target = e.target;
-  if (!(target instanceof HTMLInputElement)) return;
+  if (!isInputElement(target)) return;
   if (target.dataset.btblHdr || target.dataset.btblCell || target.dataset.btblTitle || target.dataset.bchkTitle) {
    const nid = target.dataset.btblHdr || target.dataset.btblCell || target.dataset.btblTitle || target.dataset.bchkTitle;
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
+   if (!canEditCard(el, note)) return;
    const patch = {};
    if (target.dataset.btblTitle || target.dataset.bchkTitle) patch.title = target.value;
    else if (target.dataset.btblHdr) {
@@ -322,36 +319,33 @@ function bindTableAndChecklistInputs(el, vp) {
     rows[ri][ci] = target.value;
     patch.rows = rows;
    }
-   clearTimeout(tblTimer);
-   tblTimer = setTimeout(() => void el.op({type: 'note.update', id: nid, patch}), 80);
+   scheduleCardPatch(el, nid, patch);
    return;
   }
   if (target.dataset.bchkText) {
    const nid = target.dataset.bchkText;
    const itemId = target.dataset.itemId;
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
-   const items = (note.items || note.checklist || []).map(it => (it.id === itemId ? {...it, text: target.value} : it));
-   clearTimeout(tblTimer);
-   tblTimer = setTimeout(() => void el.op({type: 'note.update', id: nid, patch: {items}}), 80);
+   if (!canEditCard(el, note)) return;
+   scheduleCardPatch(el, nid, {items: getChecklistItems(note).map(it => (it.id === itemId ? {...it, text: target.value} : it))});
   }
  });
 
- vp.addEventListener('change', e => {
+ host.addEventListener('change', e => {
   const target = e.target;
-  if (!(target instanceof HTMLInputElement) || !target.dataset.bchkToggle) return;
+  if (!isInputElement(target) || !target.dataset.bchkToggle) return;
   const nid = target.dataset.bchkToggle;
   const note = el.doc?.notes?.[nid];
-  if (!note || !canEdit(el.doc, note, el.me).ok) return;
-  const items = (note.items || note.checklist || []).map(it => (it.id === target.dataset.itemId ? {...it, done: target.checked} : it));
+  if (!canEditCard(el, note)) return;
+  const items = getChecklistItems(note).map(it => (it.id === target.dataset.itemId ? {...it, done: target.checked} : it));
   void el.op({type: 'note.update', id: nid, patch: {items}});
  });
 
- vp.addEventListener('keydown', async e => {
+ host.addEventListener('keydown', async e => {
   if (handleBoardTimerKeydown(el, e)) return;
   const target = e.target;
   if (
-   target instanceof HTMLInputElement &&
+   isInputElement(target) &&
    (target.dataset.btblCell ||
     target.dataset.btblGhost ||
     target.dataset.btblTitle ||
@@ -360,232 +354,190 @@ function bindTableAndChecklistInputs(el, vp) {
     target.dataset.bchkText) &&
    (((e.ctrlKey || e.metaKey) && e.key === 'Enter') || e.key === 'Escape')
   ) {
-   if (el.root.querySelector('.suite-ref-popover')) return;
-   e.preventDefault();
-   e.stopPropagation();
-   target.blur();
-   el.viewport?.focus({preventScroll: true});
+   if (el.root?.querySelector?.('.suite-ref-popover')) return;
+   stopKeyEvent(e);
+   target.blur?.();
+   el.viewport?.focus?.({preventScroll: true});
    return;
   }
-  if (target instanceof HTMLInputElement && target.dataset.btblCell) {
+  if (isInputElement(target) && target.dataset.btblCell) {
    const nid = target.dataset.btblCell;
    const ri = Number(target.dataset.row);
    const ci = Number(target.dataset.col);
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
-   const hdrs = Array.isArray(note.headers) && note.headers.length ? note.headers : ['Kolumn 1', 'Kolumn 2'];
-   const rows = (Array.isArray(note.rows) && note.rows.length ? note.rows : [hdrs.map(() => '')]).map(r => [...r]);
+   if (!canEditCard(el, note)) return;
+   const hdrs = getTableHeaders(note);
+   const rows = cloneRows(note.rows, [hdrs.map(() => '')]);
    if (!rows[ri]) rows[ri] = hdrs.map(() => '');
    rows[ri][ci] = target.value;
    if (e.key === 'Tab' && !e.shiftKey && ri === rows.length - 1 && ci === hdrs.length - 1) {
-    e.preventDefault();
-    e.stopPropagation();
-    clearTimeout(tblTimer);
+    stopKeyEvent(e);
     rows.push(hdrs.map(() => ''));
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, note.h, true)}});
-    el.render();
-    el.root.querySelector(`[data-btbl-cell="${nid}"][data-row="${ri + 1}"][data-col="0"]`)?.focus({preventScroll: true});
+    await commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, note.h, true)});
+    focusField(el, `[data-btbl-cell="${nid}"][data-row="${ri + 1}"][data-col="0"]`);
     return;
    }
    if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    e.stopPropagation();
-    clearTimeout(tblTimer);
+    stopKeyEvent(e);
     if (ri + 1 >= rows.length) {
      rows.push(hdrs.map(() => ''));
-     el._forceNoteRenderId = nid;
-     await el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, note.h, true)}});
-     el.render();
-    } else await el.op({type: 'note.update', id: nid, patch: {rows}});
-    el.root.querySelector(`[data-btbl-cell="${nid}"][data-row="${ri + 1}"][data-col="${ci}"]`)?.focus({preventScroll: true});
+     await commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, note.h, true)});
+    } else await commitCardPatch(el, nid, {rows}, {force: false, render: false});
+    focusField(el, `[data-btbl-cell="${nid}"][data-row="${ri + 1}"][data-col="${ci}"]`);
     return;
    }
   }
-  if (target instanceof HTMLInputElement && target.dataset.btblGhost) {
+  if (isInputElement(target) && target.dataset.btblGhost) {
    const nid = target.dataset.btblGhost;
    const ci = Number(target.dataset.col);
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
+   if (!canEditCard(el, note)) return;
    if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && target.value.trim() !== '')) {
-    e.preventDefault();
-    e.stopPropagation();
-    clearTimeout(tblTimer);
-    const hdrs = Array.isArray(note.headers) && note.headers.length ? note.headers : ['Kolumn 1', 'Kolumn 2'];
-    const rows = (Array.isArray(note.rows) && note.rows.length ? note.rows : []).map(r => [...r]);
+    stopKeyEvent(e);
+    const hdrs = getTableHeaders(note);
+    const rows = cloneRows(note.rows);
     const nextRi = rows.length;
     rows.push(hdrs.map((_, idx) => (idx === ci ? target.value : '')));
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, note.h, true)}});
-    el.render();
-    el.root
-     .querySelector(`[data-btbl-cell="${nid}"][data-row="${nextRi}"][data-col="${e.key === 'Tab' && ci + 1 < hdrs.length ? ci + 1 : ci}"]`)
-     ?.focus({preventScroll: true});
+    await commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, note.h, true)});
+    focusField(el, `[data-btbl-cell="${nid}"][data-row="${nextRi}"][data-col="${e.key === 'Tab' && ci + 1 < hdrs.length ? ci + 1 : ci}"]`);
     return;
    }
   }
-  if (target instanceof HTMLInputElement && target.dataset.bchkTitle) {
+  if (isInputElement(target) && target.dataset.bchkTitle) {
    if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    e.stopPropagation();
+    stopKeyEvent(e);
     const nid = target.dataset.bchkTitle;
     const note = el.doc?.notes?.[nid];
-    if (note && canEdit(el.doc, note, el.me).ok && target.value !== (note.title || '')) {
-     clearTimeout(tblTimer);
-     await el.op({type: 'note.update', id: nid, patch: {title: target.value}});
+    if (canEditCard(el, note) && target.value !== (note.title || '')) {
+     await commitCardPatch(el, nid, {title: target.value}, {force: false, render: false});
     }
-    el.root.querySelector(`[data-bchk-text="${nid}"]`)?.focus({preventScroll: true});
+    focusField(el, `[data-bchk-text="${nid}"]`);
    }
    return;
   }
-  if (target instanceof HTMLInputElement && target.dataset.bchkText) {
+  if (isInputElement(target) && target.dataset.bchkText) {
    const nid = target.dataset.bchkText;
    const itemId = target.dataset.itemId;
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
+   if (!canEditCard(el, note)) return;
    if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    e.stopPropagation();
-    const list = [...(note.items || note.checklist || [])];
+    stopKeyEvent(e);
+    const list = [...getChecklistItems(note)];
     const idx = list.findIndex(it => it.id === itemId);
     const nextId = newId('chk');
     const nextList = list.map(it => (it.id === itemId ? {...it, text: target.value} : it));
     nextList.splice(idx >= 0 ? idx + 1 : nextList.length, 0, {id: nextId, text: '', done: false});
-    clearTimeout(tblTimer);
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {items: nextList, h: computeChecklistHeight(nextList.length, note.h)}});
-    el.render();
-    el.root.querySelector(`[data-bchk-text="${nid}"][data-item-id="${nextId}"]`)?.focus({preventScroll: true});
+    await commitCardPatch(el, nid, {items: nextList, h: computeChecklistHeight(nextList.length, note.h)});
+    focusField(el, `[data-bchk-text="${nid}"][data-item-id="${nextId}"]`);
     return;
    }
    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) {
-    const inputs = [...(target.closest('.b-chk-list')?.querySelectorAll('[data-bchk-text]') ?? [])];
-    const nextEl = inputs[inputs.indexOf(target) + (e.key === 'ArrowDown' ? 1 : -1)];
+    const inputs = [...(target.closest?.('.b-chk-list')?.querySelectorAll?.('[data-bchk-text]') ?? [])];
+    const nextEl = /** @type {HTMLElement | undefined} */ (inputs[inputs.indexOf(target) + (e.key === 'ArrowDown' ? 1 : -1)]);
     if (nextEl) {
-     e.preventDefault();
-     e.stopPropagation();
-     nextEl.focus({preventScroll: true});
+     stopKeyEvent(e);
+     nextEl.focus?.({preventScroll: true});
     }
     return;
    }
    if (e.key === 'Backspace' && target.value === '') {
-    const list = [...(note.items || note.checklist || [])];
+    const list = [...getChecklistItems(note)];
     if (list.length <= 1) return;
-    e.preventDefault();
-    e.stopPropagation();
+    stopKeyEvent(e);
     const idx = list.findIndex(it => it.id === itemId);
     const prevId = list[Math.max(0, idx - 1)]?.id;
-    clearTimeout(tblTimer);
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {items: list.filter(it => it.id !== itemId)}});
-    el.render();
-    if (prevId) el.root.querySelector(`[data-bchk-text="${nid}"][data-item-id="${prevId}"]`)?.focus({preventScroll: true});
+    await commitCardPatch(el, nid, {items: list.filter(it => it.id !== itemId)});
+    if (prevId) focusField(el, `[data-bchk-text="${nid}"][data-item-id="${prevId}"]`);
    }
   }
  });
 
- vp.addEventListener('focusout', e => {
+ host.addEventListener('focusout', e => {
   const target = e.target;
-  if (!(target instanceof HTMLInputElement)) return;
+  if (!isInputElement(target)) return;
   if (target.dataset.bchkText) {
    const nid = target.dataset.bchkText;
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
-   const list = note.items || note.checklist || [];
+   if (!canEditCard(el, note)) return;
+   const list = getChecklistItems(note);
    const cur = list.find(it => it.id === target.dataset.itemId);
    if (cur && cur.text !== target.value) {
-    clearTimeout(tblTimer);
-    void el.op({type: 'note.update', id: nid, patch: {items: list.map(it => (it.id === target.dataset.itemId ? {...it, text: target.value} : it))}});
+    void commitCardPatch(el, nid, {items: list.map(it => (it.id === target.dataset.itemId ? {...it, text: target.value} : it))}, {force: false, render: false});
    }
   } else if (target.dataset.bchkTitle || target.dataset.btblTitle) {
    const nid = target.dataset.bchkTitle || target.dataset.btblTitle;
    const note = el.doc?.notes?.[nid];
-   if (note && canEdit(el.doc, note, el.me).ok && (note.title || '') !== target.value) {
-    clearTimeout(tblTimer);
-    void el.op({type: 'note.update', id: nid, patch: {title: target.value}});
+   if (canEditCard(el, note) && (note.title || '') !== target.value) {
+    void commitCardPatch(el, nid, {title: target.value}, {force: false, render: false});
    }
   } else if (target.dataset.btblGhost && target.value.trim() !== '') {
    const nid = target.dataset.btblGhost;
    const ci = Number(target.dataset.col);
    const note = el.doc?.notes?.[nid];
-   if (note && canEdit(el.doc, note, el.me).ok) {
-    clearTimeout(tblTimer);
-    const hdrs = Array.isArray(note.headers) && note.headers.length ? note.headers : ['Kolumn 1', 'Kolumn 2'];
-    const rows = (Array.isArray(note.rows) && note.rows.length ? note.rows : []).map(r => [...r]);
+   if (canEditCard(el, note)) {
+    const hdrs = getTableHeaders(note);
+    const rows = cloneRows(note.rows);
     rows.push(hdrs.map((_, idx) => (idx === ci ? target.value : '')));
-    el._forceNoteRenderId = nid;
-    void el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, note.h, true)}});
+    void commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, note.h, true)}, {render: false});
    }
   }
  });
 
- vp.addEventListener('submit', e => handleBoardTimerSubmit(el, e));
- vp.addEventListener('click', async e => {
+ host.addEventListener('submit', e => handleBoardTimerSubmit(el, e));
+ host.addEventListener('click', async e => {
+  if (e.target.closest?.('[data-local-qr-close], [data-local-qr-copy]')) return;
   if (handleBoardTimerClick(el, e)) return;
-  if (e.target.closest('[data-open-qr]')) {
+  if (e.target.closest?.('[data-open-qr]')) {
+   if (host === el.pinnedHud && el._suppressHudClick) {
+    el._suppressHudClick = false;
+    return;
+   }
    e.stopPropagation();
    openShare(el);
    return;
   }
-  const cardActEl = e.target.closest('[data-bcard-act]');
+  const cardActEl = e.target.closest?.('[data-bcard-act]');
   if (cardActEl) {
    e.stopPropagation();
    const act = cardActEl.dataset.bcardAct;
    const nid = cardActEl.dataset.nid;
    const note = el.doc?.notes?.[nid];
-   if (!note || !canEdit(el.doc, note, el.me).ok) return;
+   if (!canEditCard(el, note)) return;
    if (act === 'tbl-add-row') {
     const nextIdx = (note.rows || []).length;
     const rows = [...(note.rows || []), Array.from({length: Math.max(1, (note.headers || []).length)}, () => '')];
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, note.h, true)}});
-    el.render();
-    el.root.querySelector(`[data-btbl-cell="${nid}"][data-row="${nextIdx}"][data-col="0"]`)?.focus({preventScroll: true});
+    await commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, note.h, true)});
+    focusField(el, `[data-btbl-cell="${nid}"][data-row="${nextIdx}"][data-col="0"]`);
    } else if (act === 'tbl-add-col') {
     const nextCol = (note.headers || []).length;
-    el._forceNoteRenderId = nid;
-    await el.op({
-     type: 'note.update',
-     id: nid,
-     patch: {headers: [...(note.headers || []), `Kol ${nextCol + 1}`], rows: (note.rows || []).map(r => [...r, ''])}
-    });
-    el.render();
-    const hInp = el.root.querySelector(`[data-btbl-hdr="${nid}"][data-col="${nextCol}"]`);
-    hInp?.focus({preventScroll: true});
-    hInp?.select();
+    await commitCardPatch(el, nid, {headers: [...(note.headers || []), `Kol ${nextCol + 1}`], rows: (note.rows || []).map(r => [...r, ''])});
+    focusField(el, `[data-btbl-hdr="${nid}"][data-col="${nextCol}"]`)?.select?.();
    } else if (act === 'tbl-del-row' && (note.rows || []).length > 1) {
     const rows = (note.rows || []).filter((_, i) => i !== Number(cardActEl.dataset.row));
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {rows, h: computeTableHeight(rows.length, 260, true)}});
-    el.render();
+    await commitCardPatch(el, nid, {rows, h: computeTableHeight(rows.length, 260, true)});
    } else if (act === 'tbl-del-col' && (note.headers || []).length > 1) {
     const ci = Number(cardActEl.dataset.col);
-    el._forceNoteRenderId = nid;
-    await el.op({
-     type: 'note.update',
-     id: nid,
-     patch: {headers: (note.headers || []).filter((_, i) => i !== ci), rows: (note.rows || []).map(r => r.filter((_, i) => i !== ci))}
+    await commitCardPatch(el, nid, {
+     headers: (note.headers || []).filter((_, i) => i !== ci),
+     rows: (note.rows || []).map(r => r.filter((_, i) => i !== ci))
     });
-    el.render();
    } else if (act === 'chk-add') {
     const nextId = newId('chk');
-    const items = [...(note.items || note.checklist || []), {id: nextId, text: '', done: false}];
-    clearTimeout(tblTimer);
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {items, h: computeChecklistHeight(items.length, note.h)}});
-    el.render();
-    el.root.querySelector(`[data-bchk-text="${nid}"][data-item-id="${nextId}"]`)?.focus({preventScroll: true});
-   } else if (act === 'chk-del' && (note.items || note.checklist || []).length > 1) {
-    clearTimeout(tblTimer);
-    el._forceNoteRenderId = nid;
-    await el.op({type: 'note.update', id: nid, patch: {items: (note.items || note.checklist || []).filter(it => it.id !== cardActEl.dataset.itemId)}});
-    el.render();
+    const items = [...getChecklistItems(note), {id: nextId, text: '', done: false}];
+    await commitCardPatch(el, nid, {items, h: computeChecklistHeight(items.length, note.h)});
+    focusField(el, `[data-bchk-text="${nid}"][data-item-id="${nextId}"]`);
+   } else if (act === 'chk-del' && getChecklistItems(note).length > 1) {
+    await commitCardPatch(el, nid, {items: getChecklistItems(note).filter(it => it.id !== cardActEl.dataset.itemId)});
    }
    return;
   }
-  const btn = e.target.closest('[data-act]');
-  if (btn) el.noteAction(btn.dataset.act, btn.closest('.note')?.dataset.id, btn);
-  const scBtn = e.target.closest('[data-open-shortcut]');
+  const btn = e.target.closest?.('[data-act]');
+  if (btn) {
+   if (host === el.pinnedHud) e.stopPropagation();
+   el.noteAction(btn.dataset.act, btn.closest('.note')?.dataset.id, btn);
+   return;
+  }
+  const scBtn = e.target.closest?.('[data-open-shortcut]');
   if (scBtn) {
    e.stopPropagation();
    const n = el.doc?.notes?.[scBtn.dataset.openShortcut];
@@ -601,95 +553,98 @@ function bindTableAndChecklistInputs(el, vp) {
  });
 }
 
+export function bindTableAndChecklistInputs(el, hostOrHosts = [el.viewport, el.pinnedHud]) {
+ const hosts = Array.isArray(hostOrHosts) ? hostOrHosts : [hostOrHosts];
+ for (const host of hosts) {
+  if (!host || boundTableChecklistHosts.has(host)) continue;
+  boundTableChecklistHosts.add(host);
+  bindTableAndChecklistHost(el, host);
+ }
+}
+
 export function bindBoardHudInputsAndKeys(el) {
  const vp = el.viewport;
  bindPinnedHudEvents(el);
  bindViewportDblClickAndContextMenu(el, vp);
- bindTableAndChecklistInputs(el, vp);
- vp.addEventListener('keydown', e => {
-  if (isEventInsideSuiteModal(e)) return;
-  el.lastActivityAt = Date.now();
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-   e.preventDefault();
-   e.stopPropagation();
-   return el.openSearch();
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-   e.preventDefault();
-   e.stopPropagation();
-   return openInserter(el);
-  }
-  const path = e.composedPath ? e.composedPath() : [e.target];
-  if (
-   e.target?.closest?.('.embed-card, textarea, input, select, [contenteditable]') ||
-   path.some(n => n instanceof Element && (n.matches?.('textarea, input, select, [contenteditable]') || n.classList?.contains('embed-card')))
-  )
-   return;
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
-   e.preventDefault();
-   e.stopPropagation();
-   return void el.duplicateSelectedNotes();
-  }
-  const id = el.selected;
-  if (e.key === 'n' || e.key === 'N') {
-   e.preventDefault();
-   el.createNote();
-  } else if (e.key === 't' || e.key === 'T') {
-   e.preventDefault();
-   el.createNote({kind: 'ticket'});
-  } else if (e.key === 'h' || e.key === 'H') {
-   e.preventDefault();
-   el.createNote({kind: 'heading'});
-  } else if (e.key === 'x' || e.key === 'X') {
-   e.preventDefault();
-   el.createNote({kind: 'text'});
-  } else if (e.key === '/') {
-   e.preventDefault();
-   openInserter(el);
-  } else if ((e.key === 'Delete' || e.key === 'Backspace') && el.selectedIds.size > 1) {
-   e.preventDefault();
-   void el.bulkDeleteSelected();
-  } else if ((e.key === 'Delete' || e.key === 'Backspace') && id) el.noteAction('delete', id);
-  else if (e.key === 'Enter' && id) {
-   e.preventDefault();
-   el.startEdit(id);
-  } else if (e.key === 'Escape') {
-   el.hideStackPeek();
-   if (el._searchCtrl?.isOpen()) el._searchCtrl.close();
-   else if (el.highlightPersonId) el.togglePersonHighlight(null);
-   else if (el.connectingFrom) {
-    el.connectingFrom = null;
-    el.renderConnectHint();
-    el.renderConnectors();
-   } else if (el.selectedConnector) {
+ bindTableAndChecklistInputs(el, [vp, el.pinnedHud]);
+ if (vp && !boundViewportKeyHosts.has(vp)) {
+  boundViewportKeyHosts.add(vp);
+  vp.addEventListener('keydown', e => {
+   if (isEventInsideSuiteModal(e)) return;
+   el.lastActivityAt = Date.now();
+   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    stopKeyEvent(e);
+    return el.openSearch();
+   }
+   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    stopKeyEvent(e);
+    return openInserter(el);
+   }
+   const path = e.composedPath ? e.composedPath() : [e.target];
+   if (
+    e.target?.closest?.('.embed-card, textarea, input, select, [contenteditable]') ||
+    path.some(n => n instanceof Element && (n.matches?.('textarea, input, select, [contenteditable]') || n.classList?.contains('embed-card')))
+   )
+    return;
+   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'd') {
+    stopKeyEvent(e);
+    return void el.duplicateSelectedNotes();
+   }
+   const id = el.selected;
+   const createKindMap = {n: null, N: null, t: 'ticket', T: 'ticket', h: 'heading', H: 'heading', x: 'text', X: 'text'};
+   if (Object.hasOwn(createKindMap, e.key)) {
+    e.preventDefault();
+    const kind = createKindMap[e.key];
+    el.createNote(kind ? {kind} : undefined);
+   } else if (e.key === '/') {
+    e.preventDefault();
+    openInserter(el);
+   } else if ((e.key === 'Delete' || e.key === 'Backspace') && el.selectedIds.size > 1) {
+    e.preventDefault();
+    void el.bulkDeleteSelected();
+   } else if ((e.key === 'Delete' || e.key === 'Backspace') && id) el.noteAction('delete', id);
+   else if (e.key === 'Enter' && id) {
+    e.preventDefault();
+    el.startEdit(id);
+   } else if (e.key === 'Escape') {
+    el.hideStackPeek();
+    if (el._searchCtrl?.isOpen()) el._searchCtrl.close();
+    else if (el.highlightPersonId) el.togglePersonHighlight(null);
+    else if (el.connectingFrom) {
+     el.connectingFrom = null;
+     el.renderConnectHint();
+     el.renderConnectors();
+    } else if (el.selectedConnector) {
+     el.selectedConnector = null;
+     el.renderConnBar();
+     el.renderConnectors();
+    } else if (el.selectedIds.size > 0 || el.selected) el.select(null);
+    else if (el.activeSectionId) el.setActiveSection(null);
+   } else if ((e.key === 'l' || e.key === 'L') && id) el.startConnect(id);
+   else if ((e.key === 'Delete' || e.key === 'Backspace') && el.selectedConnector) {
+    const cid = el.selectedConnector;
     el.selectedConnector = null;
-    el.renderConnBar();
-    el.renderConnectors();
-   } else if (el.selectedIds.size > 0 || el.selected) el.select(null);
-   else if (el.activeSectionId) el.setActiveSection(null);
-  } else if ((e.key === 'l' || e.key === 'L') && id) el.startConnect(id);
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && el.selectedConnector) {
-   const cid = el.selectedConnector;
-   el.selectedConnector = null;
-   el.op({type: 'connector.delete', id: cid});
-  } else if (e.key === 'c' && id) el.noteAction('claim', id);
-  else if (e.key === 'p' && id) el.noteAction('pick', id);
-  else if (e.key === '0') el.fit();
-  else if (e.key === '+') el.zoomAt(1.2);
-  else if (e.key === '-') el.zoomAt(1 / 1.2);
-  else if (e.key.startsWith('Arrow') && id) {
-   const n = el.doc.notes[id];
-   const step = e.shiftKey ? 40 : 10;
-   e.preventDefault();
-   el.op({
-    type: 'note.update',
-    id,
-    patch: {
-     x: n.x + (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0),
-     y: n.y + (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0)
-    }
-   });
-  }
- });
- el._unbindHistory = bindHistoryShortcuts(el.boardEl, {onUndo: () => el.undo(), onRedo: () => el.redo(), onSave: () => el.saveNow()});
+    el.op({type: 'connector.delete', id: cid});
+   } else if (e.key === 'c' && id) el.noteAction('claim', id);
+   else if (e.key === 'p' && id) el.noteAction('pick', id);
+   else if (e.key === '0') el.fit();
+   else if (e.key === '+') el.zoomAt(1.2);
+   else if (e.key === '-') el.zoomAt(1 / 1.2);
+   else if (e.key.startsWith('Arrow') && id) {
+    const n = el.doc.notes[id];
+    const step = e.shiftKey ? 40 : 10;
+    e.preventDefault();
+    el.op({
+     type: 'note.update',
+     id,
+     patch: {
+      x: n.x + (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0),
+      y: n.y + (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0)
+     }
+    });
+   }
+  });
+ }
+ el._unbindHistory?.();
+ el._unbindHistory = el.boardEl ? bindHistoryShortcuts(el.boardEl, {onUndo: () => el.undo(), onRedo: () => el.redo(), onSave: () => el.saveNow()}) : null;
 }

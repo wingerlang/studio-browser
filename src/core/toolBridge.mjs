@@ -3,16 +3,20 @@
 // Bevarar ~95 % av befintliga verktygsmodeller helt intakta via tunn lins + projektion.
 
 import {extractStructuredActions} from '../protocol/referenceIndex.mjs';
+import {projectMessagesState} from '../messages/record.mjs';
+import {projectSourceState} from '../source/model.mjs';
 import {createAction} from './actions.mjs';
 import {addNode, getAncestors, getNode, resolveInheritedProperties, resolveRefTarget} from './node.mjs';
 import {projectNodeForPrincipal} from './projection.mjs';
 import {evaluateAccess, requiresSecurityPartition} from './security.mjs';
 
-export const SUPPORTED_CONCEPT_TOOLS = Object.freeze(['whiteboard', 'deck', 'ark', 'notes', 'source', 'pulse', 'mindmap', 'studio']);
+export const SUPPORTED_CONCEPT_TOOLS = Object.freeze(['whiteboard', 'deck', 'ark', 'notes', 'source', 'messages', 'pulse', 'mindmap', 'studio']);
 
 const TOOL_ALIASES = Object.freeze({
  board: 'whiteboard',
  mind: 'mindmap',
+ msg: 'messages',
+ mail: 'messages',
  space: 'studio'
 });
 
@@ -96,8 +100,10 @@ function itemMatchesPrincipal(item, targetPrincipalId) {
   item.updatedBy,
   item.updatedById,
   item.ownerId,
+  item.ownerPrincipalId,
   item.userId,
   item.by,
+  item.from?.principalId,
   item.provenance?.createdBy,
   item.provenance?.updatedBy,
   item.provenance?.updatedById,
@@ -202,7 +208,13 @@ export function filterContributions(appType, toolDoc, principalId) {
    if (ok) matchedIds.push(r.id || `resp:${matchedIds.length}`);
    return ok;
   });
- } else if (norm === 'source') {
+ } else if (norm === 'source' || norm === 'messages') {
+  const actorForPid =
+   pid.startsWith('g:') || pid.startsWith('guest') || pid === 'anonymous'
+    ? {id: pid, role: 'guest', isGuest: true}
+    : {id: pid, principalId: pid, role: 'member'};
+  const safeBase = norm === 'messages' ? projectMessagesState(cloned, actorForPid) : projectSourceState(cloned, actorForPid);
+  Object.assign(cloned, safeBase);
   if (Array.isArray(cloned.objects)) {
    cloned.objects = cloned.objects.filter(obj => {
     const ok = itemMatchesPrincipal(obj, pid);
@@ -218,6 +230,20 @@ export function filterContributions(appType, toolDoc, principalId) {
     }
    }
    cloned.objects = nextObjects;
+  }
+  if (norm === 'messages') {
+   const keptIds = new Set(matchedIds);
+   const nextActorMap = {};
+   for (const [mid, rs] of Object.entries(cloned.readStateByActor?.[pid] || {})) {
+    if (keptIds.has(mid)) nextActorMap[mid] = rs;
+   }
+   cloned.readStateByActor = Object.keys(nextActorMap).length ? {[pid]: nextActorMap} : {};
+   const nextDrafts = {};
+   for (const [did, d] of Object.entries(cloned.broadcastDrafts || {})) {
+    if (d?.createdBy === pid) nextDrafts[did] = d;
+   }
+   cloned.broadcastDrafts = nextDrafts;
+   cloned.counts = projectMessagesState(cloned, actorForPid).counts;
   }
  } else if (norm === 'studio') {
   cloned.tabs = (Array.isArray(cloned.tabs) ? cloned.tabs : []).filter(tab => {
@@ -251,6 +277,7 @@ export function projectToolFacetForPrincipal(
   filterContributionsByPrincipalId = null,
   cellSecurityBySheet = null,
   declassifiedKeysBySheet = null,
+  audienceView = false,
   demoAnonymize = false,
   demoSeed = null
  } = {}
@@ -262,6 +289,7 @@ export function projectToolFacetForPrincipal(
   includeChildren: true,
   cellSecurityBySheet,
   declassifiedKeysBySheet,
+  audienceView,
   demoAnonymize,
   demoSeed
  });

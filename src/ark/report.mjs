@@ -59,7 +59,12 @@ export function arkToTsv(doc, sheetId = null, rangeStr = null) {
  for (let r = r1; r <= r2; r++) {
   const cols = [];
   for (let c = c1; c <= c2; c++) {
-   const rec = evalCells[cellKey(c, r)];
+   const k = cellKey(c, r);
+   if (sheet.cells?.[k]?.redacted) {
+    cols.push('');
+    continue;
+   }
+   const rec = evalCells[k];
    cols.push(String(rec ? rec.display : '').replace(/[\t\r\n]+/g, ' '));
   }
   lines.push(cols.join('\t'));

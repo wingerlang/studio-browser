@@ -12,6 +12,8 @@ export declare class EmergensPulse extends ConceptToolElement {
     localTheme: any;
     themePopOpen: boolean;
     soundOn: boolean;
+    checkinOpen: boolean;
+    checkinQrMode: boolean;
     dupWarning: string;
     lastReactions: {};
     selectedWords: Set<any>;
@@ -63,13 +65,23 @@ export declare class EmergensPulse extends ConceptToolElement {
         redo(): Promise<boolean>;
         clear(): void;
     };
-    saveState: string;
-    docAccess: unknown;
+    /** @type {'saved' | 'dirty' | 'saving'} */
+    saveState: 'saved' | 'dirty' | 'saving';
+    /** @type {Record<string, unknown> | null} */
+    docAccess: Record<string, unknown> | null;
+    /** @type {((state: unknown) => void) | null} */
+    onConvertToBoard: ((state: unknown) => void) | null;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
         destroy: () => void;
         openPalette: (opts?: {}) => any;
+        openDocumentPicker: (dialogOpts?: {}) => {
+            close: () => void;
+            isClosed: () => boolean;
+            list: import("../../types/suite.mjs").MountedConceptDocumentListHandle;
+            backdrop: any;
+        } | null;
         adapter: {
             toolUrl(id: any, targetTool?: string): string;
             listDocs(): Promise<any>;
@@ -107,8 +119,73 @@ export declare class EmergensPulse extends ConceptToolElement {
             destroy: () => void;
             isOpen: () => boolean;
         };
+        facilitateBar: {
+            getState: () => import("../../types/core.mjs").FacilitateState | null;
+            setState: (next: any, source?: string) => import("../../types/core.mjs").FacilitateState | null;
+            getSummary: () => {
+                active: boolean;
+                locked: boolean;
+                icon: string;
+                label: string;
+                title: string;
+            };
+            isOpen: () => boolean;
+            open: () => boolean;
+            close: () => boolean;
+            toggle: () => boolean;
+            selectRecipe: (recipeId: any, opts?: {}) => import("../../types/core.mjs").FacilitateState | null;
+            startCustomTimer: (durationMs?: number) => import("../../types/core.mjs").FacilitateState | null;
+            toggleTimer: () => import("../../types/core.mjs").FacilitateState | null;
+            resetTimer: (durationMs?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            setPhase: (phaseIdOrIndex: any) => import("../../types/core.mjs").FacilitateState | null;
+            nextPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            prevPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            toggleVisibility: (key: any, forceVal?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            addRule: (ruleOrText: any) => any;
+            removeRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            toggleRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            tick: (extraContext?: {}, nowOverride?: undefined) => {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState;
+                triggeredRules: string[];
+                actions: (import("../../types/core.mjs").FacilitateAction & {
+                    ruleId: string;
+                })[];
+                skippedActions: {
+                    ruleId: string;
+                    action: import("../../core/facilitate.mjs").FacilitateAction;
+                    reason: string;
+                    capability: string;
+                }[];
+                blockedRules: {
+                    ruleId: string;
+                    reason: string;
+                    depth: number;
+                }[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                changed: boolean;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+            };
+            sync: () => void;
+            mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+            subscribe: (fn: any) => () => boolean;
+            destroy: () => void;
+        } | null;
     } | null;
-    docBarEl: Element | null;
+    docBarEl: HTMLElement | null;
     _lastSurfaceTheme: any;
     _barHtml: string;
     _bodyHtml: string;
@@ -116,20 +193,22 @@ export declare class EmergensPulse extends ConceptToolElement {
     _onFocusIn: () => void;
     _onPointerDownMark: () => void;
     _onKeyDown: (e: any) => void;
-    wrapEl: Element | null | undefined;
-    layerEl: Element | null | undefined;
-    bulkEl: Element | null | undefined;
-    wmEl: Element | null | undefined;
-    floatsEl: Element | null | undefined;
+    wrapEl: HTMLElement | null | undefined;
+    layerEl: HTMLElement | null | undefined;
+    bulkEl: HTMLElement | null | undefined;
+    wmEl: HTMLElement | null | undefined;
+    floatsEl: HTMLElement | null | undefined;
     barEl: Element | null | undefined;
     bodyEl: Element | null | undefined;
     footEl: Element | null | undefined;
     constructor();
     static get observedAttributes(): string[];
     attributeChangedCallback(name: any, _old: any, val: any): void;
-    get server(): any;
+    activeThemeId(): any;
+    setThemeInstant(id: any): void;
+    get server(): string;
     get roomId(): string;
-    get mode(): any;
+    get mode(): string;
     connectedCallback(): void;
     disconnectedCallback(): void;
     openSearch(): void;

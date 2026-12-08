@@ -1,12 +1,173 @@
 // Slide-navigering, undo/batch, AI/PPTX/Finder och block-åtgärder för Concept | Deck (0 .innerHTML).
 
-import {buildDeckOpsFromPptx} from '../pptxImport.mjs';
+import {isFacilitateEditingLocked} from '../../core/facilitate.mjs';
+import {parsePptxBuffer} from '../pptxImport.mjs';
+import {createPptxImportDraft} from '../pptxImportPlanner.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {attachLiveTokenTicker} from '../../suite/liveTokens.mjs';
 import {formatTimerMs, openMagicFinder, saveViewState} from '../../suite/tokens.mjs';
 import {DECK_MANIFEST} from '../manifest.mjs';
 import {computeAutoToc} from '../model.mjs';
 import {computeNudgeMoveBlocksOp, SMART_SLIDE_PRESETS} from './deckConstants.mjs';
+import {insertDeckImageFreeBlock, uploadDeckWorkspaceMedia} from './graphWidgetController.mjs';
+
+function readFileAsDataUrl(file) {
+ return new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(new Error('Kunde inte läsa filen.'));
+  reader.readAsDataURL(file);
+ });
+}
+
+function makeFreeBlockId() {
+ return `fb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+}
+
+async function compressPptxRasterImage(el, {bytes, mime, fileName, isBackground}) {
+ const keepOriginalMax = isBackground ? 280_000 : 220_000;
+ if (bytes.byteLength <= keepOriginalMax || mime === 'image/gif') return null;
+ if (typeof createImageBitmap !== 'function' || typeof Blob !== 'function' || typeof document === 'undefined') return null;
+ const blob = new Blob([bytes], {type: mime});
+ let bitmap = null;
+ try {
+  bitmap = await createImageBitmap(blob);
+  const maxEdge = isBackground ? 1440 : 1200;
+  const scale = Math.min(1, maxEdge / Math.max(1, bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  const outMime = mime === 'image/png' ? 'image/webp' : mime === 'image/jpeg' ? 'image/jpeg' : 'image/webp';
+  const compressed = canvas.toDataURL(outMime, isBackground ? 0.84 : 0.82);
+  if (el.server && compressed.length > 360_000 && typeof canvas.toBlob === 'function') {
+   const outBlob = await new Promise(res => canvas.toBlob(res, outMime, 0.82));
+   if (outBlob) {
+    const upFile = new File([outBlob], fileName, {type: outMime});
+    const uploaded = await uploadDeckWorkspaceMedia(el, upFile);
+    if (uploaded?.url) return uploaded.url;
+   }
+  }
+  return compressed || null;
+ } catch {
+  return null;
+ } finally {
+  bitmap?.close?.();
+ }
+}
+
+async function importSingleUniversalFile(el, file, idx) {
+ const name = String(file?.name || 'fil');
+ const lower = name.toLowerCase();
+ const mime = String(file?.type || '').toLowerCase();
+ const slide = el.currentSlide;
+
+ if (lower.endsWith('.pptx') || mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
+  const buffer = await file.arrayBuffer();
+  const parsed = await parsePptxBuffer(buffer, {processImage: info => compressPptxRasterImage(el, info)});
+  el.pptxDraft = createPptxImportDraft(parsed, name, el.doc?.slides || []);
+  el.modalKind = 'pptx-import';
+  el.render();
+  return 'pptx-modal';
+ }
+ if (!slide) return 'skip';
+
+ if (mime.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|avif)$/i.test(lower)) {
+  let uploaded = await el.uploadWorkspaceImage(file);
+  if (!uploaded && file.size <= 900_000) {
+   uploaded = {url: await readFileAsDataUrl(file), title: name.replace(/\.[^.]+$/, '')};
+  }
+  if (!uploaded?.url) throw new Error(`Kunde inte importera bilden ${name}.`);
+  await insertDeckImageFreeBlock(el, slide, uploaded);
+  return 'image';
+ }
+
+ if (mime.startsWith('audio/') || /\.(?:mp3|wav|ogg|m4a|aac|flac)$/i.test(lower)) {
+  const uploaded = await uploadDeckWorkspaceMedia(el, file);
+  const mediaUrl = uploaded?.url || (file.size <= 3_000_000 ? await readFileAsDataUrl(file) : '');
+  if (!mediaUrl) throw new Error(`Ljudfilen ${name} kräver uppladdning till arbetsytan eller max 3 MB lokalt.`);
+  await el.op({
+   type: 'slide.addFreeBlock',
+   slideId: slide.id,
+   block: {
+    id: makeFreeBlockId(),
+    kind: 'audio',
+    mediaUrl,
+    mediaMime: uploaded?.mime || mime || 'audio/mpeg',
+    mediaName: name,
+    text: uploaded?.title || name.replace(/\.[^.]+$/, ''),
+    x: Math.min(58, 16 + idx * 5),
+    y: Math.min(72, 22 + idx * 8),
+    w: 320
+   }
+  });
+  return 'audio';
+ }
+
+ if (mime.startsWith('video/') || /\.(?:mp4|webm|mov|ogv)$/i.test(lower)) {
+  const uploaded = await uploadDeckWorkspaceMedia(el, file);
+  const mediaUrl = uploaded?.url || (file.size <= 3_000_000 ? await readFileAsDataUrl(file) : '');
+  if (!mediaUrl) throw new Error(`Videon ${name} kräver uppladdning till arbetsytan eller max 3 MB lokalt.`);
+  await el.op({
+   type: 'slide.addFreeBlock',
+   slideId: slide.id,
+   block: {
+    id: makeFreeBlockId(),
+    kind: 'video',
+    mediaUrl,
+    mediaMime: uploaded?.mime || mime || 'video/mp4',
+    mediaName: name,
+    text: uploaded?.title || name.replace(/\.[^.]+$/, ''),
+    x: Math.min(54, 18 + idx * 5),
+    y: Math.min(68, 20 + idx * 8),
+    w: 420
+   }
+  });
+  return 'video';
+ }
+
+ if (mime.startsWith('text/') || /\.(?:txt|md|markdown|csv)$/i.test(lower)) {
+  const rawText = (await file.text()).trim().slice(0, 1000);
+  if (!rawText) throw new Error(`Textfilen ${name} är tom.`);
+  await el.op({
+   type: 'slide.addFreeBlock',
+   slideId: slide.id,
+   block: {
+    id: makeFreeBlockId(),
+    kind: 'text',
+    text: rawText,
+    x: Math.min(58, 16 + idx * 5),
+    y: Math.min(72, 22 + idx * 8),
+    w: 380
+   }
+  });
+  return 'text';
+ }
+
+ const uploaded = await uploadDeckWorkspaceMedia(el, file);
+ const mediaUrl = uploaded?.url || (mime === 'application/pdf' && file.size <= 3_000_000 ? await readFileAsDataUrl(file) : '');
+ if (!mediaUrl) throw new Error(`Kunde inte importera filen ${name} (kräver uppladdning till arbetsytan).`);
+ await el.op({
+  type: 'slide.addFreeBlock',
+  slideId: slide.id,
+  block: {
+   id: makeFreeBlockId(),
+   kind: 'file',
+   mediaUrl,
+   mediaMime: uploaded?.mime || mime || 'application/octet-stream',
+   mediaName: name,
+   text: uploaded?.title || name,
+   x: Math.min(58, 16 + idx * 5),
+   y: Math.min(72, 24 + idx * 8),
+   w: 340
+  }
+ });
+ return 'file';
+}
 
 export function openDeckFinder(el) {
  if (!el.shell || !el.doc) return;
@@ -30,31 +191,27 @@ export function promptDeckImportPptx(el) {
  if (!el.canAdd || !el.doc) return;
  const input = document.createElement('input');
  input.type = 'file';
- input.accept = '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation';
+ input.multiple = true;
+ input.accept = '.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/*,audio/*,video/*,.pdf,.txt,.md,.csv';
  input.addEventListener('change', async () => {
-  const file = input.files?.[0];
-  if (!file) return;
-  const remaining = Math.max(0, 60 - (el.doc?.slides?.length || 0));
-  if (remaining <= 0) {
-   el.showToast('Max 60 slides per presentation är nått.');
-   return;
-  }
-  try {
-   const buffer = await file.arrayBuffer();
-   const {ops, warnings} = await buildDeckOpsFromPptx(buffer, {afterId: el.currentSlide?.id, maxSlides: remaining});
-   let added = 0;
-   for (const op of ops) {
-    const res = await el.op(op);
-    if (res && res.ok === false) {
-     if (res.error) el.showToast(res.error);
+  const files = [...(input.files || [])];
+  if (!files.length) return;
+  let importedCount = 0;
+  let openedPptxModal = false;
+  for (let i = 0; i < files.length; i++) {
+   try {
+    const kind = await importSingleUniversalFile(el, files[i], i);
+    if (kind === 'pptx-modal') {
+     openedPptxModal = true;
      break;
     }
-    added += 1;
+    if (kind !== 'skip') importedCount += 1;
+   } catch (err) {
+    el.showToast(err instanceof Error ? err.message : 'Kunde inte importera filen.');
    }
-   const warnSuffix = warnings.length ? ` (${warnings.length} varning)` : '';
-   el.showToast(`Importerade ${added} slide(s) från .pptx ✓${warnSuffix}`);
-  } catch (err) {
-   el.showToast(err instanceof Error ? err.message : 'Kunde inte importera .pptx-filen.');
+  }
+  if (!openedPptxModal && importedCount > 0) {
+   el.showToast(`Importerade ${importedCount} fil(er) till aktiv slide ✓`);
   }
  });
  input.click();
@@ -323,15 +480,18 @@ export function checkNewDeckReactions(el) {
 }
 
 export function updateDeckTimerChip(el) {
- const chip = el.shell?.querySelector('[data-deck-timer]');
- if (!chip || !el.doc) return;
+ const chips = [...(el.shell?.querySelectorAll?.('[data-deck-timer]') || [])];
+ if (!chips.length || !el.doc) return;
  if (!el.doc.timer?.endsAt) {
-  chip.hidden = true;
+  for (const chip of chips) chip.hidden = true;
   return;
  }
  const left = Math.max(0, el.doc.timer.endsAt - Date.now());
- chip.hidden = false;
- chip.textContent = left > 0 ? `⏱ ${formatTimerMs(left)}` : '⏱ Tiden är ute!';
+ const txt = left > 0 ? `⏱ ${formatTimerMs(left)}` : '⏱ Tiden är ute!';
+ for (const chip of chips) {
+  chip.hidden = false;
+  chip.textContent = txt;
+ }
 }
 
 export function syncDeckLiveClockTimer(el, slide) {
@@ -356,5 +516,77 @@ export function updateDeckOnlineChips(el) {
   const lbl = chip.querySelector('.c-chip-lbl');
   if (lbl && lbl.textContent !== label) lbl.textContent = label;
   if (chip.dataset?.chipPlain !== undefined) chip.dataset.chipPlain = label;
+ }
+}
+
+export function showDeckToast(el, message, durationMs = 3200) {
+ const text = String(message ?? '').trim();
+ if (!text || !el.shell) return;
+ el.announceLive(text);
+ clearTimeout(el._toastTimer);
+ let node = /** @type {HTMLElement | null} */ (el.shell.querySelector?.('.deck-toast'));
+ if (!node && typeof document?.createElement === 'function') {
+  node = document.createElement('div');
+  node.className = 'deck-toast';
+  node.setAttribute('role', 'status');
+  node.setAttribute('aria-live', 'polite');
+  el.shell.append(node);
+ }
+ if (!node) return;
+ node.textContent = text;
+ node.hidden = false;
+ el._toastTimer = setTimeout(() => {
+  node.hidden = true;
+  node.textContent = '';
+ }, durationMs);
+}
+
+export async function applyDeckSuggestedEdit(el, review) {
+ if (
+  !el.doc ||
+  el.me?.role === 'viewer' ||
+  (el.doc.closedAt && !el.isAdmin) ||
+  (isFacilitateEditingLocked(el.doc) && !el.isAdmin) ||
+  !el.canInteractiveEdit ||
+  el.docAccess?.readOnly ||
+  el.hasAttribute?.('readonly') ||
+  typeof review?.targetId !== 'string' ||
+  typeof review.suggestedText !== 'string'
+ ) {
+  return false;
+ }
+ const sep = review.targetId.indexOf(':');
+ if (sep < 0) return false;
+ const slideId = review.targetId.slice(0, sep);
+ const targetKey = review.targetId.slice(sep + 1);
+ const slide = el.doc.slides?.find(s => s.id === slideId);
+ if (!slide) return false;
+ const selTxt = String(review.selectedText || '');
+ let op;
+ if (review.targetType === 'deck_freeblock') {
+  const fb = (slide.freeBlocks || []).find(b => b.id === targetKey);
+  if (!fb) return false;
+  const cur = String(fb.text || '');
+  op = {
+   type: 'slide.updateFreeBlock',
+   slideId,
+   blockId: targetKey,
+   patch: {text: selTxt && cur.includes(selTxt) ? cur.replace(selTxt, review.suggestedText) : review.suggestedText}
+  };
+ } else {
+  const allowedFields = ['title', 'subtitle', 'body', 'leftTitle', 'leftBody', 'rightTitle', 'rightBody', 'quoteAuthor', 'notes'];
+  if (!allowedFields.includes(targetKey)) return false;
+  const cur = String(slide[targetKey] || '');
+  op = {
+   type: 'slide.update',
+   slideId,
+   patch: {[targetKey]: selTxt && cur.includes(selTxt) ? cur.replace(selTxt, review.suggestedText) : review.suggestedText}
+  };
+ }
+ try {
+  const res = await el.op(op);
+  return Boolean(res) && (typeof res !== 'object' || res.ok !== false);
+ } catch {
+  return false;
  }
 }

@@ -42,6 +42,19 @@ export declare function appendArkEditLog(prevDoc: any, nextDoc: any, op: any, ac
     skipEditLog?: boolean;
 }) => any): void;
 /**
+ * Returnerar antalet loggade steg i `doc.editLog` oavsett lagringsformat (`{base, entries}` eller legacy-array).
+ * Returnerar 0 om `editLog` saknas/strippats (bevarar Zero-Leak utan fallback till `cellHistory`).
+ * @param {any} doc
+ * @returns {number}
+ */
+export declare function getArkEditLogLength(doc: any): number;
+/**
+ * Returnerar sant om dokumentet har synlig tidslinjehistorik i `doc.editLog`.
+ * @param {any} doc
+ * @returns {boolean}
+ */
+export declare function hasArkEditLog(doc: any): boolean;
+/**
  * Returnerar komplett tidslinje för ett Ark-dokument (editLog i första hand, cellHistory som fallback).
  * @param {any} doc
  * @returns {{ source: 'editLog' | 'cellHistory' | 'none', base: any, entries: any[], totalSteps: number }}

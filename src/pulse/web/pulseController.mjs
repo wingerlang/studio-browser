@@ -2,9 +2,27 @@
 
 import {connectRealtime} from '../../realtime/client.mjs';
 import {flashCopiedElement, pushClipboardEntry, writeClipboardEntryToNative} from '../../suite/clipboardHistory.mjs';
+import {bindItemMetaBarDelegation} from '../../suite/itemMetaBar.mjs';
 import {bindRemoteBatchUndo, matchesSearchFilter, normalizeStudioThemeId, toggleSelection} from '../../suite/tokens.mjs';
 import {applyPulseOp, applyPulsePatch} from '../model.mjs';
 import {WAVE_EMOJIS, playPulseTone} from './pulseRenderer.mjs';
+
+export const LOCKED_PULSE_OPS = new Set([
+ 'response.submit',
+ 'response.update',
+ 'response.delete',
+ 'word.echo',
+ 'word.vote',
+ 'duel.vote',
+ 'annotation.create',
+ 'annotation.update',
+ 'annotation.delete',
+ 'word.color',
+ 'word.move',
+ 'checkin.submit',
+ 'checkin.checkout',
+ 'checkin.rate'
+]);
 
 export function connectPulseRealtime(host) {
  const wsBase = host.server.replace(/^http/, 'ws');
@@ -90,6 +108,17 @@ export function handlePulseCommandCollect(host, e) {
  const collector = e.detail;
  if (!collector || !host.doc) return;
  collector.setCapability('openQr', () => host.openPulseQrModal());
+ collector.addLiveAction({
+  id: 'pulse-checkin',
+  title: '1-trycks QR-incheckning + betyg',
+  subtitle: 'Checka in deltagare och samla 1–5 betyg',
+  icon: '📍',
+  aliases: ['checkin', 'checka-in', 'incheckning', 'närvaro', 'betyg'],
+  run: () => {
+   host.checkinOpen = !host.checkinOpen;
+   host.render();
+  }
+ });
  collector.addLiveAction({
   id: 'pulse-qr',
   title: 'Deltagar-QR (Svara-läge)',
@@ -277,6 +306,31 @@ export function handlePulseFreePointerDown(host, stage, e) {
 }
 
 export function wirePulseBodyAfterRender(host, q, qResps, {typingWord, typingInline, typingFree}) {
+ host._metaDetach?.();
+ host._metaDetach = bindItemMetaBarDelegation(host.bodyEl, {
+  getPopoverHost: () => host.layerEl || host.root || host.bodyEl,
+  getActorId: () => host.me?.id || 'anon',
+  getActorRole: () => host.me?.role || 'member',
+  canEdit: () => host.me?.role === 'admin',
+  isReadOnly: () => host.me?.role === 'viewer',
+  getMeta: targetId => {
+   const tid = String(targetId || '');
+   if (tid.startsWith('question:')) return host.doc?.questions?.[tid.slice(9)]?.meta;
+   if (tid.startsWith('response:')) return (host.doc?.responses || []).find(r => r.id === tid.slice(9))?.meta;
+   if (tid.startsWith('annotation:')) return host.doc?.annotations?.[tid.slice(11)]?.meta;
+   if (tid.startsWith('word:')) return host.doc?.wordMeta?.[tid.slice(5)];
+   return host.doc?.questions?.[q?.id]?.meta;
+  },
+  onOp: async op => {
+   await host.op(op);
+   const tid = String(op?.targetId || '');
+   if (tid.startsWith('question:')) return host.doc?.questions?.[tid.slice(9)]?.meta;
+   if (tid.startsWith('response:')) return (host.doc?.responses || []).find(r => r.id === tid.slice(9))?.meta;
+   if (tid.startsWith('annotation:')) return host.doc?.annotations?.[tid.slice(11)]?.meta;
+   if (tid.startsWith('word:')) return host.doc?.wordMeta?.[tid.slice(5)];
+   return undefined;
+  }
+ });
  const inlineEditForm = host.bodyEl.querySelector('[data-inline-edit]');
  if (inlineEditForm) {
   const editInput = inlineEditForm.querySelector('input[name="editVal"]');
@@ -502,6 +556,18 @@ export function wirePulseBodyAfterRender(host, q, qResps, {typingWord, typingInl
    if (host.soundOn) playPulseTone('duel');
    return host.op({type: 'duel.vote', questionId: q.id, side: duel});
   }
+  if (e.target.closest('[data-pcheckin]')) {
+   if (host.soundOn) playPulseTone('wave');
+   return host.op({type: 'checkin.submit', method: host.checkinQrMode ? 'qr' : 'click'});
+  }
+  if (e.target.closest('[data-pcheckout]')) {
+   return host.op({type: 'checkin.checkout'});
+  }
+  const ratingVal = e.target.closest('[data-prating]')?.dataset.prating;
+  if (ratingVal !== undefined) {
+   if (host.soundOn) playPulseTone('pop');
+   return host.op({type: 'checkin.rate', rating: Number(ratingVal), autoCheckin: true, method: host.checkinQrMode ? 'qr' : 'click'});
+  }
   const editRespBtn = e.target.closest('[data-edit-resp]');
   if (editRespBtn) {
    host.editingRespId = editRespBtn.dataset.editResp;
@@ -554,6 +620,13 @@ export function wirePulseBarClick(host) {
    return void host.render();
   }
   if (act === 'finder') host.openFinder();
+  if (act === 'checkin') {
+   host.checkinOpen = !host.checkinOpen;
+   if (host.checkinOpen && host.me?.role === 'admin' && !host.doc?.checkinConfig?.enabled) {
+    void host.op({type: 'checkin.config', enabled: true});
+   }
+   return void host.render();
+  }
   if (act === 'search') host.openSearch();
   if (act === 'qr') host.openPulseQrModal();
   if (act === 'send' && actBtn) {

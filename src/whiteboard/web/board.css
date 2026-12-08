@@ -63,7 +63,8 @@ input, textarea, select { user-select: text; }
  background-image: var(--bg-image, var(--atmo));
  background-size: 100% 100%;
 }
-:host([data-theme='simple']) .board {
+:host([data-theme='simple']) .board,
+:host([data-theme-mode='light']) .board {
  background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.2px), var(--bg-image, var(--atmo));
  background-size: var(--grid, 24px) var(--grid, 24px), 100% 100%;
  background-position: var(--gx, 0) var(--gy, 0), 0 0;
@@ -232,6 +233,16 @@ input, textarea, select { user-select: text; }
 }
 .note.text .note-text, .note.text .note-edit {
  font-size: 15.5px; font-weight: 450; line-height: 1.5; color: var(--c);
+}
+:host([data-theme-mode='light']) .note[data-light-default='1'],
+.board[data-theme-mode='light'] .note[data-light-default='1'] {
+ --c: var(--ink);
+}
+:host([data-theme-mode='light']) .note[data-light-default='1'] .note-text,
+:host([data-theme-mode='light']) .note[data-light-default='1'] .note-edit,
+.board[data-theme-mode='light'] .note[data-light-default='1'] .note-text,
+.board[data-theme-mode='light'] .note[data-light-default='1'] .note-edit {
+ color: var(--ink);
 }
 .note.heading.empty-meta .note-meta, .note.text.empty-meta .note-meta { display: none; }
 

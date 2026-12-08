@@ -76,6 +76,7 @@ export function normalizeEntraUser(raw, {sourceId = ENTRA_SOURCE_ID, connectorId
  const localPart = (mail || upn).split('@')[0] || '';
  const handle = slugHandle(raw.handle || raw.alias || localPart.split('.')[0] || displayName.split(/\s+/)[0] || displayName);
  const accountEnabled = raw.accountEnabled !== false;
+ const principalId = String(raw.principalId || '').trim();
  const extId = `entra:user:${String(raw.id || upn || displayName).toLowerCase()}`;
  const id = stableId(raw.id || upn || displayName);
 
@@ -111,6 +112,7 @@ export function normalizeEntraUser(raw, {sourceId = ENTRA_SOURCE_ID, connectorId
    kc: kcRef,
    cs: csRef,
    roles: roles.join(', '),
+   ...(principalId ? {principalId} : {}),
    accountEnabled
   },
   status: accountEnabled ? 'approved' : 'archived',
@@ -239,6 +241,7 @@ export function listEntraPeople(entraState) {
    const aliases = firstArray(f.aliases);
    return {
     id: o.id,
+    ...(f.principalId ? {principalId: String(f.principalId).trim()} : {}),
     displayName: String(f.displayName || o.title || '').trim(),
     handle: String(f.handle || '').trim(),
     aliases,
@@ -557,6 +560,8 @@ export function buildEntraCatalogEntries(entraState, {actor = null} = {}) {
    handle,
    displayName: p.displayName,
    office: p.office,
+   mail: p.email || '',
+   jobTitle: p.jobTitle || '',
    visibility: 'org',
    label: `@${handle}`,
    insertText: `[[ref:entra:${p.id}|@${handle}]]`,

@@ -6,6 +6,7 @@ import {computeImpulseEdges, computeRoutedArrowPaths, getExternalUsageBadges, tr
 import {cellKey, evaluateWorkbook, extractFormulaRefTokens, parseCellKey} from '../formula.mjs';
 import {findTickingSmartObjectKeys} from '../smartObjects.mjs';
 import {XRAY_LENSES, XRAY_LENS_META, analyzeSheetXray} from '../xray.mjs';
+import {syncCircuitLiveTick, updateCircuitImpulses} from './circuitView.mjs';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -47,7 +48,9 @@ export function cycleXrayLens(host) {
 }
 
 function clearXrayDom(host) {
- for (const td of host.shell.querySelectorAll('.a-cell[data-xray-role], .a-cell[data-xray-provenance], .a-cell[data-xray-sens-dir], .a-cell[data-xray-dead]')) {
+ for (const td of host.shell.querySelectorAll(
+  '.a-cell[data-xray-role], .a-cell[data-xray-provenance], .a-cell[data-xray-sens-dir], .a-cell[data-xray-dead], .a-cell.is-xray-formula-cell'
+ )) {
   delete td.dataset.xrayRole;
   delete td.dataset.xrayProvenance;
   delete td.dataset.xraySensDir;
@@ -117,11 +120,14 @@ export function renderXrayOverlay(host) {
     if (!info) continue;
     td.dataset.xrayProvenance = info.kind;
     setCellTooltip(td, info.tooltip);
-    if (info.kind === 'override') setCellTag(td, '⚠ Override', 'is-override');
-    else if (info.kind === 'live') setCellTag(td, '⚡', 'is-live');
+    if (info.kind === 'override') setCellTag(td, 'Override', 'is-override');
+    else if (info.kind === 'live') setCellTag(td, 'LIVE', 'is-live');
    }
   } else if (curLens === 'sensitivity') {
-   const sens = analysis.sensitivity || {};
+   const sens =
+    /** @type {{ targetKey?: string, targetLabel?: string, byCell?: Record<string, { direction?: string, intensity?: number, label?: string, sharePct?: number }> }} */ (
+     analysis.sensitivity || {}
+    );
    const byCell = sens.byCell || {};
    for (const td of host.shell.querySelectorAll('.a-cell[data-key]')) {
     const k = td.dataset.key;
@@ -129,7 +135,7 @@ export function renderXrayOverlay(host) {
      td.dataset.xraySensDir = 'target';
      td.style.setProperty('--xray-heat', '1');
      setCellTooltip(td, `Målcell: ${sens.targetLabel || k}`);
-     setCellTag(td, '🎯 Mål', 'is-target');
+     setCellTag(td, 'Mål', 'is-target');
      continue;
     }
     const drv = byCell[k];
@@ -158,7 +164,7 @@ export function renderXrayOverlay(host) {
  }
 
  const palette = getStudioTheme(host.activeThemeId());
- const pv = palette?.vars || {};
+ const pv = /** @type {Record<string, string>} */ (palette?.vars || {});
  const XRAY_PALETTE = [pv.accent || '#38bdf8', pv.accent2 || '#a855f7', '#34d399', pv.vote || '#fbbf24', '#f472b6', pv.danger || '#fb7185'];
  const activeKey = cellKey(host.activeCell.col, host.activeCell.row);
  const lineage = traceCellLineage(host.workingDoc(), sheet.id, activeKey);
@@ -174,12 +180,14 @@ export function renderXrayOverlay(host) {
 
  for (const td of host.shell.querySelectorAll('.a-cell[data-key]')) {
   const k = td.dataset.key;
-  if (!chainSet.has(k)) continue;
-  td.dataset.xrayRole = nodeRoles[k] || (k === activeKey ? 'active' : 'sibling');
-  td.style.setProperty('--xray-color', colorForKey(k));
-
+  const inChain = chainSet.has(k);
   const raw = String(sheet.cells?.[k]?.raw || '');
-  if (raw.startsWith('=') && host.editingKey !== k) {
+  const isFormula = raw.startsWith('=');
+  if (!inChain && !isFormula) continue;
+  td.dataset.xrayRole = inChain ? nodeRoles[k] || (k === activeKey ? 'active' : 'sibling') : 'formula';
+  td.style.setProperty('--xray-color', inChain ? colorForKey(k) : XRAY_PALETTE[0]);
+
+  if (isFormula && host.editingKey !== k) {
    td.classList.add('is-xray-formula-cell');
    const fEl = document.createElement('span');
    fEl.className = 'a-xray-formula';
@@ -210,14 +218,16 @@ export function renderXrayOverlay(host) {
    }
   }
 
-  const extHits = getExternalUsageBadges(host.workingDoc(), sheet.id, k, host.externalUsages);
-  if (extHits.length && k === activeKey) {
-   const extTag = document.createElement('span');
-   extTag.className = 'a-xray-badge';
-   extTag.style.bottom = '2px';
-   extTag.style.top = 'auto';
-   extTag.textContent = `↗ ${extHits.length} extern${extHits.length > 1 ? 'a' : ''} (${extHits[0].title})`;
-   td.append(extTag);
+  if (inChain && k === activeKey) {
+   const extHits = getExternalUsageBadges(host.workingDoc(), sheet.id, k, host.externalUsages);
+   if (extHits.length) {
+    const extTag = document.createElement('span');
+    extTag.className = 'a-xray-badge';
+    extTag.style.bottom = '2px';
+    extTag.style.top = 'auto';
+    extTag.textContent = `↗ ${extHits.length} extern${extHits.length > 1 ? 'a' : ''} (${extHits[0].title})`;
+    td.append(extTag);
+   }
   }
  }
 
@@ -322,8 +332,8 @@ export function triggerDependencyImpulse(host, sheetId, impulse, {continuous = f
  clearTimeout(host._impulseClearTimer);
  const nextSrcSet = new Set(impulse.sourceKeys || []);
  for (const td of host.shell?.querySelectorAll('.a-cell.is-impulse-src, .a-cell.is-impulse-hit') || []) {
-  if (!continuous || !nextSrcSet.has(td.dataset?.key)) td.classList.remove('is-impulse-src');
-  td.classList.remove('is-impulse-hit');
+  if (!continuous || !nextSrcSet.has(td.dataset?.key)) td.classList.remove('is-impulse-src', 'is-impulse-reverse');
+  td.classList.remove('is-impulse-hit', 'is-impulse-reverse');
   td.style.removeProperty('--impulse-delay');
  }
  host._activeImpulses = {
@@ -346,7 +356,7 @@ export function triggerDependencyImpulse(host, sheetId, impulse, {continuous = f
   host._activeImpulses.fading = true;
   host.shell?.querySelector('.a-impulse-svg')?.classList?.add('is-fading');
   for (const td of host.shell?.querySelectorAll('.a-cell.is-impulse-src, .a-cell.is-impulse-hit') || []) {
-   td.classList.remove('is-impulse-src', 'is-impulse-hit');
+   td.classList.remove('is-impulse-src', 'is-impulse-hit', 'is-impulse-reverse');
    td.style.removeProperty('--impulse-delay');
   }
  }, fadeMs);
@@ -355,6 +365,7 @@ export function triggerDependencyImpulse(host, sheetId, impulse, {continuous = f
   const svg = host.shell?.querySelector('.a-impulse-svg');
   svg?.replaceChildren?.();
   svg?.classList?.remove('is-fading');
+  if (host.circuitMode) updateCircuitImpulses(host);
  }, clearMs);
 }
 
@@ -395,6 +406,7 @@ export function handleLiveObjectTick(host, stats = null) {
  if (!impulse.edges.length) return;
 
  for (const targetKey of impulse.targetKeys) {
+  if (sheet.cells?.[targetKey]?.redacted) continue;
   if (host.editingKey === targetKey) continue;
   if (host.viewLayers?.showFormulas && isFormulaRaw(sheet.cells?.[targetKey]?.raw)) continue;
   const td = host.shell.querySelector(`.a-cell[data-key="${targetKey}"]`);
@@ -420,6 +432,7 @@ export function handleLiveObjectTick(host, stats = null) {
    textEl.textContent = nextDisp;
   }
  }
+ if (host.circuitMode) syncCircuitLiveTick(host, nextEvalCells);
 
  triggerDependencyImpulse(host, sheet.id, impulse, {continuous: true});
 }
@@ -427,13 +440,17 @@ export function handleLiveObjectTick(host, stats = null) {
 /** Renderar aktiva beroendeimpulser som animerade SVG-strålar. */
 export function renderImpulseOverlay(host, {replay = true} = {}) {
  if (!host.shell) return;
+ if (host.circuitMode) {
+  updateCircuitImpulses(host);
+  return;
+ }
  const imp = host._activeImpulses;
  const sheet = host.activeSheet();
  const activeForSheet = Boolean(imp && sheet && imp.sheetId === sheet.id && imp.edges?.length);
  const srcSet = new Set(activeForSheet ? imp.sourceKeys || [] : []);
  for (const td of host.shell.querySelectorAll('.a-cell.is-impulse-src, .a-cell.is-impulse-hit')) {
-  if (!activeForSheet || !srcSet.has(td.dataset?.key)) td.classList.remove('is-impulse-src');
-  td.classList.remove('is-impulse-hit');
+  if (!activeForSheet || !srcSet.has(td.dataset?.key)) td.classList.remove('is-impulse-src', 'is-impulse-reverse');
+  td.classList.remove('is-impulse-hit', 'is-impulse-reverse');
   td.style.removeProperty('--impulse-delay');
  }
  const svg = host.shell.querySelector('.a-impulse-svg');
@@ -461,8 +478,9 @@ export function renderImpulseOverlay(host, {replay = true} = {}) {
  const rowHdrW = table.querySelector('.a-corner')?.getBoundingClientRect?.().width || 44;
 
  const theme = getStudioTheme(host.activeThemeId());
- const tv = theme?.vars || {};
+ const tv = /** @type {Record<string, string>} */ (theme?.vars || {});
  const IMPULSE_COLORS = [tv.accent || '#38bdf8', tv.accent2 || '#a855f7', '#34d399', tv.vote || '#fbbf24'];
+ const REVERSE_COLORS = [tv.vote || '#fbbf24', tv.accent2 || '#a855f7'];
 
  const defs = mkSvg('defs');
  IMPULSE_COLORS.forEach((clr, idx) => {
@@ -478,9 +496,24 @@ export function renderImpulseOverlay(host, {replay = true} = {}) {
   m.append(mkSvg('path', {d: 'M 0 1 L 10 5 L 0 9 z', fill: clr}));
   defs.append(m);
  });
+ REVERSE_COLORS.forEach((clr, idx) => {
+  const m = mkSvg('marker', {
+   id: `aimp-rev-${idx}`,
+   viewBox: '0 0 10 10',
+   refX: '8',
+   refY: '5',
+   markerWidth: '6',
+   markerHeight: '6',
+   orient: 'auto-start-reverse'
+  });
+  m.append(mkSvg('path', {d: 'M 0 1 L 10 5 L 0 9 z', fill: clr}));
+  defs.append(m);
+ });
  svg.append(defs);
 
  const tgtSet = new Set(imp.targetKeys || []);
+ const revSrcSet = new Set(imp.edges.filter(ed => ed.direction === 'reverse').map(ed => ed.from));
+ const revTgtSet = new Set(imp.edges.filter(ed => ed.direction === 'reverse').map(ed => ed.to));
  const targetDepth = new Map();
  for (const ed of imp.edges) {
   const d = ed.depth || 0;
@@ -490,11 +523,15 @@ export function renderImpulseOverlay(host, {replay = true} = {}) {
  const cellBoxes = new Map();
  for (const td of host.shell.querySelectorAll('.a-cell[data-key]')) {
   const k = td.dataset.key;
-  if (srcSet.has(k)) td.classList.add('is-impulse-src');
-  if (shouldAnimate && tgtSet.has(k)) {
+  if (srcSet.has(k) || revSrcSet.has(k)) {
+   td.classList.add('is-impulse-src');
+   if (revSrcSet.has(k)) td.classList.add('is-impulse-reverse');
+  }
+  if (shouldAnimate && (tgtSet.has(k) || revTgtSet.has(k))) {
    const delayMs = Math.min(330, (targetDepth.get(k) || 0) * 110);
    td.style.setProperty('--impulse-delay', `${delayMs}ms`);
    td.classList.add('is-impulse-hit');
+   if (revTgtSet.has(k)) td.classList.add('is-impulse-reverse');
   }
   if (imp.edges.some(ed => ed.from === k || ed.to === k)) {
    const r = td.getBoundingClientRect();
@@ -518,8 +555,10 @@ export function renderImpulseOverlay(host, {replay = true} = {}) {
   height: h
  });
  for (const {edge, p1, d: dStr} of routed) {
-  const colorIdx = (edge.depth || 0) % IMPULSE_COLORS.length;
-  const stroke = IMPULSE_COLORS[colorIdx];
+  const isReverse = edge.direction === 'reverse';
+  const colorIdx = isReverse ? (edge.depth || 0) % REVERSE_COLORS.length : (edge.depth || 0) % IMPULSE_COLORS.length;
+  const stroke = isReverse ? REVERSE_COLORS[colorIdx] : IMPULSE_COLORS[colorIdx];
+  const markerId = isReverse ? `aimp-rev-${colorIdx}` : `aimp-${colorIdx}`;
   const delayMs = Math.min(330, (edge.depth || 0) * 110);
 
   svg.append(
@@ -532,16 +571,16 @@ export function renderImpulseOverlay(host, {replay = true} = {}) {
   );
   svg.append(
    mkSvg('path', {
-    class: 'a-impulse-track',
+    class: isReverse ? 'a-impulse-track is-reverse' : 'a-impulse-track',
     d: dStr,
     stroke,
-    'marker-end': `url(#aimp-${colorIdx})`
+    'marker-end': `url(#${markerId})`
    })
   );
   if (shouldAnimate) {
    svg.append(
     mkSvg('path', {
-     class: 'a-impulse-beam',
+     class: isReverse ? 'a-impulse-beam is-reverse' : 'a-impulse-beam',
      pathLength: '100',
      d: dStr,
      stroke,

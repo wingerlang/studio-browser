@@ -12,10 +12,10 @@ export declare function renderXrayPopoverHtml({ active, lens, analysis, sheet, a
 }): string;
 /**
  * Kopplar klickhändelser inuti Röntgen-popoveren.
- * @param {{ popEl: HTMLElement | null, onSelectLens?: (lens: string) => void, onToggle?: () => void, onJumpCell?: (key: string) => void, onPickTarget?: (key: string) => void }} [opts]
+ * @param {{ popEl?: HTMLElement | null, onSelectLens?: (lens: string) => void, onToggle?: () => void, onJumpCell?: (key: string) => void, onPickTarget?: (key: string) => void }} [opts]
  */
 export declare function wireXrayPopover({ popEl, onSelectLens, onToggle, onJumpCell, onPickTarget }?: {
-    popEl: HTMLElement | null;
+    popEl?: HTMLElement | null;
     onSelectLens?: (lens: string) => void;
     onToggle?: () => void;
     onJumpCell?: (key: string) => void;

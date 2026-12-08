@@ -228,33 +228,41 @@ const DEFAULT_THEME_DEFS = [
    bg: '#f6f7f9',
    bgImage: 'linear-gradient(180deg, #fafbfc 0%, #f1f4f8 100%)',
    atmo: 'radial-gradient(ellipse 80% 45% at 50% 0%, rgba(255, 255, 255, 0.9), transparent 72%)',
-   bar: 'rgba(255, 255, 255, 0.94)',
+   bar: 'rgba(255, 255, 255, 0.96)',
    surface: '#ffffff',
-   surface2: '#f8fafc',
+   surface2: '#f1f5f9',
    surfaceTicket: '#ffffff',
-   stageSurface: 'rgba(255, 255, 255, 0.94)',
+   stageSurface: 'rgba(255, 255, 255, 0.96)',
    surfaceStrong: '#ffffff',
-   glass: 'rgba(255, 255, 255, 0.9)',
-   secBase: 'rgba(255, 255, 255, 0.66)',
+   glass: 'rgba(255, 255, 255, 0.94)',
+   secBase: 'rgba(255, 255, 255, 0.78)',
    specular: 'rgba(255, 255, 255, 0.95)',
    hoverGhost: 'rgba(15, 23, 42, 0.06)',
-   line: 'rgba(15, 23, 42, 0.11)',
-   lineStrong: 'rgba(15, 23, 42, 0.22)',
-   dot: 'rgba(15, 23, 42, 0.12)',
+   line: 'rgba(15, 23, 42, 0.13)',
+   lineStrong: 'rgba(15, 23, 42, 0.24)',
+   dot: 'rgba(15, 23, 42, 0.14)',
    ink: '#0f172a',
    muted: '#475569',
    noteInk: '#0f172a',
-   accent: '#2563eb',
+   accent: '#1d4ed8',
    accent2: '#0f766e',
-   accentSoft: 'rgba(37, 99, 235, 0.1)',
+   accentSoft: 'rgba(29, 78, 216, 0.11)',
    cta: '#18181b',
    ctaHover: '#27272a',
    ctaInk: '#ffffff',
-   vote: '#d97706',
+   vote: '#b45309',
    voteBg: '#fef3c7',
    voteInk: '#92400e',
-   danger: '#dc2626',
-   dangerSoft: 'rgba(220, 38, 38, 0.1)'
+   ok: '#047857',
+   okSoft: 'rgba(4, 120, 87, 0.11)',
+   warn: '#b45309',
+   warnSoft: 'rgba(180, 83, 9, 0.11)',
+   info: '#0369a1',
+   infoSoft: 'rgba(3, 105, 161, 0.11)',
+   danger: '#be123c',
+   dangerSoft: 'rgba(190, 18, 60, 0.1)',
+   modalSurface: 'rgba(255, 255, 255, 0.98)',
+   backdrop: 'rgba(15, 23, 42, 0.42)'
   }
  },
  {
@@ -467,18 +475,28 @@ export function unregisterStudioTheme(themeId) {
  * Sätter data-theme, data-theme-mode samt alla CSS-variabler för typsnitt, färg, bakgrund och palett.
  */
 export function applyStudioTheme(targetEl, themeId) {
+ if (Array.isArray(targetEl)) {
+  const theme = getStudioTheme(themeId);
+  for (const el of targetEl) {
+   if (el) applyStudioTheme(el, theme.id);
+  }
+  return theme;
+ }
  const theme = getStudioTheme(themeId);
- if (!targetEl || !targetEl.style) return theme;
+ if (!targetEl) return theme;
  const v = theme.vars;
- targetEl.setAttribute('data-theme', theme.id);
- targetEl.setAttribute('data-theme-mode', theme.mode);
+ const isLight = theme.mode === 'light';
+ targetEl.setAttribute?.('data-theme', theme.id);
+ targetEl.setAttribute?.('data-theme-mode', theme.mode);
  const s = targetEl.style;
+ if (!s || typeof s.setProperty !== 'function') return theme;
  s.setProperty('--suite-font', theme.font);
  s.setProperty('--suite-heading-font', theme.headingFont || theme.font);
  s.setProperty('--font', theme.font);
  s.setProperty('--font-heading', theme.headingFont || theme.font);
  s.setProperty('--bg', v.bg);
  s.setProperty('--c-bg', v.bg);
+ s.setProperty('--suite-bg', v.bg);
  s.setProperty('--bg-image', v.bgImage);
  s.setProperty('--stage-bg', v.bg);
  s.setProperty('--atmo', v.atmo);
@@ -486,8 +504,10 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--c-bar', v.bar);
  s.setProperty('--surface', v.surface);
  s.setProperty('--c-surface', v.surface);
+ s.setProperty('--suite-surface', v.surface);
  s.setProperty('--surface-2', v.surface2);
  s.setProperty('--c-surface-2', v.surface2);
+ s.setProperty('--suite-surface-2', v.surface2);
  s.setProperty('--surface-ticket', v.surfaceTicket);
  s.setProperty('--stage-surface', v.stageSurface);
  s.setProperty('--surface-strong', v.surfaceStrong);
@@ -497,22 +517,29 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--hover-ghost', v.hoverGhost);
  s.setProperty('--line', v.line);
  s.setProperty('--c-line', v.line);
+ s.setProperty('--suite-line', v.line);
  s.setProperty('--line-strong', v.lineStrong);
  s.setProperty('--border', v.line);
+ s.setProperty('--c-border', v.line);
+ s.setProperty('--c-border-strong', v.lineStrong);
  s.setProperty('--stage-line', v.line);
  s.setProperty('--dot', v.dot);
  s.setProperty('--ink', v.ink);
  s.setProperty('--c-ink', v.ink);
+ s.setProperty('--suite-ink', v.ink);
  s.setProperty('--text', v.ink);
  s.setProperty('--stage-ink', v.ink);
  s.setProperty('--muted', v.muted);
  s.setProperty('--c-muted', v.muted);
+ s.setProperty('--suite-muted', v.muted);
  s.setProperty('--stage-muted', v.muted);
  s.setProperty('--note-ink', v.noteInk);
  s.setProperty('--accent', v.accent);
  s.setProperty('--c-accent', v.accent);
+ s.setProperty('--suite-accent', v.accent);
  s.setProperty('--accent-2', v.accent2);
  s.setProperty('--accent-soft', v.accentSoft);
+ s.setProperty('--c-accent-soft', v.accentSoft);
  s.setProperty('--stage-accent', v.accent);
  s.setProperty('--stage-accent-2', v.accent2);
  s.setProperty('--cta', v.cta);
@@ -521,9 +548,21 @@ export function applyStudioTheme(targetEl, themeId) {
  s.setProperty('--vote', v.vote);
  s.setProperty('--vote-bg', v.voteBg);
  s.setProperty('--vote-ink', v.voteInk);
+ s.setProperty('--ok', v.ok || (isLight ? '#047857' : '#34d399'));
+ s.setProperty('--c-ok', v.ok || (isLight ? '#047857' : '#34d399'));
+ s.setProperty('--ok-soft', v.okSoft || (isLight ? 'rgba(4, 120, 87, 0.11)' : 'rgba(16, 185, 129, 0.16)'));
+ s.setProperty('--warn', v.warn || (isLight ? '#b45309' : '#fbbf24'));
+ s.setProperty('--c-warn', v.warn || (isLight ? '#b45309' : '#fbbf24'));
+ s.setProperty('--warn-soft', v.warnSoft || (isLight ? 'rgba(180, 83, 9, 0.11)' : 'rgba(245, 158, 11, 0.16)'));
+ s.setProperty('--info', v.info || (isLight ? '#0369a1' : '#38bdf8'));
+ s.setProperty('--c-info', v.info || (isLight ? '#0369a1' : '#38bdf8'));
+ s.setProperty('--info-soft', v.infoSoft || (isLight ? 'rgba(3, 105, 161, 0.11)' : 'rgba(56, 189, 248, 0.16)'));
  s.setProperty('--danger', v.danger);
  s.setProperty('--c-danger', v.danger);
  s.setProperty('--danger-soft', v.dangerSoft);
+ s.setProperty('--c-danger-soft', v.dangerSoft);
+ s.setProperty('--c-modal-surface', v.modalSurface || (isLight ? 'rgba(255, 255, 255, 0.98)' : 'rgba(11, 14, 22, 0.95)'));
+ s.setProperty('--c-backdrop', v.backdrop || (isLight ? 'rgba(15, 23, 42, 0.42)' : 'rgba(4, 6, 11, 0.74)'));
  for (let idx = 0; idx < THEME_PALETTE_SIZE; idx++) {
   const p = theme.palette[idx % theme.palette.length];
   if (!p) continue;
@@ -533,6 +572,91 @@ export function applyStudioTheme(targetEl, themeId) {
  }
  s.fontFamily = theme.font;
  return theme;
+}
+
+/**
+ * @param {unknown} node
+ * @returns {{ mode: 'light' | 'dark', themeId: string | null } | null}
+ */
+function readNodeThemeInfo(node) {
+ if (!node || typeof node !== 'object') return null;
+ const elLike = /** @type {{getAttribute?: (k: string) => string | null, dataset?: Record<string, string>}} */ (node);
+ const getAttr = typeof elLike.getAttribute === 'function' ? k => elLike.getAttribute(k) : () => null;
+ const ds = elLike.dataset && typeof elLike.dataset === 'object' ? elLike.dataset : null;
+ const direct = getAttr('data-theme-mode') || getAttr('data-concept-theme-mode') || ds?.themeMode || ds?.conceptThemeMode;
+ const rawTheme = getAttr('data-theme') || getAttr('data-concept-theme') || ds?.theme || ds?.conceptTheme;
+ const themeId = rawTheme ? getStudioTheme(rawTheme).id : null;
+ if (direct === 'light' || direct === 'dark') {
+  return {mode: direct, themeId};
+ }
+ if (themeId) {
+  return {mode: getStudioTheme(themeId).mode === 'light' ? 'light' : 'dark', themeId};
+ }
+ return null;
+}
+
+/**
+ * Löser upp aktivt tema-id och `'light' | 'dark'` från närmaste element, ShadowRoot-host eller dokumentrot.
+ * @param {Node | Element | ShadowRoot | null | undefined} sourceEl
+ * @returns {{ mode: 'light' | 'dark', themeId: string | null }}
+ */
+export function resolveElementThemeInfo(sourceEl) {
+ let cur = /** @type {Node | Element | ShadowRoot | null | undefined} */ (sourceEl);
+ const seen = new Set();
+ const themeSel = '[data-theme-mode],[data-theme],[data-concept-theme-mode],[data-concept-theme]';
+ while (cur && !seen.has(cur)) {
+  seen.add(cur);
+  const direct = readNodeThemeInfo(cur);
+  if (direct) return /** @type {{ mode: 'light' | 'dark', themeId: string | null }} */ (direct);
+  const elLike =
+   /** @type {{ closest?: (s: string) => Element | null, host?: Element, getRootNode?: () => Node, querySelector?: (s: string) => Element | null }} */ (cur);
+  const ancestor = elLike.closest?.(themeSel);
+  const fromAnc = readNodeThemeInfo(ancestor);
+  if (fromAnc) return /** @type {{ mode: 'light' | 'dark', themeId: string | null }} */ (fromAnc);
+  if (elLike.host) {
+   cur = elLike.host;
+   continue;
+  }
+  const root = typeof elLike.getRootNode === 'function' ? elLike.getRootNode() : null;
+  if (root && root !== cur && !seen.has(root)) {
+   cur = root;
+   continue;
+  }
+  const inner = elLike.querySelector?.(themeSel);
+  const fromInner = readNodeThemeInfo(inner);
+  if (fromInner) return /** @type {{ mode: 'light' | 'dark', themeId: string | null }} */ (fromInner);
+  break;
+ }
+ const bodyInfo = readNodeThemeInfo(globalThis.document?.body);
+ if (bodyInfo) return /** @type {{ mode: 'light' | 'dark', themeId: string | null }} */ (bodyInfo);
+ const docInfo = readNodeThemeInfo(globalThis.document?.documentElement);
+ if (docInfo) return /** @type {{ mode: 'light' | 'dark', themeId: string | null }} */ (docInfo);
+ return {mode: 'dark', themeId: null};
+}
+
+/**
+ * Löser upp `'light' | 'dark'` från närmaste element, ShadowRoot-host eller dokumentrot.
+ * @param {Node | Element | ShadowRoot | null | undefined} sourceEl
+ * @returns {'light' | 'dark'}
+ */
+export function resolveElementThemeMode(sourceEl) {
+ return resolveElementThemeInfo(sourceEl).mode;
+}
+
+/**
+ * Synkar `data-theme-mode` och temavariabler till en fristående modal/meny.
+ * @param {HTMLElement | null | undefined} overlayEl
+ * @param {Node | Element | ShadowRoot | null | undefined} [sourceEl]
+ * @param {'light' | 'dark' | null} [explicitMode]
+ */
+export function syncOverlayThemeMode(overlayEl, sourceEl = null, explicitMode = null) {
+ if (!overlayEl || typeof overlayEl.setAttribute !== 'function') return 'dark';
+ const info = resolveElementThemeInfo(sourceEl);
+ const mode = explicitMode === 'light' || explicitMode === 'dark' ? explicitMode : info.mode;
+ const resolvedThemeId = mode === 'light' ? 'simple' : info.mode === 'dark' && info.themeId ? info.themeId : 'space';
+ applyStudioTheme(overlayEl, resolvedThemeId);
+ overlayEl.setAttribute('data-theme-mode', mode);
+ return mode;
 }
 
 export function renderThemePickerOptions(activeThemeId, {attrName = 'data-theme-opt', buttonClass = 'suite-theme-opt'} = {}) {

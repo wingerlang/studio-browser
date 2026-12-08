@@ -1,6 +1,6 @@
 // Hjälpare för statiska celler, beroendekoll och utvärderingskontext i Concept | Ark.
 
-import {formatCellValue, parseNumericInput} from './formulaFormat.mjs';
+import {formatCellValue, parseMultiverseSpec, parseNumericInput} from './formulaFormat.mjs';
 import {
  ArkFormulaError,
  cellKey,
@@ -48,7 +48,7 @@ export function cellFormulaDependsOn(sheets, sheetId, startKey, targetKey, seen 
  return false;
 }
 
-export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMeta, now, opts}) {
+export function evalStaticCell({doc, sid, canon, cell = null, rawVal, rawStr, colType, colMeta, now, opts}) {
  const smart = resolveSmartObjectCell(rawStr, {doc, sheetId: sid, cellKey: canon, now, roomContext: opts.roomContext || null});
  if (smart) {
   const diceDisplay = smart.numeric !== null ? String(smart.numeric) : rawStr;
@@ -68,6 +68,7 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
  let value = rawVal;
  let numeric = null;
  let probSpec = null;
+ let mvSpec = null;
  let explicitParsed = null;
  if (colType === 'checkbox') {
   const s = rawStr.trim().toLowerCase();
@@ -79,7 +80,8 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
    value = colType === 'progress' && p.kind === 'percent' ? p.numeric * 100 : p.numeric;
    numeric = value;
   } else {
-   probSpec = parseProbabilisticSpec(rawVal);
+   mvSpec = parseMultiverseSpec(rawStr);
+   if (!mvSpec) probSpec = parseProbabilisticSpec(rawVal);
    if (probSpec) {
     value = probSpec.expectedValue;
     numeric = probSpec.expectedValue;
@@ -92,7 +94,8 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
    value = p.numeric;
    numeric = p.numeric;
   } else if (!p) {
-   probSpec = parseProbabilisticSpec(rawVal);
+   mvSpec = parseMultiverseSpec(rawStr);
+   if (!mvSpec) probSpec = parseProbabilisticSpec(rawVal);
    if (probSpec) {
     value = probSpec.expectedValue;
     numeric = probSpec.expectedValue;
@@ -102,7 +105,27 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
 
  let effFmtType = colType;
  let effFmtMeta = colMeta;
- if (probSpec) {
+ if (mvSpec) {
+  const branchKey = opts.multiverseBranch === 'a' || opts.multiverseBranch === 'b' ? opts.multiverseBranch : cell?.multiverse?.activeBranch === 'b' ? 'b' : 'a';
+  const branch = branchKey === 'b' ? mvSpec.b : mvSpec.a;
+  value = branch.value;
+  numeric = branch.numeric;
+  if (numeric !== null) {
+   if (mvSpec.unit === 'currency') {
+    effFmtType = 'currency';
+    effFmtMeta = colType === 'currency' ? colMeta : {...colMeta, currency: mvSpec.currency || 'SEK', decimals: Number.isInteger(numeric) ? 0 : 2};
+   } else if (mvSpec.unit === 'percent') {
+    effFmtType = 'percent';
+   } else if (mvSpec.unit && mvSpec.unit !== 'number' && mvSpec.unit !== 'text' && mvSpec.unit !== 'mixed') {
+    effFmtType = 'unit';
+    effFmtMeta = {...colMeta, unit: mvSpec.unit, decimals: Number.isInteger(numeric) ? 0 : 2};
+   } else {
+    effFmtType = colType === 'currency' || colType === 'percent' ? colType : 'number';
+   }
+  } else {
+   effFmtType = 'text';
+  }
+ } else if (probSpec) {
   if (probSpec.unit === 'currency') {
    effFmtType = 'currency';
    effFmtMeta = colType === 'currency' ? colMeta : {...colMeta, decimals: 0};
@@ -112,7 +135,10 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
    effFmtType = colType === 'currency' || colType === 'percent' ? colType : 'number';
   }
  } else if (explicitParsed) {
-  if (explicitParsed.kind === 'currency') {
+  const rawCellFmt = cell?.format || '';
+  if (rawCellFmt) {
+   effFmtType = rawCellFmt;
+  } else if (explicitParsed.kind === 'currency') {
    effFmtType = 'currency';
    const curCode = explicitParsed.unit === '€' ? 'EUR' : explicitParsed.unit === '$' ? 'USD' : explicitParsed.unit === '£' ? 'GBP' : 'SEK';
    effFmtMeta = {
@@ -134,14 +160,18 @@ export function evalStaticCell({doc, sid, canon, rawVal, rawStr, colType, colMet
 
  const display = opts.skipFormat
   ? ''
-  : !probSpec && colType === 'text' && typeof rawVal === 'string' && !rawStr.startsWith('=') && colMeta.type !== 'number'
-    ? rawStr
-    : formatCellValue(value, effFmtType, effFmtMeta);
+  : mvSpec
+    ? typeof value === 'number'
+     ? formatCellValue(value, effFmtType, effFmtMeta)
+     : String(value ?? '')
+    : !probSpec && colType === 'text' && !cell?.format && typeof rawVal === 'string' && !rawStr.startsWith('=') && colMeta.type !== 'number'
+      ? rawStr
+      : formatCellValue(value, effFmtType, effFmtMeta);
 
  return {
   raw: rawStr,
   value,
-  display: !probSpec && colType === 'text' ? rawStr : display,
+  display: !mvSpec && !probSpec && colType === 'text' && !cell?.format ? rawStr : display,
   error: null,
   numeric,
   isFormula: false,
@@ -168,12 +198,30 @@ export function createFormulaEvalContext({
 }) {
  const ctx = {
   now,
+  evalOpts: opts,
+  directory: opts.directory || null,
+  labelRegistry: opts.labelRegistry || null,
+  principalCtx: opts.principalCtx || null,
+  notesDocs: opts.notesDocs || null,
+  pulseDocs: opts.pulseDocs || null,
+  boardDocs: opts.boardDocs || null,
+  docsList: opts.docsList || null,
+  docsById: opts.docsById || null,
   docRandomSeed: doc?.randomSeed || doc?.id || 'ark_seed',
   docRandomSeeds: doc?.randomSeeds && typeof doc.randomSeeds === 'object' ? doc.randomSeeds : {},
   sheetEvalNonce: Number(sheet?.evalNonce) || 0,
   currentSheetId: sid,
   currentCellKey: canon,
   currentColCount: sheet?.colCount || 26,
+  actor: opts.actor || opts.principalCtx?.actor || opts.roomContext?.actor || null,
+  viewerPrincipalId: opts.viewerPrincipalId || opts.principalCtx?.principalId || opts.actor?.principalId || opts.actor?.id || opts.roomContext?.actorId || '',
+  entraDoc: opts.entraDoc || null,
+  calendarCaches: opts.calendarCaches || opts.calendarCache || null,
+  isSharedOfficeCalendar: Boolean(opts.isSharedOfficeCalendar),
+  sharedAllowedPrincipalIds: Array.isArray(opts.sharedAllowedPrincipalIds) ? opts.sharedAllowedPrincipalIds : [],
+  workdayHours: Number.isFinite(Number(opts.workdayHours)) && Number(opts.workdayHours) > 0 ? Number(opts.workdayHours) : 8,
+  calendarWindow: opts.calendarWindow || null,
+  resolveExternalRefRaw: typeof opts.resolveExternalRef === 'function' ? rawRef => opts.resolveExternalRef(rawRef, visiting) : null,
   sampleMcSpec:
    typeof opts.getTrialRng === 'function'
     ? spec => {
@@ -283,7 +331,7 @@ export function createFormulaEvalContext({
    const res = opts.resolveExternalRef(rawRef, visiting);
    if (res?.blocked) throw new ArkFormulaError('#AUTH!');
    if (!res || !res.ok) throw new ArkFormulaError(res?.error || '#REF!');
-   return res.__range ? res : res.value;
+   return res.__suiteDoc || res.__range || res.__notes ? res : res.value;
   },
   resolveCellRecord(tok) {
    if (!tok) return null;

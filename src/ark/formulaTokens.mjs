@@ -124,11 +124,11 @@ export function tokenizeFormula(expr) {
    continue;
   }
 
-  // Extern Ark-, Entra- eller grafreferens: Ark@doc@range / Ark@doc!A1 / ref:... / @person / @offices
+  // Extern Ark-, Notes-, Pulse-, Board-, Entra- eller grafreferens: Ark@doc@range / Notes@doc / Pulse@doc / Board@doc / ref:... / @person
   const extMatch = expr
    .slice(i)
    .match(
-    /^(?:ref:(?:ark|konst|entra):[A-Za-z0-9_:-]+|Ark@[^\s@!|{}()[\],;"]+(?:@[^\s@!|{}()[\],;"]+|![A-Za-z0-9_:$!]+)|@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)/i
+    /^(?:ref:(?:ark|konst|const|entra|stream|notes|pulse|puls|board|whiteboard):[A-Za-z0-9_:-]+|(?:Ark|Notes|Pulse|Puls|Board|Whiteboard)@[^\s@!|{}()[\],;"]+(?:[@!][^\s@!|{}()[\],;"]+)*|@[A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)/i
    );
   if (extMatch) {
    tokens.push({type: 'extref', value: extMatch[0]});

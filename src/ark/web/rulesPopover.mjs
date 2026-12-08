@@ -1,10 +1,22 @@
 // Hjälpare för cellfärg, snabbskrivna regler, rad/kolumn-omfattning och återanvändbara regelmallar i Concept | Ark.
-// Håller reglagekomplexitet borta från toppbaren tills användaren öppnar 🎨.
+// Håller reglagekomplexitet borta från toppbaren tills användaren öppnar färg- & regelväljaren.
 
 import {FORMAT_RULE_OPS, SEMANTIC_RULE_TONES, describeFormatRule, normalizeFormatRule, parseSimpleRules, resolveRuleToneColors} from '../formatRules.mjs';
 import {colIndexToLabel} from '../formula.mjs';
 import {describeRuleTemplate} from '../ruleTemplates.mjs';
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml, getThemePalette} from '../../suite/tokens.mjs';
+
+function formatForeignScopeLabel(scopeVal, sheet) {
+ if (scopeVal.startsWith('col:')) {
+  const c = Number(scopeVal.slice(4));
+  const lbl = colIndexToLabel(c);
+  const title = sheet?.columns?.[String(c)]?.title;
+  return title && title !== lbl ? `Kolumn ${lbl} (${title})` : `Kolumn ${lbl}`;
+ }
+ if (scopeVal.startsWith('row:')) return `Rad ${Number(scopeVal.slice(4)) + 1}`;
+ return `Område (${scopeVal})`;
+}
 
 export function renderColorAndRulesPopoverHtml({
  sheet,
@@ -13,6 +25,7 @@ export function renderColorAndRulesPopoverHtml({
  rangeRef,
  themeId,
  palette,
+ activeCellBg = '',
  draft = {},
  templates = [],
  quickRuleText = '',
@@ -22,15 +35,27 @@ export function renderColorAndRulesPopoverHtml({
  const colLbl = colIndexToLabel(activeCol);
  const colScope = `col:${activeCol}`;
  const rowScope = `row:${activeRow}`;
- const scopeVal = draft.scope || colScope;
- const opVal = draft.op || 'gt';
- const bgVal = draft.bg || 'semantic:ok';
- const val1 = draft.value ?? '';
- const val2 = draft.value2 ?? '';
- const boldChecked = Boolean(draft.bold);
+ const d =
+  /** @type {{ editingId?: string | null, scope?: string, op?: string, bg?: string, value?: string | number, value2?: string | number, bold?: boolean, metric?: string }} */ (
+   draft || {}
+  );
+ const scopeVal = d.scope || colScope;
+ const opVal = d.op || 'gt';
+ const bgVal = d.bg || 'semantic:ok';
+ const val1 = d.value ?? '';
+ const val2 = d.value2 ?? '';
+ const boldChecked = Boolean(d.bold);
  const opObj = FORMAT_RULE_OPS.find(o => o.id === opVal) || FORMAT_RULE_OPS[0];
  const rules = Array.isArray(sheet.formatRules) ? sheet.formatRules : [];
+ const editingId = d.editingId && rules.some(r => r?.id === d.editingId) ? d.editingId : null;
+ const isEditing = Boolean(editingId);
  const themePalette = palette || getThemePalette(themeId);
+ const builtinScopes = new Set([colScope, rowScope, 'all', ...(rangeRef.includes(':') ? [rangeRef] : [])]);
+ const previewTone = resolveRuleToneColors(bgVal, themeId);
+ const previewDesc = describeFormatRule(
+  {scope: scopeVal, ...(d.metric ? {metric: d.metric} : {}), op: opVal, value: val1, value2: val2, bg: bgVal, bold: boldChecked, enabled: true},
+  sheet
+ );
 
  const parsedQuick = quickRuleText.trim()
   ? parseSimpleRules(quickRuleText, {
@@ -42,7 +67,7 @@ export function renderColorAndRulesPopoverHtml({
  const quickHint = quickRuleError
   ? `<div class="a-rule-quick-err">${escHtml(quickRuleError)}</div>`
   : parsedQuick?.ok
-    ? `<div class="a-rule-quick-ok">✓ ${escHtml(parsedQuick.rules.map(r => describeFormatRule(r, sheet)).join(' · '))}</div>`
+    ? `<div class="a-rule-quick-ok">${escHtml(parsedQuick.rules.map(r => describeFormatRule(r, sheet)).join(' · '))}</div>`
     : parsedQuick && !parsedQuick.ok
       ? `<div class="a-rule-quick-err">${escHtml(parsedQuick.error || '')}</div>`
       : '';
@@ -85,13 +110,18 @@ export function renderColorAndRulesPopoverHtml({
 
  const rulesListHtml = rules.length
   ? `<div class="a-rule-list">${rules
-     .map(
-      r => `<div class="a-rule-item">
+     .map(r => {
+      const rTone = resolveRuleToneColors(r.bg || 'semantic:ok', themeId);
+      const rDesc = describeFormatRule(r, sheet);
+      const activeEditCls = r.id === editingId ? ' is-editing' : '';
+      return `<div class="a-rule-item${activeEditCls}">
        <input type="checkbox" class="a-chk" data-rule-toggle="${escHtml(r.id)}" ${r.enabled !== false ? 'checked' : ''} title="Aktivera/pausa regel">
-       <span class="a-rule-item-lbl" title="${escHtml(describeFormatRule(r, sheet))}">${escHtml(describeFormatRule(r, sheet))}</span>
+       <span class="a-rule-dot" style="background:${escHtml(rTone?.bgHex || '#10b981')}"></span>
+       <span class="a-rule-item-lbl" title="${escHtml(rDesc)}">${escHtml(rDesc)}</span>
+       <button type="button" class="a-rule-edit-btn" data-rule-edit="${escHtml(r.id)}" title="Redigera regel" aria-label="Redigera regel">${iconSvg('edit', {size: 12})}</button>
        <button type="button" class="a-btn" style="height:20px;padding:0 5px" data-rule-del="${escHtml(r.id)}" title="Ta bort regel">×</button>
-      </div>`
-     )
+      </div>`;
+     })
      .join('')}</div>`
   : '<div style="font-size:11px;color:var(--muted)">Inga aktiva färgregler på detta blad än.</div>';
 
@@ -103,19 +133,26 @@ export function renderColorAndRulesPopoverHtml({
    </div>
    <div class="a-color-swatches">
     ${themePalette
-     .map(
-      (c, idx) =>
-       `<button type="button" class="suite-swatch" data-cell-tone="tone:${idx}" style="background:${escHtml(c.hex)}" title="${escHtml(c.label)}"></button>`
-     )
+     .map((c, idx) => {
+      const spec = `tone:${idx}`;
+      const sel = activeCellBg === spec;
+      return `<button type="button" class="suite-swatch${sel ? ' is-selected' : ''}" data-cell-tone="${escHtml(spec)}" aria-pressed="${sel ? 'true' : 'false'}" style="background:${escHtml(c.hex)}" title="${escHtml(c.label)}"></button>`;
+     })
      .join('')}
    </div>
   </div>
 
   <div class="a-rule-builder">
    <div class="a-color-sec-head">
-    <span>Regelbaserad färg &amp; Snabbregel</span>
+    <span>Villkorsstyrd färg</span>
     <span style="font-size:10px;opacity:.8">${rules.length} ${rules.length === 1 ? 'regel' : 'regler'}</span>
    </div>
+   <p class="a-rule-help">Färgar automatiskt celler i valt område när villkoret uppfylls.</p>
+   ${
+    isEditing
+     ? `<div class="a-rule-editing-bar"><span>Redigerar befintlig regel</span><button type="button" class="a-btn" data-rule-cancel-edit="1" style="height:20px;padding:0 6px;font-size:10.5px">Avbryt</button></div>`
+     : ''
+   }
    <div class="a-rule-quick-row">
     <input type="text" class="a-gs-input" data-rule-quick-input value="${escHtml(quickRuleText)}" placeholder="> 0 grön; < 0 röd fet · P10 < 0 röd · rad ${activeRow + 1} blå fet" aria-label="Snabbregel" style="flex:1;min-width:120px">
     <button type="button" class="a-btn primary" data-rule-quick-add style="height:24px;padding:0 8px;font-size:11px">Kör</button>
@@ -129,6 +166,7 @@ export function renderColorAndRulesPopoverHtml({
    </div>
    <div class="a-rule-row">
     <select class="a-select" data-rule-scope aria-label="Omfattning" style="flex:1;min-width:110px">
+     ${!builtinScopes.has(scopeVal) ? `<option value="${escHtml(scopeVal)}" selected>${escHtml(formatForeignScopeLabel(scopeVal, sheet))}</option>` : ''}
      <option value="${escHtml(colScope)}"${scopeVal === colScope ? ' selected' : ''}>Kolumn ${escHtml(colLbl)}</option>
      <option value="${escHtml(rowScope)}"${scopeVal === rowScope ? ' selected' : ''}>Rad ${activeRow + 1}</option>
      ${rangeRef.includes(':') ? `<option value="${escHtml(rangeRef)}"${scopeVal === rangeRef ? ' selected' : ''}>Urval (${escHtml(rangeRef)})</option>` : ''}
@@ -156,7 +194,11 @@ export function renderColorAndRulesPopoverHtml({
      <input type="checkbox" class="a-chk" data-rule-bold ${boldChecked ? 'checked' : ''}>
      <span>Fet</span>
     </label>
-    <button type="button" class="a-btn primary" data-rule-add style="height:24px;padding:0 9px;font-size:11px">+ Regel</button>
+    <button type="button" class="a-btn primary" data-rule-add style="height:24px;padding:0 9px;font-size:11px">${isEditing ? 'Spara regel' : '+ Regel'}</button>
+   </div>
+   <div class="a-rule-preview" style="border-color:color-mix(in srgb, ${escHtml(previewTone?.bgHex || '#10b981')} 45%, var(--border))">
+    <span class="a-rule-dot" style="background:${escHtml(previewTone?.bgHex || '#10b981')}"></span>
+    <span class="a-rule-preview-txt" style="font-weight:${boldChecked ? '700' : '500'}">${escHtml(previewDesc)}</span>
    </div>
    ${tplHtml}
    ${rulesListHtml}
@@ -170,6 +212,8 @@ export function wireColorAndRulesPopover({
  draft,
  onDraftChange,
  onAddRule,
+ onEditRule,
+ onCancelEditRule,
  onToggleRule,
  onDeleteRule,
  onApplyTone,
@@ -188,7 +232,25 @@ export function wireColorAndRulesPopover({
  });
 
  const scopeSel = popEl.querySelector('[data-rule-scope]');
- scopeSel?.addEventListener('change', () => onDraftChange?.({scope: scopeSel.value}, false));
+ scopeSel?.addEventListener('change', () => onDraftChange?.({scope: scopeSel.value}, true));
+
+ const previewTxtEl = popEl.querySelector('.a-rule-preview-txt');
+ const refreshPreviewText = () => {
+  if (!previewTxtEl) return;
+  previewTxtEl.textContent = describeFormatRule(
+   {
+    scope: scopeSel?.value || draft.scope,
+    ...(draft.metric ? {metric: draft.metric} : {}),
+    op: popEl.querySelector('[data-rule-op]')?.value || draft.op || 'gt',
+    value: popEl.querySelector('[data-rule-val]')?.value ?? draft.value ?? '',
+    value2: popEl.querySelector('[data-rule-val2]')?.value ?? draft.value2 ?? '',
+    bg: draft.bg || 'semantic:ok',
+    bold: Boolean(popEl.querySelector('[data-rule-bold]')?.checked),
+    enabled: true
+   },
+   sheet
+  );
+ };
 
  const quickInp = popEl.querySelector('[data-rule-quick-input]');
  quickInp?.addEventListener('input', () => onQuickRuleChange?.(quickInp.value));
@@ -252,11 +314,17 @@ export function wireColorAndRulesPopover({
  opSel?.addEventListener('change', () => onDraftChange?.({op: opSel.value}, true));
 
  const val1Inp = popEl.querySelector('[data-rule-val]');
- val1Inp?.addEventListener('input', () => onDraftChange?.({value: val1Inp.value}, false));
+ val1Inp?.addEventListener('input', () => {
+  onDraftChange?.({value: val1Inp.value}, false);
+  refreshPreviewText();
+ });
  val1Inp?.addEventListener('keydown', e => e.stopPropagation());
 
  const val2Inp = popEl.querySelector('[data-rule-val2]');
- val2Inp?.addEventListener('input', () => onDraftChange?.({value2: val2Inp.value}, false));
+ val2Inp?.addEventListener('input', () => {
+  onDraftChange?.({value2: val2Inp.value}, false);
+  refreshPreviewText();
+ });
  val2Inp?.addEventListener('keydown', e => e.stopPropagation());
 
  popEl.querySelectorAll('[data-rule-bg]').forEach(btn => {
@@ -264,7 +332,7 @@ export function wireColorAndRulesPopover({
  });
 
  const boldChk = popEl.querySelector('[data-rule-bold]');
- boldChk?.addEventListener('change', () => onDraftChange?.({bold: boldChk.checked}, false));
+ boldChk?.addEventListener('change', () => onDraftChange?.({bold: boldChk.checked}, true));
 
  popEl.querySelector('[data-rule-add]')?.addEventListener('click', () => {
   const opMeta = FORMAT_RULE_OPS.find(o => o.id === (opSel?.value || draft.op || 'gt'));
@@ -275,6 +343,8 @@ export function wireColorAndRulesPopover({
    return;
   }
   const rule = normalizeFormatRule({
+   ...(draft.editingId ? {id: draft.editingId} : {}),
+   ...(draft.metric ? {metric: draft.metric} : {}),
    scope: scopeSel?.value || draft.scope,
    op: opSel?.value || draft.op || 'gt',
    value: v1,
@@ -284,6 +354,8 @@ export function wireColorAndRulesPopover({
   });
   onAddRule?.(rule);
  });
+
+ popEl.querySelector('[data-rule-cancel-edit]')?.addEventListener('click', () => onCancelEditRule?.());
 
  popEl.querySelectorAll('[data-rule-tpl-apply]').forEach(btn => {
   btn.addEventListener('click', () => onApplyTemplate?.(btn.dataset.ruleTplApply, scopeSel?.value || draft.scope));
@@ -305,6 +377,10 @@ export function wireColorAndRulesPopover({
 
  popEl.querySelectorAll('[data-rule-toggle]').forEach(chk => {
   chk.addEventListener('change', () => onToggleRule?.(chk.dataset.ruleToggle, chk.checked));
+ });
+
+ popEl.querySelectorAll('[data-rule-edit]').forEach(btn => {
+  btn.addEventListener('click', () => onEditRule?.(btn.dataset.ruleEdit));
  });
 
  popEl.querySelectorAll('[data-rule-del]').forEach(btn => {

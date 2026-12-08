@@ -4,6 +4,9 @@
 import {createPrng, deriveCellSeed} from '../suite/datasets.mjs';
 import {escHtml} from '../suite/tokens.mjs';
 import {cellKey, colIndexToLabel, evaluateWorkbook, extractFormulaRefTokens, parseCellKey, parseColumnRangeRef, parseRangeRef} from './formula.mjs';
+import {collectGroupEstimateProbInputs} from './groupEstimate.mjs';
+import {collectWorkflowWidgetProbInputs} from './smartObjectWidgets.mjs';
+import {isPulseDistributionFormula} from './suiteFormulas.mjs';
 import {
  PROB_QUICK_TEMPLATES,
  describeProbSpec,
@@ -31,7 +34,7 @@ const STOCHASTIC_FORMULA_RE =
 
 function isStochasticFormulaRaw(rawStr) {
  if (!rawStr.startsWith('=') || isPureStatSummaryFormula(rawStr)) return false;
- return STOCHASTIC_FORMULA_RE.test(rawStr.slice(1));
+ return STOCHASTIC_FORMULA_RE.test(rawStr.slice(1)) || isPulseDistributionFormula(rawStr);
 }
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -105,6 +108,8 @@ export function findProbabilisticInputs(doc) {
    });
   }
  }
+ inputs.push(...collectGroupEstimateProbInputs(doc));
+ inputs.push(...collectWorkflowWidgetProbInputs(doc));
  return inputs;
 }
 
@@ -146,7 +151,8 @@ export function findDependentFormulaFullIds(doc, inputFullIds) {
  const registerBox = (targetSid, c1, c2, r1, r2, selfFull) => {
   const targetSheet = sheets[targetSid];
   if (!targetSheet?.cells) return;
-  for (const ck of Object.keys(targetSheet.cells)) {
+  const keys = new Set([...Object.keys(targetSheet.cells), ...Object.keys(targetSheet.groupEstimates || {})]);
+  for (const ck of keys) {
    const p = parseCellKey(ck);
    if (!p) continue;
    if (p.col >= c1 && p.col <= c2 && p.row >= r1 && p.row <= r2) {
@@ -212,7 +218,8 @@ export function findDependentFormulaFullIds(doc, inputFullIds) {
  // Koppla kolumnreferenser mot kända celler i kolumnen
  if (colSubscribers.size > 0) {
   for (const sid of sheetOrder) {
-   for (const ck of Object.keys(sheets[sid]?.cells || {})) {
+   const colKeys = new Set([...Object.keys(sheets[sid]?.cells || {}), ...Object.keys(sheets[sid]?.groupEstimates || {})]);
+   for (const ck of colKeys) {
     const p = parseCellKey(ck);
     if (!p) continue;
     const subs = colSubscribers.get(`${sid}!${p.col}`);
@@ -395,12 +402,9 @@ function summarizeDistribution({samples, kind, unit, spec, sheetId, key, fullId,
  };
 }
 
-/**
- * Kör deterministisk Monte Carlo-simulering över hela arbetsboken och beräkna P10/P50/P90, histogram och känslighet.
- * @param {any} doc
- * @param {{ iterations?: number, seed?: string | null }} [opts]
- */
-export function runWorkbookMonteCarlo(doc, {iterations = 400, seed = null} = {}) {
+/** Kör deterministisk Monte Carlo-simulering över hela arbetsboken och beräkna P10/P50/P90, histogram och känslighet. */
+export function runWorkbookMonteCarlo(doc, opts = {}) {
+ const {iterations = 400, seed = null} = opts;
  const inputs = findProbabilisticInputs(doc);
  /** @type {Map<string, any>} */
  const byFullId = new Map();
@@ -455,6 +459,7 @@ export function runWorkbookMonteCarlo(doc, {iterations = 400, seed = null} = {})
 
   if (evalTargetFullIds.size > 0) {
    const res = evaluateWorkbook(doc, {
+    ...opts,
     cellValueOverrides: overrides,
     onlyFullIds: evalTargetFullIds,
     getTrialRng: fullId => inputRngByFullId.get(fullId) || null,
@@ -539,23 +544,14 @@ export function runWorkbookMonteCarlo(doc, {iterations = 400, seed = null} = {})
  return {hasProbabilistic: true, iterations: count, inputs, bySheet, byFullId};
 }
 
-/**
- * Utvärdera arbetsboken tillsammans med Monte Carlo-simulering så P10/P50/P90/CHANS-formler alltid har aktuella fördelningar.
- * @param {any} doc
- * @param {Record<string, any>} [opts]
- */
+/** Utvärdera arbetsboken tillsammans med Monte Carlo-simulering så P10/P50/P90/CHANS-formler alltid har aktuella fördelningar. */
 export function evaluateWorkbookWithMonteCarlo(doc, opts = {}) {
  const mc = runWorkbookMonteCarlo(doc, opts);
  const wb = evaluateWorkbook(doc, {...opts, mcByFullId: mc.byFullId});
  return {sheets: wb.sheets, mc};
 }
 
-/**
- * Rendera kompakt inline mini-histogram-SVG med medianmarkör för tabellceller.
- * @param {any} dist
- * @param {{ width?: number, height?: number }} [opts]
- * @returns {string}
- */
+/** Rendera kompakt inline mini-histogram-SVG med medianmarkör för tabellceller. */
 export function renderMiniDistributionSvg(dist, {width = 36, height = 14} = {}) {
  const bins = Array.isArray(dist?.bins) ? dist.bins : [];
  if (!bins.length) return '';

@@ -1,0 +1,480 @@
+export declare const DECK_TEMPLATES: {
+    blank: {
+        id: string;
+        name: string;
+        slides: {
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+        }[];
+    };
+    kickoff: {
+        id: string;
+        name: string;
+        slides: ({
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            quoteAuthor?: undefined;
+        } | {
+            subtitle?: undefined;
+            layout: string;
+            title: string;
+            body: string;
+            accent: string;
+            revealMode: string;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            quoteAuthor?: undefined;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            layout: string;
+            title: string;
+            leftTitle: string;
+            leftBody: string;
+            rightTitle: string;
+            rightBody: string;
+            accent: string;
+            body?: undefined;
+            quoteAuthor?: undefined;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            layout: string;
+            title: string;
+            body: string;
+            quoteAuthor: string;
+            accent: string;
+        })[];
+    };
+    retro_summary: {
+        id: string;
+        name: string;
+        slides: ({
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            body?: undefined;
+            layout: string;
+            title: string;
+            leftTitle: string;
+            leftBody: string;
+            rightTitle: string;
+            rightBody: string;
+            accent: string;
+        } | {
+            subtitle?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            layout: string;
+            title: string;
+            body: string;
+            accent: string;
+            revealMode: string;
+        })[];
+    };
+    pitch: {
+        id: string;
+        name: string;
+        slides: ({
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            quoteAuthor?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+        } | {
+            subtitle?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            quoteAuthor?: undefined;
+            layout: string;
+            title: string;
+            body: string;
+            accent: string;
+            revealMode: string;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            body?: undefined;
+            quoteAuthor?: undefined;
+            layout: string;
+            title: string;
+            leftTitle: string;
+            leftBody: string;
+            rightTitle: string;
+            rightBody: string;
+            accent: string;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            layout: string;
+            title: string;
+            body: string;
+            quoteAuthor: string;
+            accent: string;
+        })[];
+    };
+    monthly_meeting: {
+        id: string;
+        name: string;
+        slides: ({
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+            notes: string;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            dataBinding?: undefined;
+            ownerName?: undefined;
+            estimatedMinutes?: undefined;
+            qaConfig?: undefined;
+        } | {
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            notes?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+            showTocProgress: boolean;
+            revealMode: string;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            dataBinding?: undefined;
+            ownerName?: undefined;
+            estimatedMinutes?: undefined;
+            qaConfig?: undefined;
+        } | {
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            ownerName: string;
+            estimatedMinutes: number;
+            accent: string;
+            kpis: {
+                value: string;
+                label: string;
+                delta: string;
+                source: string;
+            }[];
+            body: string;
+            revealMode: string;
+            sectionGroup?: undefined;
+            dataBinding?: undefined;
+            qaConfig?: undefined;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            layout: string;
+            title: string;
+            sectionGroup: string;
+            ownerName: string;
+            estimatedMinutes: number;
+            accent: string;
+            body: string;
+            dataBinding?: undefined;
+            qaConfig?: undefined;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            layout: string;
+            title: string;
+            ownerName: string;
+            estimatedMinutes: number;
+            accent: string;
+            body: string;
+            dataBinding?: undefined;
+            qaConfig?: undefined;
+        } | {
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            ownerName: string;
+            estimatedMinutes: number;
+            accent: string;
+            dataBinding: {
+                source: string;
+                horizonDays: number;
+                includeOutlook: boolean;
+                includeRoutines: boolean;
+                viewStyle: string;
+                selectedUids: never[];
+                customOverrides: {};
+                manualItems: never[];
+                routineFooter: string;
+                promptFooter: string;
+                lastSyncedAt: string;
+                cachedItems: never[];
+            };
+            revealMode: string;
+            qaConfig?: undefined;
+        } | {
+            subtitle?: undefined;
+            revealMode?: undefined;
+            body?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            dataBinding?: undefined;
+            layout: string;
+            title: string;
+            leftTitle: string;
+            leftBody: string;
+            rightTitle: string;
+            rightBody: string;
+            ownerName: string;
+            estimatedMinutes: number;
+            accent: string;
+            qaConfig?: undefined;
+        } | {
+            revealMode?: undefined;
+            leftTitle?: undefined;
+            leftBody?: undefined;
+            rightTitle?: undefined;
+            rightBody?: undefined;
+            body?: undefined;
+            notes?: undefined;
+            showTocProgress?: undefined;
+            kpis?: undefined;
+            sectionGroup?: undefined;
+            dataBinding?: undefined;
+            ownerName?: undefined;
+            estimatedMinutes?: undefined;
+            layout: string;
+            title: string;
+            subtitle: string;
+            accent: string;
+            qaConfig: {
+                subprompt: string;
+                showQr: boolean;
+                qaSource: string;
+                pulseRoomId: string;
+            };
+        })[];
+    };
+};
+export declare function createDeckState({ id, title, template, createdAt, organizationName, officeName, meetingDate, periodStart }?: {
+    createdAt?: number | undefined;
+    id?: string | undefined;
+    meetingDate?: string | undefined;
+    officeName?: string | undefined;
+    organizationName?: string | undefined;
+    periodStart?: string | undefined;
+    template?: string | undefined;
+    title?: string | undefined;
+}): {
+    schemaVersion: number;
+    kind: string;
+    id: string;
+    title: string;
+    createdAt: number;
+    seq: number;
+    theme: string;
+    surface: string;
+    followOnly: boolean;
+    context: {
+        organizationName: string;
+        officeName: string;
+        meetingDate: any;
+        meetingTime: string;
+        periodStart: any;
+        periodEnd: any;
+        seriesId: string | null;
+        eventId: string | null;
+        frozenAt: any;
+        frozenValues: {
+            nowIso: any;
+            organizationName: string;
+            officeName: string;
+            meetingDate: any;
+            meetingTime: string;
+            periodStart: any;
+            periodEnd: any;
+        } | null;
+    };
+    permissions: {
+        editMode: string;
+        navMode: string;
+        allowQa: boolean;
+        allowReactions: boolean;
+    };
+    master: {
+        header: string;
+        headerRight: string;
+        footer: string;
+        footerCenter: string;
+        footerRight: string;
+        leftZone: string;
+        rightZone: string;
+        showDeckTitleInFooter: boolean;
+        stamp: {
+            text: string;
+            style: any;
+            position: any;
+            offsetX: number;
+            offsetY: number;
+            rotation: number;
+        };
+        slideNumber: {
+            mode: any;
+            position: any;
+            orientation: any;
+            rotation: number;
+            offsetX: number;
+            offsetY: number;
+        };
+        zones: {
+            header: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            headerRight: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            footer: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            footerCenter: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            footerRight: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            leftZone: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            rightZone: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            content: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+        };
+        font: any;
+        stageSize: {
+            w: number;
+            h: number;
+        };
+    };
+    activeSlideId: any;
+    slides: any;
+    qa: never[];
+    reactions: never[];
+    timer: null;
+    watermark: null;
+    liveWidgets: {};
+    dataSources: never[];
+    accessScope: string;
+};

@@ -1,6 +1,7 @@
 // Scenarier, interaktiva reglage och förslagsgrenar ("sandlåda") med semantisk diff för Concept | Ark.
 // Utbruten UI-modul utan direkt DOM-injektion.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 import {computeProposalSemanticDiff} from '../assertions.mjs';
 import {applyArkOp} from '../model.mjs';
@@ -31,15 +32,15 @@ function renderProposalCardHtml(doc, prop, {previewProposalId = null, canEdit = 
   }
   ${
    broken.length
-    ? `<div class="a-prop-warn">⚠ ${broken.length} ${broken.length === 1 ? 'bruten kontroll' : 'brutna kontroller'}: ${escHtml(broken.map(b => `${b.key} (${b.message})`).join(', '))}</div>`
+    ? `<div class="a-prop-warn">${iconSvg('alert', {size: 12})} ${broken.length} ${broken.length === 1 ? 'bruten kontroll' : 'brutna kontroller'}: ${escHtml(broken.map(b => `${b.key} (${b.message})`).join(', '))}</div>`
     : ''
   }
   <div class="a-prop-acts">
-   <button type="button" class="a-fx-chip${isPreview ? ' on' : ''}" data-prop-preview="${escHtml(prop.id)}">${isPreview ? '👁 Förhandsvisas' : '👁 Förhandsgranska'}</button>
+   <button type="button" class="a-fx-chip${isPreview ? ' on' : ''}" data-prop-preview="${escHtml(prop.id)}">${iconSvg('eye', {size: 12})}<span>${isPreview ? 'Förhandsvisas' : 'Förhandsgranska'}</span></button>
    ${
     canEdit
-     ? `<button type="button" class="a-btn primary" style="height:22px;padding:0 7px;font-size:10.5px" data-prop-accept="${escHtml(prop.id)}">✓ Verkställ</button>
-        <button type="button" class="a-btn" style="height:22px;padding:0 6px;font-size:10.5px" data-prop-discard="${escHtml(prop.id)}" title="Kasta förslag">✕ Kasta</button>`
+     ? `<button type="button" class="a-btn primary" style="height:22px;padding:0 7px;font-size:10.5px" data-prop-accept="${escHtml(prop.id)}">${iconSvg('check', {size: 11})}<span>Verkställ</span></button>
+        <button type="button" class="a-btn" style="height:22px;padding:0 6px;font-size:10.5px" data-prop-discard="${escHtml(prop.id)}" title="Kasta förslag">× Kasta</button>`
      : ''
    }
   </div>
@@ -68,8 +69,8 @@ export function renderScenarioPopoverHtml({
 
  return `<div class="a-scenario-pop" role="dialog" aria-label="Scenarier & kalkylreglage">
   <div class="a-sc-head">
-   <strong>◈ Scenarier &amp; grenar</strong>
-   <button type="button" class="a-btn" data-sc-close aria-label="Stäng">✕</button>
+   <strong>${iconSvg('layers', {size: 13})} Scenarier &amp; grenar</strong>
+   <button type="button" class="a-btn" data-sc-close aria-label="Stäng">×</button>
   </div>
   <div class="a-sc-list">
    ${
@@ -86,7 +87,7 @@ export function renderScenarioPopoverHtml({
           </button>
           ${
            canEdit
-            ? `<button type="button" class="a-btn" data-sc-vis="${escHtml(s.id)}" title="${isPub ? 'Publik (synlig via QR)' : 'Intern (endast org)'}">${isPub ? '🌐' : '🔒'}</button>
+            ? `<button type="button" class="a-btn" data-sc-vis="${escHtml(s.id)}" title="${isPub ? 'Publik (synlig via QR)' : 'Intern (endast org)'}">${iconSvg(isPub ? 'globe' : 'lock', {size: 12})}</button>
                <button type="button" class="a-btn" data-sc-del="${escHtml(s.id)}" title="Ta bort scenario">×</button>`
             : ''
           }
@@ -159,10 +160,10 @@ export function renderWidgetCardHtml(w, evalPayload, {canEdit = false, embedMode
  const adminCtrls =
   !embedMode && canEdit
    ? `<span style="display:inline-flex;gap:3px">
-      <button type="button" class="a-btn" style="height:20px;padding:0 5px;font-size:10.5px" data-w-vis="${escHtml(w.id)}" title="${isPub ? 'Publik (synlig för QR-gäst)' : 'Intern (visibility: org)'}">${isPub ? '🌐' : '🔒'}</button>
+      <button type="button" class="a-btn" style="height:20px;padding:0 5px;font-size:10.5px" data-w-vis="${escHtml(w.id)}" title="${isPub ? 'Publik (synlig för QR-gäst)' : 'Intern (visibility: org)'}">${iconSvg(isPub ? 'globe' : 'lock', {size: 11})}</button>
       <button type="button" class="a-btn" style="height:20px;padding:0 5px;font-size:11px" data-w-del="${escHtml(w.id)}" title="Ta bort verktyg">×</button>
      </span>`
-   : `<span title="${isPub ? 'Publik' : 'Intern'}">${isPub ? '🌐' : '🔒'}</span>`;
+   : `<span title="${isPub ? 'Publik' : 'Intern'}">${iconSvg(isPub ? 'globe' : 'lock', {size: 11})}</span>`;
 
  if (w.kind === 'scenario-switch') {
   return `<div class="a-wcard" data-widget-id="${escHtml(w.id)}">
@@ -202,7 +203,7 @@ export function renderWidgetCardHtml(w, evalPayload, {canEdit = false, embedMode
  }
 
  return `<div class="a-wcard" data-widget-id="${escHtml(w.id)}">
-  <div class="a-wcard-top"><span>★ ${escHtml(w.title)}</span>${adminCtrls}</div>
+  <div class="a-wcard-top"><span>${iconSvg('star', {size: 12})} ${escHtml(w.title)}</span>${adminCtrls}</div>
   <div class="a-wcard-val"><span>${escHtml(String(w.currentDisplay || '—'))}</span>${diffHtml}</div>
  </div>`;
 }

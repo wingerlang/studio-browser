@@ -27,18 +27,52 @@ export function getHeldArrowMoveDir(host) {
  return dx !== 0 || dy !== 0 ? {dx, dy} : null;
 }
 
+const isAltKey = e => e?.key === 'Alt' || e?.key === 'AltGraph';
+
+function canTriggerArkAlt(host, e) {
+ if (!host.doc || isEventInsideSuiteModal(e)) return false;
+ const composed = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+ if (composed.includes(host) || host.root?.contains?.(host.root.activeElement)) return true;
+ const docActive = globalThis.document?.activeElement;
+ if (!docActive || docActive === document.body || docActive === document.documentElement || docActive === host) {
+  return Boolean(host.isConnected);
+ }
+ return false;
+}
+
 /** Hanterar keyup på host/document för piltangenter och Alt-Röntgen. */
 export function handleHostKeyUp(host, e) {
  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
   host._heldArrowKeys.delete(e.key);
  }
- if (e.key === 'Alt' && host.xrayAltHeld) {
+ if (isAltKey(e)) {
+  const wasCleanTap = Boolean(host._altTapClean);
+  host._altTapClean = false;
+  const composed = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+  const inside = composed.includes(host) || host.root?.contains?.(host.root.activeElement);
+  if (inside || host.xrayAltHeld || wasCleanTap) e.preventDefault();
+  const hadHold = Boolean(host.xrayAltHeld);
   host.xrayAltHeld = false;
-  host.renderXrayOverlay();
+  if (wasCleanTap && typeof host.toggleXray === 'function') {
+   host.toggleXray();
+  } else if (hadHold) {
+   host.syncTableSelectionUi?.();
+   host.syncCalcAutoRevealDom?.();
+   host.renderXrayOverlay();
+  }
+  if ((hadHold || wasCleanTap) && !host.isEditingFocusedElement?.() && host.shell && !host.hasOpenPopover?.() && !host.modalKind) {
+   host.shell.focus?.({preventScroll: true});
+  }
  }
 }
 
 function handleEscapeKey(host, e) {
+ if (host._scrubState) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.cancelCellScrub?.();
+  return true;
+ }
  if (host.isTimeTraveling()) {
   e.preventDefault();
   e.stopPropagation();
@@ -57,6 +91,19 @@ function handleEscapeKey(host, e) {
   e.stopPropagation();
   host.quickCalcPop = null;
   host.render();
+  return true;
+ }
+ if (host.mergeNeighborPick) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.mergeNeighborPick = null;
+  host.render();
+  return true;
+ }
+ if (host.timelineOpen) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.closeTimelinePopup?.();
   return true;
  }
  if (host.modalKind) {
@@ -120,6 +167,23 @@ function handleEscapeKey(host, e) {
   host.cancelInlineEdit();
   return true;
  }
+ if (
+  !host.root?.querySelector?.('.suite-ref-popover') &&
+  !(host._arrowPick && host._arrowPick.inputEl === host.root?.activeElement) &&
+  (host.root?.activeElement?.matches?.('.a-fx-input') || host._fxDirtyKey)
+ ) {
+  if (host.acState?.target === 'fx') {
+   host.acState = null;
+   host.renderAutocompletePopup(null);
+   e.preventDefault();
+   e.stopPropagation();
+   return true;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  host.cancelFxEdit?.();
+  return true;
+ }
  if (host._searchCtrl?.isOpen()) {
   e.preventDefault();
   e.stopPropagation();
@@ -144,22 +208,41 @@ function handleEscapeKey(host, e) {
   host.syncTableSelectionUi();
   return true;
  }
+ if (!host.selectionCleared) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.selectionCleared = true;
+  host.updateSelectionVisuals();
+  host.syncTableSelectionUi?.();
+  return true;
+ }
  return false;
 }
 
 /** Hanterar tangenttryckningar på värd- och dokumentnivå för Concept | Ark. */
 export function handleHostKeyDown(host, e) {
  if (!host.doc || isEventInsideSuiteModal(e)) return;
+ if (isAltKey(e)) {
+  if (!e.ctrlKey && !e.metaKey && !e.shiftKey && canTriggerArkAlt(host, e)) {
+   e.preventDefault();
+   if (!e.repeat) {
+    host._altTapClean = !host.isEditingFocusedElement?.();
+    if (!host.xrayAltHeld) {
+     host.xrayAltHeld = true;
+     host.syncTableSelectionUi?.();
+     host.syncCalcAutoRevealDom?.();
+     host.renderXrayOverlay();
+    }
+   }
+  }
+  return;
+ }
+ host._altTapClean = false;
  const composed = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
  const inside = composed.includes(host) || host.root.contains(host.root.activeElement) || isToolElementActiveForClipboard(host, e, {allowEditable: true});
  if (!inside) return;
 
  recordArrowKeyDown(host, e.key);
-
- if (e.key === 'Alt' && !host.xrayAltHeld) {
-  host.xrayAltHeld = true;
-  host.renderXrayOverlay();
- }
 
  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
   e.preventDefault();
@@ -218,6 +301,18 @@ export function handleHostKeyDown(host, e) {
   e.preventDefault();
   e.stopPropagation();
   host.toggleCalcRowFilter();
+  return;
+ }
+ if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'l' && !host.isEditingFocusedElement()) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.openCellLockPopover?.();
+  return;
+ }
+ if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't' && !host.isEditingFocusedElement()) {
+  e.preventDefault();
+  e.stopPropagation();
+  host.toggleTimelinePopup?.();
   return;
  }
  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === '`' || e.key === '§' || e.code === 'Backquote')) {
@@ -363,6 +458,16 @@ export function handleHostKeyDown(host, e) {
 
  if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
   e.preventDefault();
+  if (host.mergeNeighborPick?.sheetId === sheet.id) {
+   const dirMap = {ArrowRight: 'right', ArrowDown: 'down', ArrowLeft: 'left', ArrowUp: 'up'};
+   const dir = dirMap[e.key];
+   const hasDir = (host.mergeNeighborPick.neighbors || []).find(n => n.dir === dir);
+   if (hasDir) {
+    host.mergeNeighborPick = {...host.mergeNeighborPick, selectedDir: dir};
+    host.render();
+   }
+   return;
+  }
   const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
   const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
   const base = e.shiftKey ? host.selFocus : host.activeCell;
@@ -394,6 +499,21 @@ export function handleHostKeyDown(host, e) {
 
  if (e.key === 'Tab') {
   e.preventDefault();
+  if (
+   !e.shiftKey &&
+   !e.ctrlKey &&
+   !e.metaKey &&
+   !e.altKey &&
+   host._evictTabArmed &&
+   host.toastTimer &&
+   host.lastOverwritten?.items?.length &&
+   host.activeCell?.col === host.lastOverwritten.anchorCol &&
+   host.activeCell?.row === host.lastOverwritten.anchorRow
+  ) {
+   host.evictLastOverwritten({cycle: Boolean(host.lastEvictPlacement)});
+   return;
+  }
+  host._evictTabArmed = false;
   const dx = e.shiftKey ? -1 : 1;
   const nextStep = host.stepFromActiveCell(dx, 0);
   host.setSelection(nextStep.col, nextStep.row, false);
@@ -402,6 +522,20 @@ export function handleHostKeyDown(host, e) {
 
  if (e.key === 'Enter') {
   e.preventDefault();
+  if (host.mergeNeighborPick?.sheetId === sheet.id) {
+   const neighbors = host.mergeNeighborPick.neighbors || [];
+   const pick = neighbors.find(n => n.dir === host.mergeNeighborPick.selectedDir) || neighbors[0];
+   host.mergeNeighborPick = null;
+   if (pick) {
+    host.selAnchor = {col: pick.c1, row: pick.r1};
+    host.selFocus = {col: pick.c2, row: pick.r2};
+    host.activeCell = {col: pick.c1, row: pick.r1};
+    host.mergeSelectedCells?.();
+   } else {
+    host.render();
+   }
+   return;
+  }
   const heldDir = getHeldArrowMoveDir(host);
   if (heldDir) {
    if (!e.shiftKey) {

@@ -171,13 +171,13 @@ export declare function projectArkToBoard(arkDoc: Record<string, any>, boardDoc:
         sourceProjectionId: any;
         sourceOpId: any;
     } | {
-        type?: undefined;
-        patch?: undefined;
         id: any;
         noteId: any;
         targetId: any;
         sourceProjectionId: string;
         sourceOpId: string;
+        type?: undefined;
+        patch?: undefined;
     } | {
         type: string;
         id: string;
@@ -331,13 +331,13 @@ export declare function syncLiveProjectionStep({ direction, boardDoc, arkDoc, bi
         sourceProjectionId: any;
         sourceOpId: any;
     } | {
-        type?: undefined;
-        patch?: undefined;
         id: any;
         noteId: any;
         targetId: any;
         sourceProjectionId: string;
         sourceOpId: string;
+        type?: undefined;
+        patch?: undefined;
     } | {
         type: string;
         id: string;

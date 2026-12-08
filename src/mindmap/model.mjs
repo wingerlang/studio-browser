@@ -187,6 +187,11 @@ export const MINDMAP_OPS = {
     ...(Number.isFinite(Number(op.h)) ? {h: Math.max(36, Math.min(360, Math.round(Number(op.h))))} : {}),
     ...(dir ? {dir} : {}),
     ...(Number.isFinite(Number(op.fx)) && Number.isFinite(Number(op.fy)) ? {fx: Math.round(Number(op.fx)), fy: Math.round(Number(op.fy))} : {}),
+    ...(op.value !== undefined && op.value !== null && op.value !== '' && Number.isFinite(Number(op.value)) ? {value: Number(op.value)} : {}),
+    ...(op.security && typeof op.security === 'object' ? {security: structuredClone(op.security)} : {}),
+    ...(op.hidden ? {hidden: true} : {}),
+    ...(op.redacted ? {redacted: true} : {}),
+    ...(op.denyMode === 'invisible' || op.denyMode === 'redacted' ? {denyMode: op.denyMode} : {}),
     authorId: actor.id,
     authorName: actor.name,
     createdAt: at,
@@ -227,6 +232,12 @@ export const MINDMAP_OPS = {
   else delete updated.w;
   if (Number.isFinite(h)) updated.h = h;
   else delete updated.h;
+  if (op.value === null || op.value === '') delete updated.value;
+  else if (op.value !== undefined && Number.isFinite(Number(op.value))) updated.value = Number(op.value);
+  if (op.security !== undefined) {
+   if (op.security && typeof op.security === 'object') updated.security = structuredClone(op.security);
+   else delete updated.security;
+  }
   const nextNodes = {...state.nodes, [n.id]: updated};
   const touchedNodes = [n.id];
   if (op.recolorSubtree && isHex(op.color)) {
@@ -376,6 +387,44 @@ export const MINDMAP_OPS = {
   const res = applyLiveWidgetUpdate(prevWidgets, op, actor, at, {canEdit, allowGuestPoll, participants: []});
   if (!res.ok) return fail(res.error);
   return {ok: true, state: {...state, liveWidgets: res.state}, touched: {widgets: true}};
+ },
+
+ 'projection.bind'(state, op, actor, at) {
+  if (state.closedAt && actor?.role !== 'admin') return fail('Tankekartan är avslutad.');
+  if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte koppla live-projektion.');
+  const b = op.binding;
+  if (!b || typeof b !== 'object' || !b.id || !b.targetRoomId) return fail('Ogiltig projektionsbindning.');
+  const clean = {
+   id: clampText(String(b.id), 80),
+   sourceTool: 'mindmap',
+   sourceRoomId: clampText(String(b.sourceRoomId || state.id), 80),
+   ...(b.sourceSubId ? {sourceSubId: clampText(String(b.sourceSubId), 64)} : {}),
+   targetTool: clampText(String(b.targetTool || 'ark'), 32),
+   targetRoomId: clampText(String(b.targetRoomId), 80),
+   ...(b.targetSubId ? {targetSubId: clampText(String(b.targetSubId), 64)} : {}),
+   direction: b.direction === 'one-way' ? 'one-way' : 'two-way',
+   ...(b.entityMap && typeof b.entityMap === 'object' ? {entityMap: {...b.entityMap}} : {}),
+   ...(b.lastSourceOpId ? {lastSourceOpId: String(b.lastSourceOpId)} : {}),
+   ...(b.lastTargetOpId ? {lastTargetOpId: String(b.lastTargetOpId)} : {}),
+   ...(b.paused ? {paused: true} : {}),
+   createdAt: Number(b.createdAt) || at,
+   updatedAt: at
+  };
+  const existing = Array.isArray(state.projections) ? state.projections : [];
+  const idx = existing.findIndex(item => item?.id === clean.id);
+  const nextList = idx >= 0 ? existing.map((item, i) => (i === idx ? clean : item)) : [...existing, clean];
+  return {ok: true, state: {...state, projections: nextList}, touched: {all: true}};
+ },
+
+ 'projection.unbind'(state, op, actor) {
+  if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte koppla loss live-projektion.');
+  const existing = Array.isArray(state.projections) ? state.projections : [];
+  const nextList = existing.filter(item => item?.id !== op.id && item?.targetRoomId !== op.targetRoomId);
+  if (nextList.length === existing.length) return {ok: true, state, touched: {}};
+  const next = {...state};
+  if (nextList.length) next.projections = nextList;
+  else delete next.projections;
+  return {ok: true, state: next, touched: {all: true}};
  }
 };
 

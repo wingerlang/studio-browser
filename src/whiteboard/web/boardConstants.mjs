@@ -5,6 +5,8 @@ import {pickReadableInk, resolveColorTone, THEME_PALETTE_SIZE} from '../../suite
 
 export const STORE = globalThis.localStorage ?? {getItem: () => null, setItem: () => {}, removeItem: () => {}};
 export const SESSION = globalThis.sessionStorage ?? STORE;
+export const isEmbeddedBoardHost = el =>
+ Boolean(el?.hasAttribute?.('embed') || el?.hasAttribute?.('in-studio') || el?.dataset?.view === 'embedded' || el?.getAttribute?.('mode') === 'card');
 export const DARK_TEXT_COLORS = ['#18181b', '#1d4ed8', '#b91c1c', '#047857', '#b45309', '#6d28d9', '#475569', '#0f172a'];
 export const LIGHT_TEXT_COLORS = ['#18181b', '#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#c084fc', '#cbd5e1', '#f8fafc'];
 export const computeChecklistHeight = (itemCount, currentH = 220) => Math.max(Number(currentH) || 220, Math.min(920, 120 + Math.max(1, itemCount) * 34));

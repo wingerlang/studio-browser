@@ -2,10 +2,15 @@
 
 import {sanitizeCssColor} from '../core/sanitize.mjs';
 import {mergeCellMetaIntoOrigin, mergeCellSecurityIntoOrigin} from './cellSecurityShift.mjs';
+import {resolveEmptyCellCollision} from './collabGuard.mjs';
 import {cellKey, parseCellKey} from './formulaRanges.mjs';
 import {expandBoundsForMerges, mergesOverlap, normalizeMergeRange, resolveCellMergeRangeFromOp} from './merges.mjs';
 import {computeMergedCellRaw} from './mergeStrategies.mjs';
 import {canEditArk, normalizeLiveRef, safeStr} from './modelState.mjs';
+import {reconcileLockedTargets} from './reverseSolve.mjs';
+
+const VALID_CELL_FORMATS = new Set(['currency', 'percent', 'number', 'text']);
+const safeFormat = v => (typeof v === 'string' && VALID_CELL_FORMATS.has(v.trim()) ? v.trim() : '');
 
 function sheetHasRenewFormula(sheet) {
  for (const cell of Object.values(sheet?.cells || {})) {
@@ -33,14 +38,33 @@ function cleanCellRecord(cell) {
  if (cell.note) out.note = safeStr(cell.note);
  if (cell.kpi) out.kpi = true;
  if (cell.kpiLabel) out.kpiLabel = safeStr(cell.kpiLabel);
+ if (cell.format) {
+  const fmt = safeFormat(cell.format);
+  if (fmt) out.format = fmt;
+ }
  if (cell.updatedBy) out.updatedBy = safeStr(cell.updatedBy);
  if (cell.updatedById) out.updatedById = safeStr(cell.updatedById);
  if (cell.redacted) out.redacted = true;
  if (cell.labelHint) out.labelHint = safeStr(cell.labelHint);
+ if (cell.groupEstimate && typeof cell.groupEstimate === 'object') out.groupEstimate = structuredClone(cell.groupEstimate);
+ if (cell.multiverse && typeof cell.multiverse === 'object') out.multiverse = structuredClone(cell.multiverse);
  const liveRef = normalizeLiveRef(cell.liveRef);
  if (liveRef) out.liveRef = liveRef;
  const hasAttr = Boolean(
-  out.bg || out.bold || out.italic || out.underline || out.strike || out.align || out.note || out.kpi || out.kpiLabel || out.liveRef || out.redacted
+  out.bg ||
+   out.bold ||
+   out.italic ||
+   out.underline ||
+   out.strike ||
+   out.align ||
+   out.note ||
+   out.kpi ||
+   out.kpiLabel ||
+   out.format ||
+   out.liveRef ||
+   out.redacted ||
+   out.groupEstimate ||
+   out.multiverse
  );
  if (out.raw === '' && !hasAttr) return null;
  return out;
@@ -71,6 +95,10 @@ function applySingleCellChange(sheet, change, actor = null) {
 
  const prevRaw = safeStr(sheet.cells?.[canon]?.raw);
 
+ const existing = sheet.cells[canon] || {raw: ''};
+ if (existing.redacted && !change.allowRedactedOverride) return false;
+ if (existing.liveRef?.readOnly && !change.allowReadOnlySync) return false;
+
  if (change.clear) {
   if (prevRaw !== '' && !change.skipHistory) {
    recordCellHistory(sheet, canon, prevRaw, '', actor, change.at);
@@ -79,7 +107,6 @@ function applySingleCellChange(sheet, change, actor = null) {
   return true;
  }
 
- const existing = sheet.cells[canon] || {raw: ''};
  const nextCell = {...existing};
  if (change.raw !== undefined) {
   nextCell.raw = safeStr(change.raw);
@@ -126,6 +153,11 @@ function applySingleCellChange(sheet, change, actor = null) {
   if (change.kpiLabel) nextCell.kpiLabel = safeStr(change.kpiLabel);
   else delete nextCell.kpiLabel;
  }
+ if (change.format !== undefined) {
+  const fmt = safeFormat(change.format);
+  if (fmt) nextCell.format = fmt;
+  else delete nextCell.format;
+ }
  if (change.liveRef !== undefined) {
   const normalized = change.liveRef ? normalizeLiveRef(change.liveRef) : null;
   if (normalized) nextCell.liveRef = normalized;
@@ -142,26 +174,82 @@ function applySingleCellChange(sheet, change, actor = null) {
  return true;
 }
 
+function reconcileLocksAfterCellOp(next, doc, sheet, changedKeys, clearedKeys, actor) {
+ if (!sheet?.lockedTargets || typeof sheet.lockedTargets !== 'object' || Object.keys(sheet.lockedTargets).length === 0) {
+  return next;
+ }
+ const nextLocks = {...sheet.lockedTargets};
+ for (const [k, lock] of Object.entries(nextLocks)) {
+  const tKey = parseCellKey(lock?.targetKey || k)?.key;
+  const bKey = parseCellKey(lock?.byKey)?.key;
+  if (!tKey || !bKey || clearedKeys.has(tKey) || clearedKeys.has(bKey)) {
+   delete nextLocks[k];
+   continue;
+  }
+  const tRaw = safeStr(sheet.cells?.[tKey]?.raw).trim();
+  if (!tRaw.startsWith('=')) delete nextLocks[k];
+ }
+ if (Object.keys(nextLocks).length === 0) delete sheet.lockedTargets;
+ else sheet.lockedTargets = nextLocks;
+
+ if (!sheet.lockedTargets) return next;
+ const res = reconcileLockedTargets(next, sheet.id, {changedKeys, actor});
+ if (!res.ok) return doc;
+ return res.doc;
+}
+
 export function applyCellOp(next, doc, op, actor) {
  switch (op.type) {
   case 'cell:set': {
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
    if (!sheet) return doc;
-   if (!applySingleCellChange(sheet, op, actor)) return doc;
-   if (sheetHasRenewFormula(sheet)) sheet.evalNonce = (Number(sheet.evalNonce) || 0) + 1;
-   return next;
+   const collision = resolveEmptyCellCollision(sheet, op, actor);
+   const effectiveOp = collision.shifted ? {...op, key: collision.targetKey} : op;
+   if (collision.shifted) {
+    sheet.rowCount = Math.max(sheet.rowCount || 25, Math.min(500, collision.emptyRow + 1));
+   }
+   if (!applySingleCellChange(sheet, effectiveOp, actor)) return doc;
+   const canon = parseCellKey(effectiveOp.key)?.key;
+   if (collision.shifted && canon) {
+    sheet.lastAutoShift = {
+     actorId: safeStr(actor?.id),
+     fromKey: parseCellKey(op.key)?.key || safeStr(op.key),
+     toKey: canon,
+     at: Date.now()
+    };
+   }
+   const cleared = new Set();
+   if (canon && (effectiveOp.clear || effectiveOp.raw === '')) cleared.add(canon);
+   const reconciled = reconcileLocksAfterCellOp(next, doc, sheet, canon ? [canon] : [], cleared, actor);
+   if (reconciled === doc) return doc;
+   const targetSheet = reconciled.sheets?.[sheet.id] || sheet;
+   if (sheetHasRenewFormula(targetSheet)) targetSheet.evalNonce = (Number(targetSheet.evalNonce) || 0) + 1;
+   return reconciled;
   }
   case 'cell:batch': {
    if (!canEditArk(next, actor)) return doc;
    const sheet = next.sheets?.[op.sheetId || next.activeSheetId];
    if (!sheet || !Array.isArray(op.changes) || op.changes.length === 0) return doc;
    let changed = false;
+   const changedKeys = [];
+   const cleared = new Set();
    for (const ch of op.changes) {
-    if (applySingleCellChange(sheet, ch, actor)) changed = true;
+    if (applySingleCellChange(sheet, ch, actor)) {
+     changed = true;
+     const canon = parseCellKey(ch?.key)?.key;
+     if (canon) {
+      changedKeys.push(canon);
+      if (ch.clear || ch.raw === '') cleared.add(canon);
+     }
+    }
    }
-   if (changed && sheetHasRenewFormula(sheet)) sheet.evalNonce = (Number(sheet.evalNonce) || 0) + 1;
-   return changed ? next : doc;
+   if (!changed) return doc;
+   const reconciled = reconcileLocksAfterCellOp(next, doc, sheet, changedKeys, cleared, actor);
+   if (reconciled === doc) return doc;
+   const targetSheet = reconciled.sheets?.[sheet.id] || sheet;
+   if (sheetHasRenewFormula(targetSheet)) targetSheet.evalNonce = (Number(targetSheet.evalNonce) || 0) + 1;
+   return reconciled;
   }
   case 'cell:merge': {
    if (!canEditArk(next, actor)) return doc;
@@ -263,7 +351,7 @@ export function applyCellOp(next, doc, op, actor) {
    const cur = safeStr(sheet.cells?.[parsed.key]?.raw).trim().toLowerCase();
    const isOn = cur === 'true' || cur === '1' || cur === 'sant' || cur === 'ja';
    applySingleCellChange(sheet, {key: parsed.key, raw: isOn ? 'false' : 'true'}, actor);
-   return next;
+   return reconcileLocksAfterCellOp(next, doc, sheet, [parsed.key], new Set(), actor);
   }
   default:
    return undefined;

@@ -3,7 +3,17 @@
 // fästning och formel- vs värde-inklistring.
 
 import {normalizeBrandToolKey, toolShortName} from './brand.mjs';
-import {SUITE_MODAL_CLIP_SEL, trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {
+ SUITE_MODAL_CLIP_SEL,
+ getDeepActiveElement,
+ handleTopSuiteOverlayEscape,
+ hasOpenSuiteOverlay,
+ isTopSuiteOverlay,
+ pushSuiteOverlay,
+ removeSuiteOverlay,
+ trackOpenSuiteModal
+} from './toolElementBase.mjs';
 
 export const CLIPBOARD_STORAGE_KEY = 'concept.suite.clipboardHistory.v1';
 export const CONCEPT_CLIPBOARD_MIME = 'application/x-concept-clipboard';
@@ -56,14 +66,14 @@ export function isToolElementActiveForClipboard(el, event = null, {allowEditable
 
  if (!allowEditable) {
   if (path.some(node => isNodeEditableForClipboard(node))) return false;
-  const shadowActive = el.root?.activeElement;
+  const shadowActive = getDeepActiveElement(el.root);
   if (isNodeEditableForClipboard(shadowActive)) return false;
-  const docActive = globalThis.document?.activeElement;
+  const docActive = getDeepActiveElement(globalThis.document);
   if (docActive && docActive !== el && isNodeEditableForClipboard(docActive)) return false;
  }
 
  if (path.includes(el)) return true;
- const shadowActive = el.root?.activeElement;
+ const shadowActive = getDeepActiveElement(el.root);
  if (shadowActive && el.root?.contains?.(shadowActive)) return true;
  if (globalThis.document?.activeElement === el) return true;
 
@@ -439,6 +449,7 @@ export function openClipboardHistoryModal(mountEl, {targetTool = '', onPaste = n
 
  const backdrop = doc.createElement('div');
  backdrop.className = 'suite-info-backdrop suite-clip-backdrop';
+ syncOverlayThemeMode(backdrop, mountEl);
  backdrop.setAttribute('role', 'dialog');
  backdrop.setAttribute('aria-modal', 'true');
  backdrop.setAttribute('aria-label', 'Concept urklippshistorik');
@@ -494,7 +505,7 @@ export function openClipboardHistoryModal(mountEl, {targetTool = '', onPaste = n
  let currentItems = [];
 
  const close = () => {
-  registerModalOpen(backdrop, false);
+  removeSuiteOverlay(backdrop);
   globalThis.removeEventListener?.('keydown', onKeyDown, true);
   backdrop.remove();
  };
@@ -655,17 +666,15 @@ export function openClipboardHistoryModal(mountEl, {targetTool = '', onPaste = n
  };
 
  const onKeyDown = e => {
-  if (!backdrop.isConnected) {
+  if (backdrop.isConnected === false) {
    close();
    return;
   }
   if (e.key === 'Escape') {
-   e.preventDefault();
-   e.stopPropagation();
-   e.stopImmediatePropagation?.();
-   close();
+   handleTopSuiteOverlayEscape(e, backdrop, close);
    return;
   }
+  if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(backdrop)) return;
   if (e.key === 'ArrowDown' && currentItems.length) {
    e.preventDefault();
    e.stopPropagation();
@@ -703,7 +712,7 @@ export function openClipboardHistoryModal(mountEl, {targetTool = '', onPaste = n
  });
 
  globalThis.addEventListener?.('keydown', onKeyDown, true);
- registerModalOpen(backdrop, true);
+ pushSuiteOverlay({el: backdrop, kind: 'clipboard-history', close});
  root.append(backdrop);
  renderItems();
  globalThis.requestAnimationFrame?.(() => searchInp.focus?.());

@@ -93,7 +93,8 @@ export function toggleBoardThemePop(el) {
  el.boardEl.append(pop);
  el.openThemePop = pop;
  pop.addEventListener('click', e => {
-  const id = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
+  const tgt = e.target instanceof Element ? e.target : null;
+  const id = /** @type {HTMLElement | null} */ (tgt?.closest('[data-theme-opt]'))?.dataset.themeOpt;
   if (!id) return;
   el.setTheme(id);
   el.closeThemePop();
@@ -135,7 +136,8 @@ export function toggleBoardLensMenu(el) {
  }
  el.openLensPop = pop;
  pop.addEventListener('click', e => {
-  const pick = e.target.closest('[data-lens-pick]')?.dataset.lensPick;
+  const tgt = e.target instanceof Element ? e.target : null;
+  const pick = /** @type {HTMLElement | null} */ (tgt?.closest('[data-lens-pick]'))?.dataset.lensPick;
   if (!pick) return;
   el.lens = pick;
   el.closeLensMenu();
@@ -170,7 +172,8 @@ ${el.isAdmin ? `<button type="button" role="menuitemcheckbox" aria-checked="${ro
  }
  el.openAnonPop = pop;
  pop.addEventListener('click', async e => {
-  const opt = e.target.closest('[data-anon-opt]')?.dataset.anonOpt;
+  const tgt = e.target instanceof Element ? e.target : null;
+  const opt = /** @type {HTMLElement | null} */ (tgt?.closest('[data-anon-opt]'))?.dataset.anonOpt;
   if (!opt) return;
   if (opt === 'screen') el.setLocalScreenAnonymous(!el.localScreenAnonymous);
   if (opt === 'room' && el.isAdmin) await el.op({type: 'board.settings', patch: {anonymous: !el.doc?.settings?.anonymous}});
@@ -214,15 +217,17 @@ export function toggleBoardPrefsPop(el) {
  );
  el.boardEl.append(pop);
  el.openPrefsPop = pop;
- pop.querySelector('[data-close]').onclick = () => {
+ /** @type {HTMLElement} */ (pop.querySelector('[data-close]')).onclick = () => {
   pop.remove();
   el.openPrefsPop = null;
  };
- pop.querySelector('select[name=enterMode]').onchange = e => el.setEnterMode(e.target.value);
- pop.querySelector('select[name=themePref]').onchange = e => el.setTheme(e.target.value);
- pop.querySelector('input[name=personalBlur]').onchange = e => el.setPersonalBlur(e.target.checked);
- pop.querySelector('input[name=soundOn]').onchange = e => {
-  setSoundEnabled(e.target.checked);
+ /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=enterMode]')).onchange = e =>
+  el.setEnterMode(/** @type {HTMLSelectElement} */ (e.target).value);
+ /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=themePref]')).onchange = e => el.setTheme(/** @type {HTMLSelectElement} */ (e.target).value);
+ /** @type {HTMLInputElement} */ (pop.querySelector('input[name=personalBlur]')).onchange = e =>
+  el.setPersonalBlur(/** @type {HTMLInputElement} */ (e.target).checked);
+ /** @type {HTMLInputElement} */ (pop.querySelector('input[name=soundOn]')).onchange = e => {
+  setSoundEnabled(/** @type {HTMLInputElement} */ (e.target).checked);
   el.$('.topbar')._sig = null;
   el.renderTopbar();
   el.renderTabs();
@@ -268,10 +273,13 @@ export function openBoardNoteStylePop(el, id) {
 <label class="check"><input type="checkbox" name="noteAnon" ${note.anonymous ? 'checked' : ''}> Visa kortet som Anonym</label>`
  );
  el.boardEl.append(pop);
- pop.querySelector('[data-close]').onclick = () => pop.remove();
- pop.querySelector('select[name=noteFont]').onchange = e => el.op({type: 'note.update', id, patch: {font: e.target.value || null}});
- pop.querySelector('select[name=cardStyle]').onchange = e => el.op({type: 'note.update', id, patch: {cardStyle: e.target.value}});
- pop.querySelector('input[name=noteAnon]').onchange = e => el.op({type: 'note.update', id, patch: {anonymous: e.target.checked}});
+ /** @type {HTMLElement} */ (pop.querySelector('[data-close]')).onclick = () => pop.remove();
+ /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=noteFont]')).onchange = e =>
+  el.op({type: 'note.update', id, patch: {font: /** @type {HTMLSelectElement} */ (e.target).value || null}});
+ /** @type {HTMLSelectElement} */ (pop.querySelector('select[name=cardStyle]')).onchange = e =>
+  el.op({type: 'note.update', id, patch: {cardStyle: /** @type {HTMLSelectElement} */ (e.target).value}});
+ /** @type {HTMLInputElement} */ (pop.querySelector('input[name=noteAnon]')).onchange = e =>
+  el.op({type: 'note.update', id, patch: {anonymous: /** @type {HTMLInputElement} */ (e.target).checked}});
 }
 
 export function toggleBoardTimerPop(el) {
@@ -305,24 +313,25 @@ export function toggleBoardTimerPop(el) {
  }
  el.openTimerPop = pop;
  pop.addEventListener('click', async e => {
-  if (e.target.closest('[data-tclose]')) return el.closeTimerPop();
-  const preset = e.target.closest('[data-tmin]')?.dataset.tmin;
+  const tgt = e.target instanceof Element ? e.target : null;
+  if (tgt?.closest('[data-tclose]')) return el.closeTimerPop();
+  const preset = /** @type {HTMLElement | null} */ (tgt?.closest('[data-tmin]'))?.dataset.tmin;
   if (preset) {
    el.timerMinutes = Number(preset);
    renderPop();
    return;
   }
-  if (e.target.closest('[data-tnew-card]')) {
-   const mins = Math.max(1, Math.min(180, Number(pop.querySelector('input[type=number]').value) || el.timerMinutes));
+  if (tgt?.closest('[data-tnew-card]')) {
+   const mins = Math.max(1, Math.min(180, Number(/** @type {HTMLInputElement} */ (pop.querySelector('input[type=number]')).value) || el.timerMinutes));
    el.timerMinutes = mins;
    el.closeTimerPop();
    await el.createNote({kind: 'note', w: 260, h: 154, text: createTimerToken(`${mins}m`), edit: false});
    return;
   }
-  if (e.target.closest('[data-tstart]')) {
-   const mins = Math.max(1, Math.min(60, Number(pop.querySelector('input[type=number]').value) || el.timerMinutes));
+  if (tgt?.closest('[data-tstart]')) {
+   const mins = Math.max(1, Math.min(60, Number(/** @type {HTMLInputElement} */ (pop.querySelector('input[type=number]')).value) || el.timerMinutes));
    el.timerMinutes = mins;
-   const ghost = pop.querySelector('input[name=tghost]').checked;
+   const ghost = /** @type {HTMLInputElement} */ (pop.querySelector('input[name=tghost]')).checked;
    el.timerGhost = ghost;
    el.closeTimerPop();
    if (ghost) await el.op({type: 'round.ghost', seconds: Math.round(mins * 60)});
@@ -330,8 +339,9 @@ export function toggleBoardTimerPop(el) {
   }
  });
  pop.addEventListener('change', e => {
-  if (e.target.name === 'tghost') el.timerGhost = e.target.checked;
-  if (e.target.type === 'number') el.timerMinutes = Math.max(1, Math.min(60, Number(e.target.value) || 3));
+  const inp = e.target instanceof HTMLInputElement ? e.target : null;
+  if (inp?.name === 'tghost') el.timerGhost = inp.checked;
+  if (inp?.type === 'number') el.timerMinutes = Math.max(1, Math.min(60, Number(inp.value) || 3));
  });
  setTimeout(() => document.addEventListener('pointerdown', el.closeTimerPop, {once: true}), 0);
 }

@@ -74,6 +74,7 @@ export function buildMindmapBarHtml({
  hasOffsets
 }) {
  const saveUi = describeSaveState(saveState);
+ const hasLiveArk = Array.isArray(doc?.projections) && doc.projections.some(b => b && !b.paused && b.targetTool === 'ark');
  return `<span class="mm-badge">${esc(toolFullName('mindmap'))}</span>
 <h2>${esc(doc.title)}</h2>
 <span class="mm-pill">${perms.editMode === 'collab' ? '🟢 Live-läge' : '🔒 Endast facilitator'}</span>
@@ -119,6 +120,8 @@ ${hasOffsets && canEdit ? `<button type="button" class="mm-btn" data-mm-act="res
 ${!compact ? `<button type="button" class="mm-btn" data-mm-act="send" title="Skicka till annan flik">Skicka ↗</button>` : ''}
 ${!compact ? `<button type="button" class="mm-btn" data-mm-act="report">Rapport</button>` : ''}
 ${!compact && isAdmin ? `<button type="button" class="mm-btn" data-mm-act="facilitate">Facilitera</button>` : ''}
+${!compact && canEdit ? `<button type="button" class="mm-btn" data-mm-act="context-map" title="Skapa live sammanhangskarta från Smart vy / DSL">🧭 Sammanhangskarta</button>` : ''}
+${!compact ? `<button type="button" class="mm-btn${hasLiveArk ? ' primary' : ''}" data-mm-act="live-ark" title="${hasLiveArk ? 'Synkad 1:1 med Live-Ark — klicka för att öppna' : 'Öppna som Live-Ark rollup-träd (1:1)'}">${hasLiveArk ? '⇄ Live-Ark' : 'Live-Ark'}</button>` : ''}
 ${!compact ? `<button type="button" class="mm-btn primary" data-mm-act="convert">→ Board</button>` : ''}
 ${compact ? `<button type="button" class="mm-btn" data-mm-act="expand">Expandera</button>` : ''}`;
 }
@@ -310,7 +313,7 @@ export function buildMindmapModalHtml(modalKind, {doc, reportTab, isAdmin, perms
      <div class="mm-row"><button type="button" class="mm-btn sm" data-mm-timer-set="60000">⏱ 1 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="180000">⏱ 3 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="300000">⏱ 5 min</button><button type="button" class="mm-btn sm" data-mm-timer-set="0">Stoppa</button></div>
     </div>
     <div class="mm-field">Vattenmärke
-     <div class="mm-row"><button type="button" class="mm-btn sm ${wm.preset === 'none' ? 'primary' : ''}" data-mm-wm="none">Inget</button><button type="button" class="mm-btn sm ${wm.preset === 'consid' ? 'primary' : ''}" data-mm-wm="consid">Consid-logotyp</button><input type="text" data-mm-wm-text data-no-ref-picker value="${esc(wm.text || '')}" placeholder="Valfri text…" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff"><button type="button" class="mm-btn sm primary" data-mm-wm="save">Spara</button></div>
+     <div class="mm-row"><button type="button" class="mm-btn sm ${wm.preset === 'none' ? 'primary' : ''}" data-mm-wm="none">Inget</button><button type="button" class="mm-btn sm ${wm.preset === 'consid' ? 'primary' : ''}" data-mm-wm="consid">Consid-logotyp</button><input type="text" data-mm-wm-text data-no-ref-picker value="${esc(wm.text || '')}" placeholder="Valfri text…" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--bg);color:var(--ink)"><button type="button" class="mm-btn sm primary" data-mm-wm="save">Spara</button></div>
     </div>
    </div></div>`
   };

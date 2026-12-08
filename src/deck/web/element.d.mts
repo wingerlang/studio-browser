@@ -5,7 +5,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     doc: any;
     me: {
         id: string;
-        name: any;
+        name: string;
         role: string;
         color: string;
     } | null;
@@ -14,6 +14,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     presenting: boolean;
     modalKind: string | null;
     masterTab: string;
+    masterFocusSlot: string;
     insertTool: any;
     pendingFocusFreeBlockId: any;
     pendingFocusSelector: any;
@@ -30,10 +31,25 @@ export declare class EmergensDeck extends ConceptToolElement {
     embedPickerCreating: boolean;
     reportTab: string;
     slashQuery: string;
+    slashCategory: string;
+    showSidebar: boolean;
+    pptxDraft: any;
+    _chartAnimSeq: number;
     upcomingSyncing: boolean;
     upcomingStatus: any;
     lastRxIds: Set<any>;
     lastAnimatedSlideId: any;
+    _lastRenderedDocSig: string;
+    _lastAnimatedChartKey: string;
+    _slideAnimUntil: number;
+    _deferredBgRenderTimer: any;
+    flippedSlideId: any;
+    _flipAnimSlideId: any;
+    showNotesPanel: boolean;
+    presentShowNotes: boolean;
+    _rotTimer: any;
+    _rotQuoteIdxBySlide: Map<any, any>;
+    _rotPausedSlides: Set<any>;
     _prevRevealSlideId: any;
     _prevRevealStep: number;
     dragBlock: any;
@@ -61,13 +77,21 @@ export declare class EmergensDeck extends ConceptToolElement {
         clear(): void;
     };
     _detachBatchUndo: any;
-    saveState: string;
-    docAccess: unknown;
+    /** @type {'saved' | 'dirty' | 'saving' | 'local'} */
+    saveState: 'saved' | 'dirty' | 'saving' | 'local';
+    /** @type {Record<string, unknown> | null} */
+    docAccess: Record<string, unknown> | null;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
         destroy: () => void;
         openPalette: (opts?: {}) => any;
+        openDocumentPicker: (dialogOpts?: {}) => {
+            close: () => void;
+            isClosed: () => boolean;
+            list: import("../../types/suite.mjs").MountedConceptDocumentListHandle;
+            backdrop: any;
+        } | null;
         adapter: {
             toolUrl(id: any, targetTool?: string): string;
             listDocs(): Promise<any>;
@@ -105,6 +129,71 @@ export declare class EmergensDeck extends ConceptToolElement {
             destroy: () => void;
             isOpen: () => boolean;
         };
+        facilitateBar: {
+            getState: () => import("../../types/core.mjs").FacilitateState | null;
+            setState: (next: any, source?: string) => import("../../types/core.mjs").FacilitateState | null;
+            getSummary: () => {
+                active: boolean;
+                locked: boolean;
+                icon: string;
+                label: string;
+                title: string;
+            };
+            isOpen: () => boolean;
+            open: () => boolean;
+            close: () => boolean;
+            toggle: () => boolean;
+            selectRecipe: (recipeId: any, opts?: {}) => import("../../types/core.mjs").FacilitateState | null;
+            startCustomTimer: (durationMs?: number) => import("../../types/core.mjs").FacilitateState | null;
+            toggleTimer: () => import("../../types/core.mjs").FacilitateState | null;
+            resetTimer: (durationMs?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            setPhase: (phaseIdOrIndex: any) => import("../../types/core.mjs").FacilitateState | null;
+            nextPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            prevPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            toggleVisibility: (key: any, forceVal?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            addRule: (ruleOrText: any) => any;
+            removeRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            toggleRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            tick: (extraContext?: {}, nowOverride?: undefined) => {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState;
+                triggeredRules: string[];
+                actions: (import("../../types/core.mjs").FacilitateAction & {
+                    ruleId: string;
+                })[];
+                skippedActions: {
+                    ruleId: string;
+                    action: import("../../core/facilitate.mjs").FacilitateAction;
+                    reason: string;
+                    capability: string;
+                }[];
+                blockedRules: {
+                    ruleId: string;
+                    reason: string;
+                    depth: number;
+                }[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                changed: boolean;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+            };
+            sync: () => void;
+            mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+            subscribe: (fn: any) => () => boolean;
+            destroy: () => void;
+        } | null;
     } | null;
     docBarEl: HTMLDivElement | null;
     timerInterval: number | null;
@@ -148,10 +237,736 @@ export declare class EmergensDeck extends ConceptToolElement {
     _graphCatalog: any;
     _unbindChips: (() => void) | null;
     _crdtMap: Map<any, any>;
-    _toastTimer: number | null;
+    _toastTimer: any;
     _lastTidyMode: any;
     _lastTidySelSig: string;
     _layoutAnimTimer: any;
+    _arkLiveDocs: Map<any, any>;
+    _arkLiveMount: {
+        controller: {
+            getState: () => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            setMode: (nextMode: any) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            setSliderValue: (cellKey: any, rawValue: any, sheetId?: null) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            toggleCell: (cellKey: any, checked: any, sheetId?: null) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            selectMultiverseWorld: (branch: any) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            selectScenario: (scenarioId: any) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            resetSandbox: () => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+            updateSourceDoc: (nextDoc: any, nextActor?: {
+                id?: string;
+                name?: string;
+                role?: string;
+                isGuest?: boolean;
+                via?: string;
+            }) => {
+                sliders: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    unit: any;
+                    display: string;
+                    value: any;
+                    min: any;
+                    max: any;
+                    step: any;
+                    delta: any;
+                    deltaBadge: any;
+                }[];
+                toggles: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: string;
+                    title: string;
+                    checked: boolean;
+                }[];
+                kpis: {
+                    id: any;
+                    sheetId: any;
+                    cellKey: any;
+                    title: any;
+                    display: string;
+                    numeric: any;
+                    delta: any;
+                    deltaBadge: any;
+                    multiverse: {
+                        aDisplay: any;
+                        bDisplay: any;
+                        deltaDisplay: any;
+                        diverges: any;
+                    } | null;
+                }[];
+                ready: boolean;
+                title: string;
+                mode: string;
+                canLiveEdit: boolean;
+                guest: boolean;
+                activeWorld: string;
+                hasMultiverse: boolean;
+                multiverseInputs: {
+                    sheetId: string;
+                    key: string;
+                    fullId: string;
+                    spec: import("../../types/ark.mjs").MultiverseSpec;
+                }[];
+                scenarios: {
+                    id: any;
+                    name: string;
+                    isActive: boolean;
+                    isBase: boolean;
+                }[];
+                activeScenarioId: any;
+                dirtyCount: number;
+                evalWorkbook?: {
+                    sheets: {};
+                } | undefined;
+                multiverse?: {
+                    hasMultiverse: boolean;
+                    inputs: never[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: null;
+                    worldB: null;
+                } | {
+                    hasMultiverse: boolean;
+                    inputs: {
+                        sheetId: string;
+                        key: string;
+                        fullId: string;
+                        spec: import("../../types/ark.mjs").MultiverseSpec;
+                    }[];
+                    diffKeysBySheet: Record<string, Set<string>>;
+                    bySheet: Record<string, Record<string, any>>;
+                    byFullId: Map<string, any>;
+                    worldA: {
+                        sheets: {};
+                    };
+                    worldB: {
+                        sheets: {};
+                    };
+                } | null | undefined;
+            };
+        };
+        render: () => void;
+        updateDoc: (nextDoc: any, nextActor: any) => void;
+        destroy: () => void;
+    } | null;
     _lastPasteKey: string;
     _pasteRepeatCount: number;
     _lastCopyRecord: any;
@@ -192,7 +1007,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     activeThemeId(): any;
     setThemeInstant(id: any): void;
     static get observedAttributes(): string[];
-    get server(): any;
+    get server(): string;
     get apiBase(): string;
     get roomId(): string;
     get isAdmin(): boolean;
@@ -200,10 +1015,21 @@ export declare class EmergensDeck extends ConceptToolElement {
     get canInteractiveEdit(): boolean;
     get master(): {
         header: string;
+        headerRight: string;
         footer: string;
+        footerCenter: string;
+        footerRight: string;
         leftZone: string;
         rightZone: string;
         showDeckTitleInFooter: boolean;
+        stamp: {
+            text: string;
+            style: any;
+            position: any;
+            offsetX: number;
+            offsetY: number;
+            rotation: number;
+        };
         slideNumber: {
             mode: any;
             position: any;
@@ -220,7 +1046,28 @@ export declare class EmergensDeck extends ConceptToolElement {
                 offsetX: number;
                 offsetY: number;
             };
+            headerRight: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
             footer: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            footerCenter: {
+                align: any;
+                orientation: any;
+                rotation: number;
+                offsetX: number;
+                offsetY: number;
+            };
+            footerRight: {
                 align: any;
                 orientation: any;
                 rotation: number;
@@ -266,6 +1113,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     disconnectedCallback(): void;
     openSearch(): void;
     openFinder(): void;
+    openAccessScopeMenu(anchorEl: any): void;
     getDeckStageRect(): {
         width: any;
         height: any;
@@ -339,7 +1187,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     connect(): void;
     createNewDeckFromRescue(): Promise<void>;
     emitActivity(): void;
-    get officeFallback(): any;
+    get officeFallback(): string;
     get deckContext(): {
         organizationName: string;
         officeName: string;
@@ -361,17 +1209,34 @@ export declare class EmergensDeck extends ConceptToolElement {
         } | null;
     };
     tok(val: any, slide?: null, idx?: number): string;
+    humanize(val: any, slide?: null, idx?: number): string;
     renderChromeTokens(val: any, slide?: null, idx?: number): string;
     getWidgetStateValue(id: any): any;
     getRoomTimerValue(id: any): any;
     getRoomContextValue(): {
-        doc: any;
-        actorId: any;
-        actor: any;
-        onlineCount: number;
-        onlineParticipants: any[];
-        participants: any[];
-        roomUrl: any;
+        actorId?: string;
+        trackDocCycle?: boolean;
+        graph?: unknown;
+        directory?: unknown;
+        labelRegistry?: unknown;
+        now?: string | number;
+        scopeId?: string;
+        workspace?: unknown;
+        attendanceStore?: unknown;
+        entraPeople?: unknown;
+        onlineCount?: number;
+        doc: (Record<string, unknown> & {
+            id?: string;
+            liveWidgets?: Record<string, unknown>;
+            audienceView?: boolean;
+        }) | null;
+        viewerPrincipalId: string;
+        audienceView: boolean;
+        embedDepth: number;
+        maxEmbedDepth: number;
+        visitedIds: Set<string>;
+        resolveGoal: (dsl: any, parsed?: null) => Record<string, unknown>;
+        resolveView: (dsl: any, nextCtx?: {}) => Record<string, unknown>;
     };
     updateOnlineChips(): void;
     handleWidgetAction(act: any): void;
@@ -384,6 +1249,8 @@ export declare class EmergensDeck extends ConceptToolElement {
         context: any;
         slides: any;
         activeSlideId: any;
+        dataSources: any;
+        accessScope: any;
     };
     op(op: any, { skipHistory }?: {
         skipHistory?: boolean | undefined;
@@ -400,7 +1267,7 @@ export declare class EmergensDeck extends ConceptToolElement {
     handleKeyDown(e: any): void;
     checkNewReactions(): void;
     updateTimerChip(): void;
-    blockAttrs(slide: any, key: any): string;
+    blockAttrs(slide: any, key: any, extraClass?: string): string;
     blockResizeHandleHtml(key: any): string;
     gripHtml(key: any): string;
     objFxBtn(slide: any, key: any): string;
@@ -436,29 +1303,13 @@ export declare class EmergensDeck extends ConceptToolElement {
         getHeaders: () => any;
         shadowRoot: any;
         enableSlash: boolean;
+        preserveContextTokens: boolean;
+        resolveToken: (raw: any) => any;
         onOpenFinder: () => any;
         onOpenView: (view: any) => any;
         onInsertImage: (item: any) => void;
         onUploadImage: (file: any) => Promise<void>;
-        getExtraItems: (mode: any) => ({
-            kind: string;
-            actionId: string;
-            payload: string;
-            label: string;
-            detail: string;
-        } | {
-            actionId?: undefined;
-            kind: string;
-            label: string;
-            detail: any;
-            insertText: string;
-        } | {
-            insertText?: undefined;
-            kind: string;
-            actionId: string;
-            label: string;
-            detail: string;
-        })[];
+        getExtraItems: (mode: any) => any[];
         onAction: (item: any, { el: targetEl }: {
             el: any;
         }) => void;
@@ -466,7 +1317,9 @@ export declare class EmergensDeck extends ConceptToolElement {
     renderMasterDrawer(slide: any, curIdx: any, total: any): string;
     renderModal(slide: any): string;
     render(): void;
+    resolveEmbeddedArkDoc(slide: any): any;
+    dispatchEmbeddedArkOp(roomId: any, op: any): Promise<void>;
     mountEmbedHost(slide: any, theme: any): void;
     wireEvents(slide: any, revealTotal: any): void;
-    applySuggestedEdit(review: any): boolean;
+    applySuggestedEdit(review: any): Promise<boolean>;
 }

@@ -29,13 +29,19 @@ export function buildReport(
  {now = Date.now(), activity = [], childReports = [], include = {}, sectionIds = null, anonymize = Boolean(state.settings?.anonymous)} = {}
 ) {
  const inc = {...DEFAULT_REPORT_INCLUDE, ...include};
- const roomTimer = state?.timer || state?.settings?.timer || null;
+ const stateRecord = /** @type {{ timer?: { durationMs?: number, duration?: number } | null }} */ (/** @type {unknown} */ (state));
+ const roomTimer = stateRecord?.timer || state?.settings?.timer || null;
  const widgetCtx = {
   doc: state,
   now,
   widgets: state?.liveWidgets && typeof state.liveWidgets === 'object' ? state.liveWidgets : {},
   ...(roomTimer
-   ? {getRoomTimer: id => (id === 'room' ? {running: true, durationMs: roomTimer.durationMs ?? roomTimer.duration ?? 0, ...roomTimer} : null)}
+   ? {
+      getRoomTimer: id =>
+       id === 'room'
+        ? {running: true, durationMs: ('durationMs' in roomTimer ? roomTimer.durationMs : undefined) ?? roomTimer.duration ?? 0, ...roomTimer}
+        : null
+     }
    : {})
  };
  const plain = val => renderLiveWidgetsToPlainText(val, widgetCtx);
@@ -151,14 +157,17 @@ export function buildReport(
  const allAgree = ranked.find(n => pickCount(n) >= Math.max(3, Math.ceil(participants.length * 0.6)));
  if (allAgree) highlights.push(`Nästan alla är överens om ”${short(plain(allAgree.text))}”.`);
 
- const fallbackChildren = Object.values(state.embeds ?? {}).map(e => ({
-  kind: e.tool || e.entityType || e.kind,
-  id: e.id,
-  title: plain(e.title),
-  summary: e.snapshot?.summary ?? (e.frozenAt ? 'Fryst ögonblicksbild' : 'Live-inbäddning'),
-  markdown: e.snapshot?.markdown ?? '',
-  itemCount: Number(e.snapshot?.itemCount) || 1
- }));
+ const fallbackChildren = Object.values(state.embeds ?? {}).map(raw => {
+  const e = /** @type {Record<string, unknown> & { snapshot?: Record<string, unknown> }} */ (raw || {});
+  return {
+   kind: e.tool || e.entityType || e.kind,
+   id: e.id,
+   title: plain(e.title),
+   summary: e.snapshot?.summary ?? (e.frozenAt ? 'Fryst ögonblicksbild' : 'Live-inbäddning'),
+   markdown: e.snapshot?.markdown ?? '',
+   itemCount: Number(e.snapshot?.itemCount) || 1
+  };
+ });
  const timeline = (state.history ?? []).map(ev => ({...ev, actorName: maskName(ev.actorName), summary: plain(ev.summary)}));
  return buildCompositeReport(
   {
@@ -376,13 +385,14 @@ export function reportToCsv(report) {
 }
 
 /** Adaptive Card för Teams (inkommande webhook / Workflows). */
-export function reportToAdaptiveCard(report, {boardUrl} = {}) {
+export function reportToAdaptiveCard(report, {boardUrl = ''} = {}) {
  const facts = [
   {title: 'Deltagare', value: String(report.totals.participants)},
   {title: 'Lappar', value: String(report.totals.notes)},
   {title: 'Röster', value: String(report.totals.picks)},
   {title: 'Actions med ägare', value: String(report.totals.claims)}
  ];
+ /** @type {Array<Record<string, unknown>>} */
  const body = [
   {type: 'TextBlock', size: 'Large', weight: 'Bolder', text: report.board.title, wrap: true},
   {type: 'TextBlock', isSubtle: true, spacing: 'None', text: `Rapport ${date(report.generatedAt)}`, wrap: true},
@@ -397,6 +407,7 @@ export function reportToAdaptiveCard(report, {boardUrl} = {}) {
   body.push({type: 'TextBlock', weight: 'Bolder', text: 'Actions', spacing: 'Medium'});
   body.push({type: 'FactSet', facts: report.actions.slice(0, 15).map(a => ({title: a.claimedBy, value: short(a.text, 120)}))});
  }
+ /** @type {Record<string, unknown>} */
  const card = {$schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', body};
  if (boardUrl) card.actions = [{type: 'Action.OpenUrl', title: 'Öppna boardet', url: boardUrl}];
  return {type: 'message', attachments: [{contentType: 'application/vnd.microsoft.card.adaptive', content: card}]};

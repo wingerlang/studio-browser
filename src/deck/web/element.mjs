@@ -5,6 +5,7 @@ import {resolveToolApiBase} from '../../suite/hostAdapter.mjs';
 import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {createToolFacilitateHooks} from '../../suite/docBarFacilitate.mjs';
 import {syncIdleFooter} from '../../suite/docStats.mjs';
 import {attachUniversalTextFormatShortcuts, toggleMarkdownWholeText} from '../../suite/textFormat.mjs';
 import {queryLiveSpaceDocs} from '../../suite/graphClient.mjs';
@@ -28,6 +29,7 @@ import {
 } from '../../suite/tokens.mjs';
 import {applyDeckOp, canAddSlides, canEditSlides, createDeckState, getDeckContext, getDeckMaster, getDeckPermissions} from '../model.mjs';
 import {describeDeckPendingView} from './connectionState.mjs';
+import {mountDeckArkLiveEmbed} from './arkLiveEmbed.mjs';
 import {collectEmbedRoomCandidates, computeNudgeMoveBlocksOp, EDITABLE_CE_SEL, REVEAL_LABELS, resolveDeckEscapeAction} from './deckConstants.mjs';
 import {
  copyDeckLayoutBlock,
@@ -53,14 +55,17 @@ import {
 } from './embedPickerController.mjs';
 import {wireDeckDragAndLassoEvents} from './eventsDragAndLasso.mjs';
 import {wireDeckInlineAndBlockEvents} from './eventsInlineAndBlocks.mjs';
+import {wireMasterStageItems} from './eventsMasterDrawer.mjs';
 import {wireDeckModalEvents} from './eventsModals.mjs';
-import {wireDeckTopbarAndThumbEvents} from './eventsTopbarAndThumbs.mjs';
+import {wireSlideBackAndDataEvents} from './eventsSlideBack.mjs';
+import {openDeckAccessScopeMenu, wireDeckTopbarAndThumbEvents} from './eventsTopbarAndThumbs.mjs';
 import {
  ensureDeckGraphCatalog,
  fetchDeckLiveSourceView,
  getDeckRoomContextValue,
  getDeckRoomTimerValue,
  handleDeckWidgetAction,
+ humanizeDeckLabel,
  insertDeckImageFreeBlock,
  loadDeckAvailableSources,
  renderDeckChromeTokens,
@@ -87,6 +92,7 @@ import {
 import {
  addDeckSmartSlidePreset,
  applyDeckAiBatch,
+ applyDeckSuggestedEdit,
  checkNewDeckReactions,
  commitDeckBatchOps,
  commitDeckEditableAndKeepSelected,
@@ -101,13 +107,21 @@ import {
  openDeckFinder,
  promptDeckImportPptx,
  pushDeckSnapshotUndo,
+ showDeckToast,
  stepDeckSlide,
  syncDeckBlockSelectionClasses,
  syncDeckLiveClockTimer,
  updateDeckOnlineChips,
  updateDeckTimerChip
 } from './slideActionsController.mjs';
-import {applyDeckChipTokenEdit, applyDeckSearchState, connectDeckRealtime, createNewDeckFromRescue, handleDeckKeyDown} from './syncAndKeyboardController.mjs';
+import {
+ applyDeckChipTokenEdit,
+ applyDeckSearchState,
+ computeDeckVisualSignature,
+ connectDeckRealtime,
+ createNewDeckFromRescue,
+ handleDeckKeyDown
+} from './syncAndKeyboardController.mjs';
 
 export {EDITABLE_CE_SEL, collectEmbedRoomCandidates, computeNudgeMoveBlocksOp, resolveDeckEscapeAction};
 const esc = escHtml;
@@ -159,7 +173,8 @@ export class EmergensDeck extends ConceptToolElement {
   this.localSlideId = null;
   this.presenting = false;
   this.modalKind = null;
-  this.masterTab = 'slideNumber';
+  this.masterTab = 'footer';
+  this.masterFocusSlot = 'footer';
   this.insertTool = null;
   this.pendingFocusFreeBlockId = null;
   this.pendingFocusSelector = null;
@@ -176,10 +191,25 @@ export class EmergensDeck extends ConceptToolElement {
   this.embedPickerCreating = false;
   this.reportTab = 'html';
   this.slashQuery = '';
+  this.slashCategory = 'all';
+  this.showSidebar = false;
+  this.pptxDraft = null;
+  this._chartAnimSeq = 0;
   this.upcomingSyncing = false;
   this.upcomingStatus = null;
   this.lastRxIds = new Set();
   this.lastAnimatedSlideId = null;
+  this._lastRenderedDocSig = '';
+  this._lastAnimatedChartKey = '';
+  this._slideAnimUntil = 0;
+  this._deferredBgRenderTimer = null;
+  this.flippedSlideId = null;
+  this._flipAnimSlideId = null;
+  this.showNotesPanel = false;
+  this.presentShowNotes = false;
+  this._rotTimer = null;
+  this._rotQuoteIdxBySlide = new Map();
+  this._rotPausedSlides = new Set();
   this._prevRevealSlideId = null;
   this._prevRevealStep = 0;
   this.dragBlock = null;
@@ -188,7 +218,9 @@ export class EmergensDeck extends ConceptToolElement {
   this.showEffectsBar = false;
   this.history = createHistoryStack(40);
   this._detachBatchUndo = null;
+  /** @type {'saved' | 'dirty' | 'saving' | 'local'} */
   this.saveState = 'saved';
+  /** @type {Record<string, unknown> | null} */
   this.docAccess = null;
   this.docBar = null;
   this.docBarEl = null;
@@ -218,6 +250,8 @@ export class EmergensDeck extends ConceptToolElement {
   this._lastTidyMode = null;
   this._lastTidySelSig = '';
   this._layoutAnimTimer = null;
+  this._arkLiveDocs = new Map();
+  this._arkLiveMount = null;
   this._lastPasteKey = '';
   this._pasteRepeatCount = 0;
   this._lastCopyRecord = null;
@@ -297,7 +331,7 @@ export class EmergensDeck extends ConceptToolElement {
   const normalized = normalizeStudioThemeId(id);
   this.localTheme = normalized;
   this.themePopOpen = false;
-  if (this.shell) applyStudioTheme(this.shell, normalized);
+  applyStudioTheme([this, this.shell, this.docBarEl], normalized);
   this.dispatchEvent(new CustomEvent('studio-theme-change', {bubbles: true, composed: true, detail: {theme: normalized}}));
   if (this.isAdmin && this.doc) void this.op({type: 'deck.theme', theme: normalized});
   this.render();
@@ -379,9 +413,37 @@ export class EmergensDeck extends ConceptToolElement {
      this.render();
     },
     onAccessChanged: access => {
-     this.docAccess = access;
+     this.docAccess = /** @type {Record<string, unknown> | null} */ (access);
      this.docBar?.sync();
-    }
+    },
+    ...createToolFacilitateHooks({
+     getDoc: () => this.doc,
+     setDocFacilitate: nextFac => {
+      if (this.doc) this.doc = {...this.doc, facilitate: nextFac};
+     },
+     canControl: () => Boolean(this.isAdmin),
+     getContext: () => ({slideCount: Array.isArray(this.doc?.slides) ? this.doc.slides.length : 0}),
+     onLockEditing: locked => {
+      if (this.doc) void this.op({type: 'deck.permissions', editMode: locked ? 'admin' : 'collab'});
+     },
+     onRevealHidden: show => {
+      if (show && this.doc?.slides?.some(s => s.id === this.currentSlideId && s.revealMode && s.revealMode !== 'all')) {
+       void this.op({type: 'slide.step', slideId: this.currentSlideId, step: 30});
+      }
+     },
+     onSyncTimer: timer => {
+      if (this.doc)
+       void this.op({type: 'deck.timer', timer: timer?.running && timer.endsAt ? {endsAt: timer.endsAt, durationMs: timer.durationMs || 0} : null});
+     },
+     onAdvancePhase: action => {
+      if (this.doc && action.targetId && this.doc.slides?.some(s => s.id === action.targetId)) void this.op({type: 'slide.goto', slideId: action.targetId});
+     },
+     onToast: msg => this.showToast(msg),
+     onAfterChange: () => {
+      if (this.doc) this.render();
+      else this.docBar?.sync();
+     }
+    })
    });
    this._searchCtrl = createSuiteSearchController({
     mountEl: this.root,
@@ -409,6 +471,14 @@ export class EmergensDeck extends ConceptToolElement {
     getWidgetState: id => this.getWidgetStateValue(id),
     getRoomTimer: id => this.getRoomTimerValue(id),
     getRoomContext: () => this.getRoomContextValue(),
+    preserveContextTokens: true,
+    resolveToken: raw => {
+     const idx = Math.max(
+      0,
+      (this.doc?.slides || []).findIndex(s => s.id === this.currentSlideId)
+     );
+     return this.tok(raw, this.currentSlide, idx);
+    },
     onWidgetAction: act => this.handleWidgetAction(act),
     onNavigateRoom: roomUuid => this.openConceptRoom(roomUuid),
     onOpenView: view => this.dispatchEvent(new CustomEvent('concept-open-view', {bubbles: true, composed: true, detail: {view}})),
@@ -446,7 +516,7 @@ export class EmergensDeck extends ConceptToolElement {
       0,
       (this.doc?.slides || []).findIndex(s => s.id === slide.id)
      );
-     const fbHost = sel.anchorEl?.closest?.('[data-free-block-text]');
+     const fbHost = /** @type {HTMLElement | null} */ (sel.anchorEl?.closest?.('[data-free-block-text]'));
      if (fbHost) {
       const fbId = fbHost.dataset.freeBlockText;
       const fb = (slide.freeBlocks || []).find(b => b.id === fbId);
@@ -460,7 +530,7 @@ export class EmergensDeck extends ConceptToolElement {
        currentUserId: this.me?.id || null
       };
      }
-     const fieldHost = sel.anchorEl?.closest?.('[data-inline-field]');
+     const fieldHost = /** @type {HTMLElement | null} */ (sel.anchorEl?.closest?.('[data-inline-field]'));
      const bulletHost = sel.anchorEl?.closest?.('[data-inline-bullet]');
      const fieldKey = fieldHost?.dataset?.inlineField || (bulletHost ? 'body' : 'body');
      return {
@@ -547,6 +617,12 @@ export class EmergensDeck extends ConceptToolElement {
   this.shell?.querySelector?.('.suite-smart-guides-svg')?.remove?.();
   clearTimeout(this._layoutAnimTimer);
   this._layoutAnimTimer = null;
+  clearTimeout(this._deferredBgRenderTimer);
+  this._deferredBgRenderTimer = null;
+  clearInterval(this._rotTimer);
+  this._rotTimer = null;
+  this._arkLiveDocs = new Map();
+  this._arkLiveMount = null;
   clearTimeout(this._toastTimer);
   this._toastTimer = null;
   this.clearLiveClockTimer();
@@ -570,6 +646,10 @@ export class EmergensDeck extends ConceptToolElement {
 
  openFinder() {
   openDeckFinder(this);
+ }
+
+ openAccessScopeMenu(anchorEl) {
+  openDeckAccessScopeMenu(this, anchorEl);
  }
 
  getDeckStageRect() {
@@ -635,7 +715,7 @@ export class EmergensDeck extends ConceptToolElement {
  focusSearchMatch(idx) {
   this._searchCursor = idx;
   this.applySearchState();
-  const cur = this.shell?.querySelector('[data-search-current="true"]');
+  const cur = /** @type {HTMLElement | null} */ (this.shell?.querySelector('[data-search-current="true"]'));
   const id = cur?.dataset?.goto;
   if (id) {
    if (this.isAdmin) void this.op({type: 'slide.goto', slideId: id});
@@ -687,7 +767,7 @@ export class EmergensDeck extends ConceptToolElement {
  }
 
  focusStageMain() {
-  this.shell?.querySelector?.('.deck-stage-main')?.focus?.({preventScroll: true});
+  /** @type {HTMLElement | null} */ (this.shell?.querySelector?.('.deck-stage-main'))?.focus?.({preventScroll: true});
  }
 
  getAiContext() {
@@ -704,25 +784,7 @@ export class EmergensDeck extends ConceptToolElement {
  }
 
  showToast(message, durationMs = 3200) {
-  const text = String(message ?? '').trim();
-  if (!text || !this.shell) return;
-  this.announceLive(text);
-  clearTimeout(this._toastTimer);
-  let el = this.shell.querySelector?.('.deck-toast');
-  if (!el && typeof document?.createElement === 'function') {
-   el = document.createElement('div');
-   el.className = 'deck-toast';
-   el.setAttribute('role', 'status');
-   el.setAttribute('aria-live', 'polite');
-   this.shell.append(el);
-  }
-  if (!el) return;
-  el.textContent = text;
-  el.hidden = false;
-  this._toastTimer = setTimeout(() => {
-   el.hidden = true;
-   el.textContent = '';
-  }, durationMs);
+  showDeckToast(this, message, durationMs);
  }
 
  promptImportPptx() {
@@ -867,8 +929,8 @@ export class EmergensDeck extends ConceptToolElement {
    }
   } else {
    if (name === 'theme' && oldVal !== newVal) {
-    this.localTheme = null;
-    if (this.shell) applyStudioTheme(this.shell, this.activeThemeId());
+    this.localTheme = newVal === null ? null : normalizeStudioThemeId(newVal);
+    applyStudioTheme([this, this.shell, this.docBarEl], this.activeThemeId());
    }
    if (this.doc || this.connectTimedOut || this.connectError) this.render();
   }
@@ -896,6 +958,10 @@ export class EmergensDeck extends ConceptToolElement {
 
  tok(val, slide = null, idx = 0) {
   return resolveDeckTok(this, val, slide, idx);
+ }
+
+ humanize(val, slide = null, idx = 0) {
+  return humanizeDeckLabel(this, val, slide, idx);
  }
 
  renderChromeTokens(val, slide = null, idx = 0) {
@@ -944,7 +1010,9 @@ export class EmergensDeck extends ConceptToolElement {
    master: this.doc.master,
    context: this.doc.context,
    slides: this.doc.slides,
-   activeSlideId: this.doc.activeSlideId
+   activeSlideId: this.doc.activeSlideId,
+   dataSources: this.doc.dataSources || [],
+   accessScope: this.doc.accessScope || ''
   });
  }
 
@@ -965,7 +1033,7 @@ export class EmergensDeck extends ConceptToolElement {
    const res = applyDeckOp(this.doc, nextOp, this.me || {id: 'local', role: 'admin'});
    if (res.ok) {
     this.doc = res.state;
-    const activeEl = this.root?.activeElement;
+    const activeEl = /** @type {HTMLElement | null} */ (this.root?.activeElement);
     const activeCe = activeEl?.isContentEditable ? activeEl : activeEl?.closest?.(EDITABLE_CE_SEL);
     if (nextOp.type === 'widget.update' && activeCe) {
      // Preserve inline caret while live-widget chip values update
@@ -989,7 +1057,7 @@ export class EmergensDeck extends ConceptToolElement {
  updateSaveUi() {
   this.docBar?.sync();
   if (!this.presenting && this.doc) syncIdleFooter(this.shell, this, 'deck');
-  const btn = this.shell?.querySelector('[data-act="save"]');
+  const btn = /** @type {HTMLElement | null} */ (this.shell?.querySelector('[data-act="save"]'));
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
   btn.dataset.saveState = this.saveState || 'saved';
@@ -1072,11 +1140,11 @@ export class EmergensDeck extends ConceptToolElement {
   updateDeckTimerChip(this);
  }
 
- blockAttrs(slide, key) {
+ blockAttrs(slide, key, extraClass = '') {
   const off = slide?.offsets?.[key] ?? {x: 0, y: 0};
   const sz = slide?.sizes?.[key] ?? null;
   const isSelected = this.selectedBlockIds.has(`block:${key}`);
-  const cls = `deck-block ${this.canInteractiveEdit ? 'can-drag' : ''}${sz ? ' is-resized' : ''}${isSelected ? ' is-selected' : ''}`;
+  const cls = `deck-block ${this.canInteractiveEdit ? 'can-drag' : ''}${sz ? ' is-resized' : ''}${isSelected ? ' is-selected' : ''}${extraClass ? ` ${extraClass}` : ''}`;
   const transforms = [];
   if (off.x || off.y) transforms.push(`translate(${off.x}px, ${off.y}px)`);
   if (sz?.scale && Math.abs(sz.scale - 1) > 0.005) transforms.push(`scale(${sz.scale})`);
@@ -1221,7 +1289,7 @@ export class EmergensDeck extends ConceptToolElement {
   if (!this.doc) {
    this.clearLiveClockTimer();
    const theme = this.activeThemeId();
-   applyStudioTheme(this.shell, theme);
+   applyStudioTheme([this, this.shell, this.docBarEl], theme);
    const pending = describeDeckPendingView({timedOut: this.connectTimedOut, error: this.connectError, roomId: this.roomId, creating: this.rescueCreating});
    this.shell.innerHTML = renderDeckPendingHtml(pending);
    if (pending.mode === 'loading') return;
@@ -1239,11 +1307,8 @@ export class EmergensDeck extends ConceptToolElement {
   const themeDef = getStudioTheme(theme);
   const surface = this.getAttribute('surface') || this.doc.surface || themeDef.surface || 'nebula';
   const useCustomSurface = Boolean(this.getAttribute('surface') || this.doc.surface);
-  applyStudioTheme(this.shell, theme);
-  if (this.docBarEl) {
-   applyStudioTheme(this.docBarEl, theme);
-   this.docBarEl.hidden = Boolean(this.presenting);
-  }
+  applyStudioTheme([this, this.shell, this.docBarEl], theme);
+  if (this.docBarEl) this.docBarEl.hidden = Boolean(this.presenting);
   this.docBar?.sync();
   this.shell.setAttribute('data-surface', surface);
   this.shell.setAttribute('data-font', this.master.font || 'consid');
@@ -1288,38 +1353,89 @@ export class EmergensDeck extends ConceptToolElement {
   if (this.pendingFocusSelector) {
    const selStr = this.pendingFocusSelector;
    this.pendingFocusSelector = null;
-   const el = this.shell.querySelector(selStr);
-   if (el) this.focusEditableElement(el, {atEnd: false});
+   const el = /** @type {HTMLElement | null} */ (this.shell.querySelector(selStr));
+   if (el) {
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+     el.focus?.({preventScroll: true});
+    } else {
+     this.focusEditableElement(el, {atEnd: false});
+    }
+   }
   }
-  if (shouldFocusStageMain) this.focusStageMain();
+  if (shouldFocusStageMain || (this.presenting && !this.modalKind && !this.root?.activeElement)) this.focusStageMain();
   this.renderBulkBar();
   this.applySearchState();
   if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
   this._prevRevealSlideId = slide?.id ?? null;
   this._prevRevealStep = slide?.revealStep ?? 0;
+  this._lastRenderedDocSig = computeDeckVisualSignature(this.doc);
   if (!this.presenting) syncIdleFooter(this.shell, this, 'deck');
+ }
+
+ resolveEmbeddedArkDoc(slide) {
+  if (!slide?.embedRoomId) return null;
+  if (slide.arkDoc && typeof slide.arkDoc === 'object') return slide.arkDoc;
+  if (this._arkLiveDocs?.has(slide.embedRoomId)) return this._arkLiveDocs.get(slide.embedRoomId);
+  const liveDocs = queryLiveSpaceDocs(this);
+  const hit = liveDocs.find(d => (d?.roomId || d?.id || d?.doc?.id || d?.state?.id) === slide.embedRoomId);
+  return hit?.doc || hit?.state || null;
+ }
+
+ async dispatchEmbeddedArkOp(roomId, op) {
+  if (!roomId || !op) return;
+  this.dispatchEvent(new CustomEvent('studio-ark-op', {bubbles: true, composed: true, detail: {roomId, op}}));
+  if (this.server && typeof fetch === 'function') {
+   try {
+    await fetch(`${this.server}/api/docs/${encodeURIComponent(roomId)}/op`, {
+     method: 'POST',
+     credentials: 'same-origin',
+     headers: {...this.graphHeaders(), ...this.csrfHeaders()},
+     body: JSON.stringify({op})
+    });
+   } catch {
+    // Ignorera nätverksfel i offline-/testläge
+   }
+  }
  }
 
  mountEmbedHost(slide, theme) {
   const embedHost = this.shell.querySelector('[data-embed-mount]');
   if (embedHost && slide?.embedRoomId) {
    const tool = slide.embedTool === 'mindmap' ? 'mindmap' : slide.embedTool === 'whiteboard' ? 'whiteboard' : slide.embedTool === 'ark' ? 'ark' : 'pulse';
-   const cacheKey = `${slide.id}:${tool}:${slide.embedRoomId}`;
-   let el = this._embedCache?.key === cacheKey ? this._embedCache.el : null;
-   if (!el) {
-    const tag = tool === 'mindmap' ? 'emergens-mindmap' : tool === 'whiteboard' ? 'emergens-whiteboard' : tool === 'ark' ? 'emergens-ark' : 'emergens-pulse';
-    el = document.createElement(tag);
-    el.setAttribute(tool === 'whiteboard' ? 'board' : 'room', slide.embedRoomId);
-    el.setAttribute('server', this.server);
-    el.setAttribute('mode', tool === 'ark' ? 'widget' : 'card');
-    if (tool === 'whiteboard') el.setAttribute('no-qr', '');
-    if (this.getAttribute('ticket')) el.setAttribute('ticket', this.getAttribute('ticket'));
-    if (this.getAttribute('admin-key')) el.setAttribute('admin-key', this.getAttribute('admin-key'));
-    this._embedCache = {key: cacheKey, el};
+   const embeddedArkDoc = tool === 'ark' ? this.resolveEmbeddedArkDoc(slide) : null;
+   if (embeddedArkDoc) {
+    const hostDoc = embedHost.ownerDocument || globalThis.document;
+    const wrap = hostDoc.createElement('div');
+    wrap.className = 'deck-ark-live-wrap';
+    embedHost.append(wrap);
+    this._arkLiveMount = mountDeckArkLiveEmbed(wrap, {
+     doc: embeddedArkDoc,
+     actor: this.me || {id: 'g:anon', role: 'guest', via: 'name'},
+     presenting: Boolean(this.presenting),
+     initialMode: this.presenting ? 'sandbox' : 'sandbox',
+     onLiveOp: op => this.dispatchEmbeddedArkOp(slide.embedRoomId, op)
+    });
+   } else {
+    this._arkLiveMount = null;
+    const cacheKey = `${slide.id}:${tool}:${slide.embedRoomId}`;
+    let el = this._embedCache?.key === cacheKey ? this._embedCache.el : null;
+    if (!el) {
+     const tag = tool === 'mindmap' ? 'emergens-mindmap' : tool === 'whiteboard' ? 'emergens-whiteboard' : tool === 'ark' ? 'emergens-ark' : 'emergens-pulse';
+     el = document.createElement(tag);
+     el.setAttribute(tool === 'whiteboard' ? 'board' : 'room', slide.embedRoomId);
+     el.setAttribute('server', this.server);
+     el.setAttribute('mode', tool === 'ark' ? 'widget' : 'card');
+     el.dataset.view = 'embedded';
+     if (this.hasAttribute('in-studio')) el.setAttribute('in-studio', '1');
+     if (tool === 'whiteboard') el.setAttribute('no-qr', '');
+     if (this.getAttribute('ticket')) el.setAttribute('ticket', this.getAttribute('ticket'));
+     if (this.getAttribute('admin-key')) el.setAttribute('admin-key', this.getAttribute('admin-key'));
+     this._embedCache = {key: cacheKey, el};
+    }
+    el.setAttribute('name', this.me?.name || 'Deltagare');
+    el.setAttribute('theme', theme);
+    embedHost.append(el);
    }
-   el.setAttribute('name', this.me?.name || 'Deltagare');
-   el.setAttribute('theme', theme);
-   embedHost.append(el);
    if (this.canInteractiveEdit && !this.presenting) {
     const pill = document.createElement('div');
     pill.className = 'deck-embed-pill';
@@ -1334,12 +1450,12 @@ export class EmergensDeck extends ConceptToolElement {
     this.bindEmbedPickerEvents(embedHost, slide);
    }
    embedHost.addEventListener('pointerenter', () => {
-    const focused = this.root.activeElement;
+    const focused = /** @type {HTMLElement | null} */ (this.root.activeElement);
     if (focused?.dataset?.inlineField) focused.blur();
    });
    embedHost.addEventListener('pointerdown', e => {
     e.stopPropagation();
-    const focused = this.root.activeElement;
+    const focused = /** @type {HTMLElement | null} */ (this.root.activeElement);
     if (focused?.dataset?.inlineField) focused.blur();
    });
   } else if (embedHost) {
@@ -1360,30 +1476,13 @@ export class EmergensDeck extends ConceptToolElement {
   wireDeckTopbarAndThumbEvents(this, slide, revealTotal);
   const {startGroupBlockInteraction} = wireDeckDragAndLassoEvents(this, slide);
   wireDeckInlineAndBlockEvents(this, slide, {startGroupBlockInteraction});
+  wireMasterStageItems(this);
+  wireSlideBackAndDataEvents(this, slide);
   wireDeckModalEvents(this, slide);
  }
 
- applySuggestedEdit(review) {
-  if (!review?.targetId || typeof review.suggestedText !== 'string') return false;
-  const sep = review.targetId.indexOf(':');
-  if (sep < 0) return false;
-  const slideId = review.targetId.slice(0, sep);
-  const targetKey = review.targetId.slice(sep + 1);
-  const slide = this.doc?.slides?.find(s => s.id === slideId);
-  if (!slide) return false;
-  const selTxt = String(review.selectedText || '');
-  if (review.targetType === 'deck_freeblock') {
-   const fb = (slide.freeBlocks || []).find(b => b.id === targetKey);
-   if (!fb) return false;
-   const cur = String(fb.text || '');
-   const nextText = selTxt && cur.includes(selTxt) ? cur.replace(selTxt, review.suggestedText) : review.suggestedText;
-   return Boolean(this.op({type: 'slide.updateFreeBlock', slideId, blockId: targetKey, patch: {text: nextText}}));
-  }
-  const allowedFields = ['title', 'subtitle', 'body', 'leftTitle', 'leftBody', 'rightTitle', 'rightBody', 'quoteAuthor', 'notes'];
-  const field = allowedFields.includes(targetKey) ? targetKey : 'body';
-  const cur = String(slide[field] || '');
-  const nextVal = selTxt && cur.includes(selTxt) ? cur.replace(selTxt, review.suggestedText) : review.suggestedText;
-  return Boolean(this.op({type: 'slide.update', slideId, patch: {[field]: nextVal}}));
+ async applySuggestedEdit(review) {
+  return applyDeckSuggestedEdit(this, review);
  }
 }
 

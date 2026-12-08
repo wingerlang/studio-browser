@@ -71,13 +71,25 @@ export declare class EmergensMindmap extends ConceptToolElement {
         redo(): Promise<boolean>;
         clear(): void;
     };
-    saveState: string;
-    docAccess: unknown;
+    /** @type {'saved' | 'dirty' | 'saving'} */
+    saveState: 'saved' | 'dirty' | 'saving';
+    /** @type {Record<string, unknown> | null} */
+    docAccess: Record<string, unknown> | null;
+    /** @type {((state: unknown) => void) | null} */
+    onConvertToBoard: ((state: unknown) => void) | null;
+    _clickEditTimer: any;
+    _dblResetTimer: any;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
         destroy: () => void;
         openPalette: (opts?: {}) => any;
+        openDocumentPicker: (dialogOpts?: {}) => {
+            close: () => void;
+            isClosed: () => boolean;
+            list: import("../../types/suite.mjs").MountedConceptDocumentListHandle;
+            backdrop: any;
+        } | null;
         adapter: {
             toolUrl(id: any, targetTool?: string): string;
             listDocs(): Promise<any>;
@@ -115,8 +127,73 @@ export declare class EmergensMindmap extends ConceptToolElement {
             destroy: () => void;
             isOpen: () => boolean;
         };
+        facilitateBar: {
+            getState: () => import("../../types/core.mjs").FacilitateState | null;
+            setState: (next: any, source?: string) => import("../../types/core.mjs").FacilitateState | null;
+            getSummary: () => {
+                active: boolean;
+                locked: boolean;
+                icon: string;
+                label: string;
+                title: string;
+            };
+            isOpen: () => boolean;
+            open: () => boolean;
+            close: () => boolean;
+            toggle: () => boolean;
+            selectRecipe: (recipeId: any, opts?: {}) => import("../../types/core.mjs").FacilitateState | null;
+            startCustomTimer: (durationMs?: number) => import("../../types/core.mjs").FacilitateState | null;
+            toggleTimer: () => import("../../types/core.mjs").FacilitateState | null;
+            resetTimer: (durationMs?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            setPhase: (phaseIdOrIndex: any) => import("../../types/core.mjs").FacilitateState | null;
+            nextPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            prevPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            toggleVisibility: (key: any, forceVal?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            addRule: (ruleOrText: any) => any;
+            removeRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            toggleRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            tick: (extraContext?: {}, nowOverride?: undefined) => {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState;
+                triggeredRules: string[];
+                actions: (import("../../types/core.mjs").FacilitateAction & {
+                    ruleId: string;
+                })[];
+                skippedActions: {
+                    ruleId: string;
+                    action: import("../../core/facilitate.mjs").FacilitateAction;
+                    reason: string;
+                    capability: string;
+                }[];
+                blockedRules: {
+                    ruleId: string;
+                    reason: string;
+                    depth: number;
+                }[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                changed: boolean;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+            };
+            sync: () => void;
+            mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+            subscribe: (fn: any) => () => boolean;
+            destroy: () => void;
+        } | null;
     } | null;
-    docBarEl: Element | null;
+    docBarEl: HTMLElement | null;
     _lastSurfaceTheme: any;
     _lastTidySig: string;
     _lastTidyMode: any;
@@ -126,6 +203,7 @@ export declare class EmergensMindmap extends ConceptToolElement {
         ranges: any[];
         entra: any;
         streams: any;
+        messages: any;
         links: any[];
         media: any;
         samples: any;
@@ -144,8 +222,8 @@ export declare class EmergensMindmap extends ConceptToolElement {
     _onPointerDownMark: () => void;
     _onKeyDown: (e: any) => undefined;
     _onGlobalPointerDown: (e: any) => void;
-    wrapEl: Element | null | undefined;
-    wmEl: Element | null | undefined;
+    wrapEl: HTMLElement | null | undefined;
+    wmEl: HTMLElement | null | undefined;
     barEl: Element | null | undefined;
     canvasEl: Element | null | undefined;
     lassoEl: Element | null | undefined;
@@ -165,9 +243,9 @@ export declare class EmergensMindmap extends ConceptToolElement {
     attributeChangedCallback(name: any, _oldVal: any, newVal: any): void;
     activeThemeId(): any;
     setThemeInstant(id: any): void;
-    get server(): any;
+    get server(): string;
     get roomId(): string;
-    get mode(): any;
+    get mode(): string;
     get isAdmin(): boolean;
     get canEdit(): boolean;
     get perms(): {
@@ -203,6 +281,7 @@ export declare class EmergensMindmap extends ConceptToolElement {
         ranges: any[];
         entra: any;
         streams: any;
+        messages: any;
         links: any[];
         media: any;
         samples: any;
@@ -210,13 +289,29 @@ export declare class EmergensMindmap extends ConceptToolElement {
     getWidgetStateValue(id: any): any;
     getRoomTimerValue(id: any): any;
     getRoomContextValue(): {
-        doc: any;
-        actorId: any;
-        actor: any;
-        onlineCount: number;
-        onlineParticipants: any[];
-        participants: any[];
-        roomUrl: string;
+        actorId?: string;
+        trackDocCycle?: boolean;
+        graph?: unknown;
+        directory?: unknown;
+        labelRegistry?: unknown;
+        now?: string | number;
+        scopeId?: string;
+        workspace?: unknown;
+        attendanceStore?: unknown;
+        entraPeople?: unknown;
+        onlineCount?: number;
+        doc: (Record<string, unknown> & {
+            id?: string;
+            liveWidgets?: Record<string, unknown>;
+            audienceView?: boolean;
+        }) | null;
+        viewerPrincipalId: string;
+        audienceView: boolean;
+        embedDepth: number;
+        maxEmbedDepth: number;
+        visitedIds: Set<string>;
+        resolveGoal: (dsl: any, parsed?: null) => Record<string, unknown>;
+        resolveView: (dsl: any, nextCtx?: {}) => Record<string, unknown>;
     };
     updateOnlineChips(): void;
     handleWidgetAction(act: any): any;
@@ -253,7 +348,70 @@ export declare class EmergensMindmap extends ConceptToolElement {
     addNodeAtClientPoint(clientX: any, clientY: any): void;
     startEdit(id: any, initialChar?: null): void;
     navigateByArrow(key: any): void;
+    openLiveArkProjection(): Promise<any>;
     exportToBoard(): void;
+    generateContextMap(dsl?: string, opts?: {}): Promise<{
+        ok: boolean;
+        dsl: string;
+        title: string;
+        mindmapDoc: {
+            kind: string;
+            id: string;
+            title: string;
+            createdAt: number;
+            seq: number;
+            closedAt: null;
+            theme: string;
+            layoutMode: string;
+            detailMode: string;
+            permissions: {
+                editMode: string;
+                allowVotes: boolean;
+            };
+            timer: null;
+            watermark: null;
+            liveWidgets: {};
+            rootId: string;
+            people: {};
+            nodes: {
+                root: {
+                    id: string;
+                    parentId: null;
+                    text: string;
+                    description: string;
+                    hiddenNotes: string;
+                    tags: never[];
+                    color: string;
+                    collapsed: boolean;
+                    votes: never[];
+                    order: number;
+                    dx: number;
+                    dy: number;
+                    authorId: string;
+                    authorName: string;
+                    createdAt: number;
+                };
+            };
+        };
+        ops: Record<string, any>[];
+        summary: {
+            dsl: string;
+            totalItems: number;
+            concepts: number;
+            decisions: number;
+            goals: number;
+            participants: number;
+            events: number;
+            goalEval: {
+                current: number;
+                target: number;
+                uniqueParticipants: number;
+                summaryText: string;
+            } | null;
+            audienceView: boolean;
+            generatedAt: number;
+        };
+    } | null>;
     convertToBoard(): undefined;
     fitStage(layout: any, animate?: boolean): void;
     centerStage(layout: any): void;

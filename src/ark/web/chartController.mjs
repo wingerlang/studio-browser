@@ -2,21 +2,34 @@
 
 import {pushClipboardEntry} from '../../suite/clipboardHistory.mjs';
 import {getStudioTheme} from '../../suite/tokens.mjs';
-import {computeDefaultChartFrame, extractChartDataset, inferChartFromRange, renderChartSvg} from '../charts.mjs';
+import {computeDefaultChartFrame, computeDockChartSvgSize, extractChartDataset, inferChartFromRange, renderChartSvg} from '../charts.mjs';
 import {cellKey, parseRangeRef} from '../formula.mjs';
 import {canEditArk} from '../model.mjs';
 import {wireChartDirectDrag} from './chartDirectDrag.mjs';
+import {wireChartRangePickerEvents} from './chartRangePicker.mjs';
 
-export function applyChartRangeHighlight(host, rangeStr) {
+export function applyChartRangeHighlight(host, rangeStr, extraSeries = []) {
  if (!host.shell) return;
  for (const td of host.shell.querySelectorAll('.a-cell[data-chart-range-hl]')) delete td.dataset.chartRangeHl;
  const sheet = host.activeSheet();
- const parsed = sheet && rangeStr ? parseRangeRef(rangeStr, sheet.name) : null;
- if (!parsed) return;
- for (let r = parsed.start.row; r <= parsed.end.row; r++) {
-  for (let c = parsed.start.col; c <= parsed.end.col; c++) {
-   const td = host.shell.querySelector(`.a-cell[data-key="${cellKey(c, r)}"]`);
-   if (td) td.dataset.chartRangeHl = 'true';
+ const markRange = rStr => {
+  const parsed = sheet && rStr ? parseRangeRef(rStr, sheet.name) : null;
+  if (!parsed) return;
+  for (let r = parsed.start.row; r <= parsed.end.row; r++) {
+   for (let c = parsed.start.col; c <= parsed.end.col; c++) {
+    const td = host.shell.querySelector(`.a-cell[data-key="${cellKey(c, r)}"]`);
+    if (td) td.dataset.chartRangeHl = 'true';
+   }
+  }
+ };
+ markRange(rangeStr);
+ if (Array.isArray(extraSeries)) {
+  for (const es of extraSeries) {
+   if (es?.kind === 'series' && es.range) markRange(es.range);
+   else if (es?.kind === 'point' && es.cell) {
+    const td = host.shell.querySelector(`.a-cell[data-key="${es.cell}"]`);
+    if (td) td.dataset.chartRangeHl = 'true';
+   }
   }
  }
 }
@@ -25,7 +38,7 @@ export function previewChartRangeLive(host, chartId, rangeStr) {
  const sheet = host.activeSheet();
  const ch = sheet?.charts?.[chartId];
  if (!sheet || !ch || !host.shell) return;
- applyChartRangeHighlight(host, rangeStr);
+ applyChartRangeHighlight(host, rangeStr, ch.extraSeries);
  const pillBtn = host.shell.querySelector(`[data-chart-pick-range="${chartId}"]`);
  if (pillBtn) pillBtn.textContent = `⌖ ${rangeStr}`;
  const rangeInp = host.shell.querySelector(`[data-chart-range-input="${chartId}"]`);
@@ -38,12 +51,19 @@ export function previewChartRangeLive(host, chartId, rangeStr) {
  const themeMode = getStudioTheme(themeId).mode === 'light' ? 'light' : 'dark';
  const card = bodyEl.closest('.a-overlay-chart, .a-chart-card');
  const scale = host.gridZoom || 1;
- const w = card?.classList.contains('a-overlay-chart') ? Math.max(220, Math.round((ch.width || 440) * scale) - 20) : host.expandedChartId === ch.id ? 820 : 480;
- const h = card?.classList.contains('a-overlay-chart')
-  ? Math.max(120, Math.round((ch.height || 270) * scale) - 118)
-  : host.expandedChartId === ch.id
-    ? 260
-    : 196;
+ const containerWidth = host.shell.querySelector('.a-sheet-wrap')?.clientWidth || 960;
+ const dockCharts = Object.values(sheet?.charts || {}).filter(c => c?.placement === 'dock');
+ const hasLegend = (ds.series.length > 1 || ds.hasMultiverseShadow) && ch.type !== 'donut';
+ const dockSize = computeDockChartSvgSize({
+  dockHeight: host.dockChartHeight || 220,
+  containerWidth,
+  chartCount: Math.max(1, dockCharts.length),
+  isWide: host.expandedChartId === ch.id,
+  isPicking: host.editingChartRangeId === ch.id,
+  hasLegend
+ });
+ const w = card?.classList.contains('a-overlay-chart') ? Math.max(220, Math.round((ch.width || 440) * scale) - 20) : dockSize.width;
+ const h = card?.classList.contains('a-overlay-chart') ? Math.max(120, Math.round((ch.height || 270) * scale) - 118) : dockSize.height;
  const svgStr = renderChartSvg(ds, {
   type: ch.type,
   width: w,
@@ -271,7 +291,9 @@ export function wireChartEvents(host, s, sheet) {
    e.stopPropagation();
    const id = btn.dataset.chartPickRange;
    host.selectedChartId = id;
-   host.editingChartRangeId = host.editingChartRangeId === id ? null : id;
+   const nextId = host.editingChartRangeId === id ? null : id;
+   host.editingChartRangeId = nextId;
+   if (!nextId) host.chartPickMode = 'replace';
    host.render();
    if (host.editingChartRangeId === id) requestAnimationFrame(() => host.shell?.querySelector(`[data-chart-range-input="${id}"]`)?.focus?.());
   });
@@ -289,7 +311,10 @@ export function wireChartEvents(host, s, sheet) {
    const nextEditId = canEdit ? id : host.editingChartRangeId;
    const changed = host.selectedChartId !== id || host.editingChartRangeId !== nextEditId;
    host.selectedChartId = id;
-   if (canEdit) host.editingChartRangeId = id;
+   if (canEdit) {
+    if (host.editingChartRangeId !== id) host.chartPickMode = 'replace';
+    host.editingChartRangeId = id;
+   }
    if (changed) host.render();
   });
  });
@@ -312,6 +337,7 @@ export function wireChartEvents(host, s, sheet) {
    e.stopPropagation();
    host.editingChartRangeId = null;
    host.isPickingChartRange = false;
+   host.chartPickMode = 'replace';
    host.render();
   });
  });
@@ -338,6 +364,7 @@ export function wireChartEvents(host, s, sheet) {
     if (ch && parsed) {
      const nextRange = `${parsed.start.key}:${parsed.end.key}`;
      host.editingChartRangeId = null;
+     host.chartPickMode = 'replace';
      host.sendOp({
       ...ch,
       type: 'chart:upsert',
@@ -351,6 +378,7 @@ export function wireChartEvents(host, s, sheet) {
    } else if (e.key === 'Escape') {
     e.preventDefault();
     host.editingChartRangeId = null;
+    host.chartPickMode = 'replace';
     host.render();
    }
   });
@@ -462,7 +490,13 @@ export function wireChartEvents(host, s, sheet) {
   let lastH = startH;
   const onMove = mv => {
    lastH = Math.max(160, Math.min(520, Math.round(startH + (mv.clientY - startY))));
-   if (dock) dock.style.setProperty('--a-dock-h', `${lastH}px`);
+   if (dock) {
+    dock.style.setProperty('--a-dock-h', `${lastH}px`);
+    const nextSize = computeDockChartSvgSize({dockHeight: lastH});
+    dock.querySelectorAll('.a-chart-dock-body').forEach(b => {
+     b.style.height = `${nextSize.bodyHeight}px`;
+    });
+   }
   };
   const onUp = () => {
    globalThis.removeEventListener('pointermove', onMove);
@@ -475,4 +509,5 @@ export function wireChartEvents(host, s, sheet) {
   globalThis.addEventListener('pointermove', onMove);
   globalThis.addEventListener('pointerup', onUp);
  });
+ wireChartRangePickerEvents(host, {applyChartRangeHighlight, previewChartRangeLive});
 }

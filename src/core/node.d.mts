@@ -10,12 +10,13 @@ export declare function normalizeExternalBinding(raw: Record<string, any>): any;
 /**
  * Skapar och normaliserar en universell Concept-nod.
  * @param {Record<string, any>} input
- * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string }} [opts]
+ * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string, changeSetId?: string | null }} [opts]
  */
 export declare function createNode(input: Record<string, any>, { actorId, now, idGenerator }?: {
     actorId?: string;
     now?: number | string;
     idGenerator?: () => string;
+    changeSetId?: string | null;
 }): any;
 /**
  * Skapar en grafcontainer för Concept-noder med förälder->barn-index.
@@ -40,12 +41,13 @@ export declare function wouldCreateParentCycle(graph: ReturnType<typeof createNo
  * Lägger till en ny nod i grafen (med duplikat- och cykelskydd).
  * @param {ReturnType<typeof createNodeGraph>} graph
  * @param {Record<string, any>} nodeInput
- * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string }} [opts]
+ * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string, changeSetId?: string | null }} [opts]
  */
 export declare function addNode(graph: ReturnType<typeof createNodeGraph>, nodeInput: Record<string, any>, opts?: {
     actorId?: string;
     now?: number | string;
     idGenerator?: () => string;
+    changeSetId?: string | null;
 }): any;
 /** @param {ReturnType<typeof createNodeGraph>} graph @param {string} id */
 export declare function getNode(graph: ReturnType<typeof createNodeGraph>, id: string): any;

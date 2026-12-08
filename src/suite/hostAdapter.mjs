@@ -12,6 +12,11 @@
  * @property {Array<Record<string, unknown>>} dataSources
  * @property {((ctx: { roomId: string, tool?: string, server?: string } | string) => string) | null} shareUrlBuilder
  * @property {((tool: string, title?: string) => Promise<unknown>) | null} createRoom
+ * @property {((opts?: import('../types/suite.d.mts').ConceptDocumentFilterOptions) => Promise<ReadonlyArray<Record<string, unknown>>>) | null} listDocuments
+ * @property {((item: import('../types/suite.d.mts').ConceptDocumentListItem, opts?: { newTab?: boolean }) => void | Promise<unknown>) | null} openDocument
+ * @property {((opts: { tool: string, title?: string, template?: string, visibility?: string }) => Promise<Record<string, unknown> | null>) | null} createDocument
+ * @property {((documentId: string, pinned: boolean) => void | Promise<void>) | null} togglePinDocument
+ * @property {((documentId: string) => void | Promise<void>) | null} recordVisit
  */
 
 /** @type {Readonly<HostAdapterConfig>} */
@@ -24,7 +29,12 @@ const DEFAULT_HOST_ADAPTER = Object.freeze({
  defaultOrganizationName: '',
  dataSources: [],
  shareUrlBuilder: null,
- createRoom: null
+ createRoom: null,
+ listDocuments: null,
+ openDocument: null,
+ createDocument: null,
+ togglePinDocument: null,
+ recordVisit: null
 });
 
 /** @type {HostAdapterConfig} */
@@ -47,7 +57,12 @@ export function configureHostAdapter(overrides = {}) {
   ...(typeof overrides.defaultOrganizationName === 'string' ? {defaultOrganizationName: overrides.defaultOrganizationName.trim()} : {}),
   ...(Array.isArray(overrides.dataSources) ? {dataSources: overrides.dataSources.map(ds => ({...ds}))} : {}),
   ...(overrides.shareUrlBuilder === null || typeof overrides.shareUrlBuilder === 'function' ? {shareUrlBuilder: overrides.shareUrlBuilder} : {}),
-  ...(overrides.createRoom === null || typeof overrides.createRoom === 'function' ? {createRoom: overrides.createRoom} : {})
+  ...(overrides.createRoom === null || typeof overrides.createRoom === 'function' ? {createRoom: overrides.createRoom} : {}),
+  ...(overrides.listDocuments === null || typeof overrides.listDocuments === 'function' ? {listDocuments: overrides.listDocuments} : {}),
+  ...(overrides.openDocument === null || typeof overrides.openDocument === 'function' ? {openDocument: overrides.openDocument} : {}),
+  ...(overrides.createDocument === null || typeof overrides.createDocument === 'function' ? {createDocument: overrides.createDocument} : {}),
+  ...(overrides.togglePinDocument === null || typeof overrides.togglePinDocument === 'function' ? {togglePinDocument: overrides.togglePinDocument} : {}),
+  ...(overrides.recordVisit === null || typeof overrides.recordVisit === 'function' ? {recordVisit: overrides.recordVisit} : {})
  };
  return getHostAdapter();
 }

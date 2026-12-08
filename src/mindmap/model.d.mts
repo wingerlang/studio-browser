@@ -144,6 +144,32 @@ export declare const MINDMAP_OPS: {
             widgets: boolean;
         };
     };
+    'projection.bind'(state: any, op: any, actor: any, at: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            all: boolean;
+        };
+    };
+    'projection.unbind'(state: any, op: any, actor: any): {
+        ok: boolean;
+        error: any;
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            all?: undefined;
+        };
+    } | {
+        ok: boolean;
+        state: any;
+        touched: {
+            all: boolean;
+        };
+    };
 };
 export declare function applyMindmapOp(state: any, op: any, actor?: {
     id: string;

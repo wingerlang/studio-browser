@@ -1,9 +1,12 @@
 // Concept Magic Finder (T-1508 / T-1512): Universell Infoga-brygga med drill-down, kopia/live/genväg, filer, bilder och externa källor.
 
 import {extractArkKpis, extractArkRangeTable} from '../ark/model.mjs';
+import {executeQueryDsl} from '../core/queryDsl.mjs';
 import {looksLikeChecklist, parseAnyDataToTable, parseChecklistText} from '../notes/parsers.mjs';
+import {foldSv} from './commands.mjs';
 import {consumePendingPaletteIntent, openCommandPalette} from './commandPalette.mjs';
 import {getHostAdapter} from './hostAdapter.mjs';
+import {fetchRemoteWorkspacePaletteQuery, queryWorkspaceForPalette} from './paletteDslBridge.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
@@ -711,6 +714,48 @@ function readLocalFile(file) {
 }
 
 /**
+ * Filtrerar Magic Finder-objekt via gemensamma Zero-Leak Concept-DSL (`queryDsl`).
+ * @param {Array<Record<string, any>>} items
+ * @param {string} [query]
+ * @param {{ category?: string, viewerPrincipalId?: string, graph?: any, directory?: any, labelRegistry?: any, audienceView?: boolean, now?: number | string }} [ctx]
+ */
+export function filterFinderItems(items, query = '', ctx = {}) {
+ const category = String(ctx.category || 'all');
+ const base = (Array.isArray(items) ? items : []).filter(it => it && (category === 'all' || it.category === category));
+ const q = String(query || '').trim();
+ if (!q) return executeQueryDsl(base, '', ctx).items;
+ const wrapped = base.map(it => ({
+  ...it,
+  itemType: it.itemType || it.kind || it.category || 'facet',
+  appType: it.sourceTool || it.category || it.appType || null,
+  _orig: it,
+  _haystack:
+   `${it.title || ''} ${it.text || ''} ${it.subtitle || ''} ${foldSv(`${it.title || ''} ${it.text || ''} ${it.subtitle || ''}`)} ${(it.tags || []).join(' ')}`.toLowerCase()
+ }));
+ return executeQueryDsl(wrapped, q, ctx).items.map(it => it._orig);
+}
+
+/**
+ * Söker tvärs över `workspaceIndex` (coreStore, legacy & Source) för Magic Finder / `Ctrl+K` med `0 count-leak`.
+ * @param {Parameters<typeof queryWorkspaceForPalette>[0]} workspaceInput
+ * @param {string} [query]
+ * @param {Parameters<typeof filterFinderItems>[2]} [ctx]
+ */
+export function searchWorkspaceFinder(workspaceInput, query = '', ctx = {}) {
+ return queryWorkspaceForPalette(workspaceInput, query, ctx).items;
+}
+
+/**
+ * Fullständig DSL-sökning över `workspaceIndex` inkl. `totalCount`, `count`, `goal` och `suggestions` (`0 count-leak`).
+ * @param {Parameters<typeof queryWorkspaceForPalette>[0]} workspaceInput
+ * @param {string} [query]
+ * @param {Record<string, any>} [ctx]
+ */
+export function queryWorkspaceFinder(workspaceInput, query = '', ctx = {}) {
+ return queryWorkspaceForPalette(workspaceInput, query, ctx);
+}
+
+/**
  * Öppnar Studio Magic Finder / den gemensamma Ctrl+K-kommandopaletten.
  */
 export function openMagicFinder(opts = {}) {
@@ -727,6 +772,10 @@ export function openMagicFinder(opts = {}) {
    INSERT_MODES,
    extractRoomSlices,
    extractFileSlices,
+   filterFinderItems,
+   searchWorkspaceFinder,
+   queryWorkspaceForPalette,
+   fetchRemoteWorkspacePaletteQuery,
    prepareFinderInsertItems,
    listFinderProviders,
    fetchHostBuiltinItems,

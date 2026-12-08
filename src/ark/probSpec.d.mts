@@ -22,29 +22,23 @@ export declare function formatCompactProbNumber(num: number, unit?: ProbUnit): s
  * @returns {any | null}
  */
 export declare function parseProbabilisticSpec(raw: unknown): any | null;
-/**
- * Dra ett deterministiskt stickprov från en parsad probabilistisk specifikation.
+/** Dra ett deterministiskt stickprov från en parsad probabilistisk specifikation.
  * @param {any} spec
  * @param {{ next: () => number }} rng
- * @returns {number}
- */
+ * @returns {number} */
 export declare function sampleProbabilisticSpec(spec: any, rng: {
     next: () => number;
 }): number;
-/**
- * Skapa en anonymiserad/jitterad version av ett probabilistiskt celluttryck (bevarar syntax/typ).
+/** Skapa en anonymiserad/jitterad version av ett probabilistiskt celluttryck (bevarar syntax/typ).
  * @param {string} raw
  * @param {{ float: (a: number, b: number, d?: number) => number }} prng
- * @returns {string}
- */
+ * @returns {string} */
 export declare function jitterProbabilisticSpec(raw: string, prng: {
     float: (a: number, b: number, d?: number) => number;
 }): string;
-/**
- * Kort läsbar sammanfattning på svenska av en probabilistisk cell.
+/** Kort läsbar sammanfattning på svenska av en probabilistisk cell.
  * @param {any} spec
- * @returns {string}
- */
+ * @returns {string} */
 export declare function describeProbSpec(spec: any): string;
 /** @type {ReadonlyArray<{id: string, name: string, sig: string, desc: string, insert: string, example: string, aliases: string[]}>} */
 export declare const PROB_QUICK_TEMPLATES: ReadonlyArray<{
@@ -56,11 +50,9 @@ export declare const PROB_QUICK_TEMPLATES: ReadonlyArray<{
     example: string;
     aliases: string[];
 }>;
-/**
- * Matcha `?` eller `~` i cell-/formelfältet för snabbförslag av osäkerhetsuttryck.
+/** Matcha `?` eller `~` i cell-/formelfältet för snabbförslag av osäkerhetsuttryck.
  * @param {string} rawInput
- * @returns {Array<{id: string, name: string, sig: string, desc: string, insert: string}>}
- */
+ * @returns {Array<{id: string, name: string, sig: string, desc: string, insert: string}>} */
 export declare function matchProbAutocomplete(rawInput: string): Array<{
     id: string;
     name: string;

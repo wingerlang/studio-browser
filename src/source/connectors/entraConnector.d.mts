@@ -31,6 +31,7 @@ export declare function normalizeEntraUser(raw: any, { sourceId, connectorId, no
         kc: string;
         cs: string;
         roles: string;
+        principalId?: string | undefined;
         accountEnabled: boolean;
     };
     status: string;
@@ -78,6 +79,7 @@ export declare function buildEntraDeltaOps(payload: any, { sourceId, connectorId
                 kc: string;
                 cs: string;
                 roles: string;
+                principalId?: string | undefined;
                 accountEnabled: boolean;
             };
             status: string;
@@ -117,45 +119,18 @@ export declare function createEntraSourceState({ id, title, now }?: {
     theme: string;
     surface: string;
     objects: {
-        obj_org_1: {
-            id: any;
-            kind: any;
-            title: string;
-            summary: string;
-            body: string;
-            category: string;
-            tags: string[];
-            fields: {};
-            media: ({
-                blobId: any;
-                url: string;
-                thumbUrl: string;
-                mime: string;
-                filename: string;
-                width: number | null;
-                height: number | null;
-            } | null)[];
-            parentId: any;
-            status: any;
-            visibility: any;
-            starred: boolean;
-            manualCurated: boolean;
-            sourceRef: {
-                sourceId: string;
-                connectorId: string;
-                externalId: string;
-                fingerprint: string;
-                syncedAt: number;
-            } | null;
-            createdAt: number;
-            updatedAt: number;
-            createdBy: string;
-        };
+        obj_org_1: any;
     };
     rules: {
         id: any;
         name: string;
         enabled: boolean;
+        mode: any;
+        dsl?: any;
+        parsedWhen?: (import("../../types/core.mjs").FacilitateCondition & {
+            filter?: ReturnType<typeof import("../../core/dslGrammar.mjs").parseDslFilter>;
+            widget?: string;
+        }) | undefined;
         match: {
             kind: any;
             titleContains: string;
@@ -170,6 +145,7 @@ export declare function createEntraSourceState({ id, title, now }?: {
             addTags: string[];
             status: any;
             visibility: any;
+            boundConceptId: any;
         };
     }[];
     views: {
@@ -210,6 +186,7 @@ export declare function syncEntraDelta(currentState: any, payload: any, { actor,
 /** Extraherar aktiva personer ur ett `src_entra`-tillstånd. */
 export declare function listEntraPeople(entraState: any): {
     id: any;
+    principalId?: string | undefined;
     displayName: string;
     handle: string;
     aliases: string[];
@@ -286,6 +263,8 @@ export declare function buildEntraCatalogEntries(entraState: any, { actor }?: {
     handle: string;
     displayName: string;
     office: string;
+    mail: string;
+    jobTitle: string;
     visibility: string;
     label: string;
     insertText: string;
@@ -295,6 +274,8 @@ export declare function buildEntraCatalogEntries(entraState: any, { actor }?: {
     handle?: undefined;
     displayName?: undefined;
     office?: undefined;
+    mail?: undefined;
+    jobTitle?: undefined;
     kind: string;
     id: string;
     visibility: string;

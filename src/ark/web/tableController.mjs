@@ -1,5 +1,6 @@
 // Tabellramar, sökning, kolumnfilter, totalrader och flytande tabellist för Concept | Ark.
 
+import {createIconEl} from '../../suite/icons.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 import {cellKey, colIndexToLabel} from '../formula.mjs';
 import {canEditArk} from '../model.mjs';
@@ -91,7 +92,7 @@ export function createTableFromSelection(host, explicitName = '') {
   range,
   bandedRows: true
  });
- host.showToast(`Skapade sök- och sorteringsbar tabell (${range}) ✓`);
+ host.showToast(`Skapade sök- och sorteringsbar tabell (${range})`);
 }
 
 export function syncTableSelectionUi(host, forceRebuild = false) {
@@ -134,7 +135,7 @@ export function buildTableBarElement(host, sheet, tbl) {
  const dismissBtn = document.createElement('button');
  dismissBtn.type = 'button';
  dismissBtn.className = 'a-btn a-table-dismiss';
- dismissBtn.textContent = '✕';
+ dismissBtn.textContent = '×';
  dismissBtn.title = 'Dölj tabellverktyg (Esc)';
  dismissBtn.setAttribute('aria-label', 'Stäng tabellverktyg (Esc)');
  dismissBtn.addEventListener('click', e => {
@@ -254,6 +255,19 @@ export function buildTableBarElement(host, sheet, tbl) {
      patch: {showTotalsRow: !tbl.showTotalsRow}
     });
    }),
+   mkBtn(
+    `a-btn${host.tableSmartPopId === tbl.id ? ' on' : ''}`,
+    'tableSmartTrigger',
+    '✦ Smarta verktyg ▾',
+    e => {
+     e.stopPropagation();
+     const nextId = host.tableSmartPopId === tbl.id ? null : tbl.id;
+     host.closeAllPopovers();
+     host.tableSmartPopId = nextId;
+     host.render();
+    },
+    'Aggregera, vänd rader, transponera, dubbletter och beräknade kolumner'
+   ),
    mkBtn('a-btn', 'tableAddRow', '+ Rad i tabell', () => {
     const tb = parseTableBounds(tbl, sheet.name);
     if (!tb) return;
@@ -274,7 +288,7 @@ export function buildTableBarElement(host, sheet, tbl) {
      });
     }
    }),
-   mkBtn('a-btn primary', 'tableChart', '📈 Diagram', () => {
+   mkBtn('a-btn primary', 'tableChart', '', () => {
     host.createChartFromSelection(tbl.name, tbl.id);
    }),
    mkBtn(
@@ -292,6 +306,12 @@ export function buildTableBarElement(host, sheet, tbl) {
     'Ta bort tabellramen (data finns kvar)'
    )
   );
+  const chartBtn = actionsWrap.querySelector('[data-table-chart]');
+  if (chartBtn) {
+   const lbl = document.createElement('span');
+   lbl.textContent = ' Diagram';
+   chartBtn.append(createIconEl('lineChart', {size: 12}), lbl);
+  }
  }
 
  actionsWrap.append(dismissBtn);

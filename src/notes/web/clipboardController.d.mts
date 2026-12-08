@@ -1,4 +1,6 @@
 export declare function pageToTransferItems(page: any, sourceRoomId?: string): ({
+    rows?: undefined;
+    items?: undefined;
     kind: string;
     title: string;
     color: any;
@@ -10,9 +12,8 @@ export declare function pageToTransferItems(page: any, sourceRoomId?: string): (
     sourceBlockId: any;
     blockKind: string;
     checklistItems?: undefined;
-    items?: undefined;
-    rows?: undefined;
 } | {
+    rows?: undefined;
     kind: string;
     title: string;
     items: any;
@@ -25,8 +26,8 @@ export declare function pageToTransferItems(page: any, sourceRoomId?: string): (
     sourcePageId: any;
     sourceBlockId: any;
     blockKind: string;
-    rows?: undefined;
 } | {
+    rows?: undefined;
     checklistItems?: undefined;
     kind: string;
     title: string;
@@ -39,7 +40,6 @@ export declare function pageToTransferItems(page: any, sourceRoomId?: string): (
     sourcePageId: any;
     sourceBlockId: any;
     blockKind: string;
-    rows?: undefined;
 } | {
     checklistItems?: undefined;
     kind: string;
@@ -55,9 +55,9 @@ export declare function pageToTransferItems(page: any, sourceRoomId?: string): (
     sourceBlockId: any;
     blockKind: any;
 } | {
-    checklistItems?: undefined;
-    items?: undefined;
     rows?: undefined;
+    items?: undefined;
+    checklistItems?: undefined;
     sourceBlockId?: undefined;
     kind: string;
     title: string;

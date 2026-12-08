@@ -5,6 +5,7 @@ import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {bindConceptChipInteractions, convertTokenToPlainText} from '../../suite/conceptChips.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {createToolFacilitateHooks} from '../../suite/docBarFacilitate.mjs';
 import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {bindItemMetaBarDelegation} from '../../suite/itemMetaBar.mjs';
 import {canVoteInLiveWidgets} from '../../suite/liveWidgets.mjs';
@@ -13,6 +14,7 @@ import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
 import {attachUniversalTextFormatShortcuts, toggleMarkdownWholeText} from '../../suite/textFormat.mjs';
 import {createSuiteSearchController} from '../../suite/tokens.mjs';
 import {canEdit} from '../model.mjs';
+import {isEmbeddedBoardHost} from './boardConstants.mjs';
 import {toast} from './fx.mjs';
 import {openEmbedFocus, openExport} from './panels.mjs';
 import {bindBoardParticipantsDrawer} from './renderParticipantsAndBanners.mjs';
@@ -35,7 +37,7 @@ export function bindBoardWorkspaceShell(el, signal) {
   onRename: title => {
    if (title && title !== el.doc?.title) {
     el.op({type: 'board.title', title});
-    if (!el.hasAttribute('embed') && !el.hasAttribute('in-studio')) document.title = title;
+    if (!isEmbeddedBoardHost(el)) document.title = title;
     el.dispatchEvent(new CustomEvent('board-title-change', {detail: {title, boardId: el.boardId}, bubbles: true, composed: true}));
    }
   },
@@ -44,7 +46,53 @@ export function bindBoardWorkspaceShell(el, signal) {
    el.docAccess = access;
    el.docBar?.sync();
   },
-  onToast: msg => toast(el.boardEl, msg)
+  onToast: msg => toast(el.boardEl, msg),
+  ...createToolFacilitateHooks({
+   getDoc: () => el.doc,
+   setDocFacilitate: nextFac => {
+    if (el.doc) el.doc = {...el.doc, facilitate: nextFac};
+   },
+   canControl: () => Boolean(el.isAdmin),
+   getContext: () => ({
+    noteCount: Object.keys(el.doc?.notes || {}).length,
+    pickCount: Object.values(el.doc?.notes || {}).reduce((s, n) => s + (n.picks?.length || 0), 0)
+   }),
+   onLockEditing: locked => {
+    if (el.doc) void el.op({type: 'board.settings', patch: {frozen: locked}});
+   },
+   onRevealHidden: show => {
+    if (!el.doc) return;
+    void el.op({type: 'board.settings', patch: {picksHidden: !show}});
+    if (show && el.doc.settings?.ghost) void el.op({type: 'round.reveal'});
+   },
+   onAnonymousVotes: anon => {
+    if (el.doc) void el.op({type: 'board.settings', patch: {anonymous: anon}});
+   },
+   onSyncTimer: timer => {
+    if (!el.doc) return;
+    if (timer?.running && timer.endsAt) {
+     const sec = Math.max(5, Math.ceil((timer.endsAt - Date.now()) / 1000));
+     void el.op({type: 'timer.start', seconds: sec, label: timer.label || ''});
+    } else if (el.doc.settings?.timer) {
+     void el.op({type: 'timer.stop'});
+    }
+   },
+   onPingMention: action => {
+    el.dispatchEvent(
+     new CustomEvent('concept-chat-ping', {
+      bubbles: true,
+      composed: true,
+      detail: {target: action.targetId || '@alla', message: action.message || '', sourceLabel: 'Board'}
+     })
+    );
+    toast(el.boardEl, `📣 ${action.targetId || '@alla'}`);
+   },
+   onToast: msg => toast(el.boardEl, msg),
+   onAfterChange: () => {
+    if (el.doc && el.me) el.queueRender();
+    else el.docBar?.sync();
+   }
+  })
  });
  el.applyTheme();
  el.mediaQuery?.addEventListener?.('change', el.onSystemTheme, {signal});
@@ -92,8 +140,9 @@ export function bindBoardWorkspaceShell(el, signal) {
    isReadOnly: () => Boolean(el.doc?.closedAt && !el.isAdmin),
    getMeta: targetId => el.doc?.notes?.[targetId]?.meta || null,
    onOp: async op => {
-    await el.op({...op, id: op.targetId});
-    return el.doc?.notes?.[op.targetId]?.meta || null;
+    const targetId = String(op.targetId || '');
+    await el.op({...op, id: targetId});
+    return el.doc?.notes?.[targetId]?.meta || null;
    }
   })
  );
@@ -102,7 +151,7 @@ export function bindBoardWorkspaceShell(el, signal) {
   hostEl: el,
   getRoomId: () => el.boardId,
   getTargetForSelection: sel => {
-   const noteId = sel.anchorEl?.closest?.('.note[data-id]')?.dataset?.id;
+   const noteId = /** @type {HTMLElement | null} */ (sel.anchorEl?.closest?.('.note[data-id]'))?.dataset?.id;
    const note = noteId ? el.doc?.notes?.[noteId] : null;
    if (!note) return null;
    return {
@@ -120,7 +169,7 @@ export function bindBoardWorkspaceShell(el, signal) {
   getCatalog: () => el._graphCatalog,
   canEdit: chipEl => {
    if (!el.doc || !el.me) return false;
-   const noteId = chipEl?.closest?.('.note')?.dataset?.id;
+   const noteId = /** @type {HTMLElement | null} */ (chipEl?.closest?.('.note'))?.dataset?.id;
    const note = noteId ? el.doc.notes?.[noteId] : null;
    return note ? canEdit(el.doc, note, el.me).ok : Boolean(el.isAdmin);
   },
@@ -143,7 +192,7 @@ export function bindBoardWorkspaceShell(el, signal) {
     })
    ),
   onConvertToText: ({chipEl, raw, plain, occurrence}) => {
-   const noteId = chipEl?.closest?.('.note[data-id]')?.dataset?.id;
+   const noteId = /** @type {HTMLElement | null} */ (chipEl?.closest?.('.note[data-id]'))?.dataset?.id;
    const note = noteId ? el.doc?.notes?.[noteId] : null;
    if (!note || !canEdit(el.doc, note, el.me).ok) return;
    if (note.kind === 'ticket' && chipEl.closest?.('.ticket-title'))
@@ -152,7 +201,7 @@ export function bindBoardWorkspaceShell(el, signal) {
   },
   onUpdateToken: ({parentEditable, chipEl, oldRaw, newRaw, occurrence}) => {
    if (!oldRaw || oldRaw === newRaw || (parentEditable && el.root?.activeElement === parentEditable)) return;
-   const noteId = chipEl?.closest?.('.note[data-id]')?.dataset?.id;
+   const noteId = /** @type {HTMLElement | null} */ (chipEl?.closest?.('.note[data-id]'))?.dataset?.id;
    const note = noteId ? el.doc?.notes?.[noteId] : null;
    if (!note || !canEdit(el.doc, note, el.me).ok) return;
    if (note.kind === 'ticket' && chipEl.closest?.('.ticket-title')) {

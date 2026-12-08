@@ -2,6 +2,7 @@
 
 import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {buildBoardSampleOps} from '../../suite/sampleGenerators.mjs';
+import {isEmbeddedBoardHost} from './boardConstants.mjs';
 
 export function startBoardEdit(el, id, {fresh = false} = {}) {
  if (el.editing && el.editing !== id) stopBoardEdit(el);
@@ -185,7 +186,7 @@ export function startBoardTitleEdit(el) {
   const next = input.value.trim();
   if (save && next && next !== original) {
    el.op({type: 'board.title', title: next});
-   if (!el.hasAttribute('embed') && !el.hasAttribute('in-studio')) document.title = next;
+   if (!isEmbeddedBoardHost(el)) document.title = next;
    el.dispatchEvent(new CustomEvent('board-title-change', {detail: {title: next, boardId: el.boardId}, bubbles: true, composed: true}));
   }
   el.$('.topbar')._sig = null;

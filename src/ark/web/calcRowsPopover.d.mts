@@ -12,9 +12,9 @@ export declare function renderCalcRowsPopoverHtml({ prefs, analysis }?: {
 }): string;
 /**
  * Kopplar klick- och växlingshändelser inuti beräkningsradernas popover.
- * @param {{ popEl: HTMLElement | null, onChange?: (patch: Record<string, unknown>) => void }} opts
+ * @param {{ popEl?: HTMLElement | null, onChange?: (patch: Record<string, unknown>) => void }} [opts]
  */
 export declare function wireCalcRowsPopover({ popEl, onChange }?: {
-    popEl: HTMLElement | null;
+    popEl?: HTMLElement | null;
     onChange?: (patch: Record<string, unknown>) => void;
 }): void;

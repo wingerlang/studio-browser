@@ -8,11 +8,13 @@ import {findIdsInRect, normalizeRect, toggleSelection} from '../../suite/tokens.
 import {EDITABLE_CE_SEL} from './deckConstants.mjs';
 
 const SLIDE_IGNORE_SEL =
- 'button, input, textarea, select, a, [contenteditable], [data-free-block], [data-drag-block], [data-stage-resize], [data-embed-mount], .deck-embed-frame, .deck-master-header, .deck-master-footer, .deck-master-side, .deck-chapter-bar, .deck-slide-number, .deck-auto-badge, .deck-smart-actions, .deck-qa-stage, .deck-toc-list, .deck-upcoming, .deck-source-head, .deck-source-gallery, .deck-source-list, .deck-inline-add';
+ 'button, input, textarea, select, a, [contenteditable], [data-free-block], [data-drag-block], [data-stage-resize], [data-embed-mount], [data-master-item], .deck-embed-frame, .deck-master-item, .deck-master-stamp, .deck-chapter-bar, .deck-slide-number, .deck-auto-badge, .deck-smart-actions, .deck-qa-stage, .deck-toc-list, .deck-upcoming, .deck-source-head, .deck-source-gallery, .deck-source-list, .deck-inline-add, .deck-slide-back';
+const INSERT_CONTROL_IGNORE_SEL =
+ 'button, input, textarea, select, a, [data-stage-resize], [data-fb-resize], .deck-fb-bar, [data-fb-drag-pill], [data-master-item], .deck-slide-back';
 const DBLCLICK_IGNORE_SEL =
- 'button, input, textarea, select, a, .deck-free-block, [data-free-block], [data-inline-field], [data-inline-bullet], [data-kpi-idx], [data-stage-resize], [data-block-resize], [data-fb-resize], [data-grip], [data-fb-grip], [data-embed-mount], .deck-embed-frame, .deck-master-header, .deck-master-footer, .deck-master-side, .deck-chapter-bar, .deck-slide-number, .deck-auto-badge, .deck-smart-actions, .deck-qa-stage, .deck-toc-list, .deck-upcoming, .deck-source-head, .deck-source-gallery, .deck-source-list, .deck-inline-add, .deck-fb-bar';
+ 'button, input, textarea, select, a, .deck-free-block, [data-free-block], [data-inline-field], [data-inline-bullet], [data-kpi-idx], [data-stage-resize], [data-block-resize], [data-fb-resize], [data-grip], [data-fb-grip], [data-fb-drag-pill], [data-embed-mount], [data-master-item], .deck-embed-frame, .deck-master-item, .deck-master-stamp, .deck-chapter-bar, .deck-slide-number, .deck-auto-badge, .deck-smart-actions, .deck-qa-stage, .deck-toc-list, .deck-upcoming, .deck-source-head, .deck-source-gallery, .deck-source-list, .deck-inline-add, .deck-fb-bar, .deck-slide-back';
 const CONTROL_IGNORE_SEL =
- 'button, input, textarea, select, a, .c-chip, [data-embed-mount], [data-block-resize], [data-fb-resize], .deck-fb-bar, [data-kpi-del], [data-kpi-add], [data-toc-jump], [data-toc-hide], [data-lift-uid], [data-add-bullet]';
+ 'button, input, textarea, select, a, .c-chip, [data-embed-mount], [data-block-resize], [data-fb-resize], .deck-fb-bar, [data-fb-drag-pill], [data-kpi-del], [data-kpi-add], [data-toc-jump], [data-toc-hide], [data-lift-uid], [data-add-bullet]';
 
 function wireSlideLassoAndContextMenu(el, slideEl, slide) {
  let suppressSlideClick = false;
@@ -83,12 +85,14 @@ function wireSlideLassoAndContextMenu(el, slideEl, slide) {
   });
   slideEl.addEventListener('click', e => {
    if (e.button !== 0 || e.defaultPrevented || suppressSlideClick) return;
-   if (e.target?.closest?.(SLIDE_IGNORE_SEL)) return;
-   if (el.insertTool) {
+   if (el.insertTool && !e.target?.closest?.(INSERT_CONTROL_IGNORE_SEL)) {
+    e.preventDefault();
+    e.stopPropagation();
     el._lastFocusedWasEditable = false;
     void el.insertFreeBlockAt(slide, el.insertTool, e.clientX, e.clientY);
     return;
    }
+   if (e.target?.closest?.(SLIDE_IGNORE_SEL)) return;
    el._lastFocusedWasEditable = false;
    const active = el.root?.activeElement;
    el.selectedBlockIds = new Set();
@@ -126,7 +130,7 @@ function wireSlideLassoAndContextMenu(el, slideEl, slide) {
  }
 
  slideEl?.addEventListener('contextmenu', e => {
-  if (!slide || e.target?.closest?.('[data-embed-mount]')) return;
+  if (!slide || e.target?.closest?.('[data-embed-mount], [data-master-item]')) return;
   e.preventDefault();
   e.stopPropagation();
   const slideFreeBlocks = Array.isArray(slide.freeBlocks) ? slide.freeBlocks : [];
@@ -153,6 +157,14 @@ function wireSlideLassoAndContextMenu(el, slideEl, slide) {
          : []),
         {divider: true},
         {
+         label: el.flippedSlideId === slide.id ? '↩ Vänd tillbaka (Framsida)' : '🔄 Vänd slide / Datakälla',
+         onSelect: () => {
+          el.flippedSlideId = el.flippedSlideId === slide.id ? null : slide.id;
+          el._flipAnimSlideId = slide.id;
+          el.render();
+         }
+        },
+        {
          label: '✎ Redigera slide',
          onSelect: () => {
           el.modalKind = 'edit';
@@ -163,6 +175,11 @@ function wireSlideLassoAndContextMenu(el, slideEl, slide) {
          label: 'Duplicera slide',
          onSelect: () =>
           el.op({type: 'slide.add', afterId: slide.id, slide: {...structuredClone(slide), id: undefined, liveRef: undefined, title: `${slide.title} (kopia)`}})
+        },
+        {
+         label: (el.doc?.slides?.length ?? 0) <= 1 ? '🗑 Återställ till tom slide' : '🗑 Ta bort slide',
+         danger: true,
+         onSelect: () => el.op({type: 'slide.delete', slideId: slide.id, replaceIfLast: (el.doc?.slides?.length ?? 0) <= 1})
         },
         {divider: true}
        ]
@@ -281,16 +298,15 @@ export function wireDeckDragAndLassoEvents(el, slide) {
  let suppressBlockClick = false;
 
  const startGroupBlockInteraction = (token, blockEl, downEvent, {fromGrip = false} = {}) => {
-  if (downEvent.button !== 0) return;
+  if (downEvent.button !== 0 || el.insertTool) return;
   if ((downEvent.ctrlKey || downEvent.metaKey) && !downEvent.shiftKey && !downEvent.altKey) return;
   const target = downEvent.target;
   if (!fromGrip) {
    if (target?.closest?.(CONTROL_IGNORE_SEL)) return;
    const focused = el.root?.activeElement;
    if (focused && blockEl.contains(focused) && focused.isContentEditable && !downEvent.shiftKey) return;
-   if (!downEvent.shiftKey && el.selectedBlockIds.has(token) && target?.closest?.(EDITABLE_CE_SEL)) return;
   }
-  if (fromGrip || downEvent.shiftKey || target?.closest?.(EDITABLE_CE_SEL) || target?.closest?.('[data-fb-img]')) downEvent.preventDefault();
+  if (fromGrip || downEvent.shiftKey || target?.closest?.('[data-fb-img]')) downEvent.preventDefault();
   if (fromGrip) downEvent.stopPropagation();
   el._activeDragCleanup?.();
 

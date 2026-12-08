@@ -18,6 +18,7 @@ import {
  parseStatusToken,
  parseTimerToken
 } from '../suite/liveWidgets.mjs';
+import {matchWorkflowSmartObjectWidgetId, parseWorkflowSmartToNumber, resolveWorkflowSmartObjectCell} from './smartObjectWidgets.mjs';
 
 const STOCKHOLM_TZ = 'Europe/Stockholm';
 const CLOCK_SECOND_KEYS = new Set(['hh:mm:ss', 'hhmmss', 'klocka', 'clock']);
@@ -295,7 +296,7 @@ export function resolveSmartObjectCell(rawStr, {doc = null, sheetId = '', cellKe
   return {kind: 'online', widgetId: 'online', value: disp.count, numeric: disp.count, text: disp.label, seconds: null, ticking: false, fields};
  }
 
- return resolveLiveClockSmartObject(trimmed, nowMs);
+ return resolveWorkflowSmartObjectCell(trimmed, {doc, sheetId, cellKey, nowMs, roomContext}) || resolveLiveClockSmartObject(trimmed, nowMs);
 }
 
 /**
@@ -362,6 +363,8 @@ export function parseSmartToNumber(val, smartObj = null) {
   if (smartObj.kind === 'dice') return 0;
   if (smartObj.kind === 'status') return smartObj.fields?.done ? 1 : 0;
   if (smartObj.kind === 'pick') return Number(smartObj.fields?.count || 0);
+  const wfNum = parseWorkflowSmartToNumber(smartObj);
+  if (wfNum !== null) return wfNum;
  }
  if (typeof val === 'number' && Number.isFinite(val)) return val;
  if (typeof val === 'boolean') return val ? 1 : 0;
@@ -440,7 +443,8 @@ export function findSmartObjectCellKeysForWidget(sheet, sheetId, widgetId, {isRo
    parsePollToken(trimmed)?.id === widgetId ||
    parseStatusToken(trimmed)?.id === widgetId ||
    parsePickToken(trimmed)?.id === widgetId ||
-   parseDiceToken(trimmed, {scopeId: `${sheetId}:${key}`})?.id === widgetId;
+   parseDiceToken(trimmed, {scopeId: `${sheetId}:${key}`})?.id === widgetId ||
+   matchWorkflowSmartObjectWidgetId(trimmed, {sheetId, cellKey: key, widgetId});
   if (matched) keys.push(key);
  }
  return keys;
@@ -466,7 +470,10 @@ export function findTickingSmartObjectKeys(sheet, doc, sheetId, now = Date.now()
   const smart = resolveSmartObjectCell(trimmed, {doc, sheetId, cellKey: key, now, roomContext});
   if (!smart) continue;
   const wasTicking = Boolean(prevEvalCells?.[key]?.smartObject?.ticking);
-  if (smart.ticking || (wasTicking && (smart.kind === 'timer' || smart.kind === 'countdown' || smart.kind === 'clock'))) {
+  if (
+   smart.ticking ||
+   (wasTicking && (smart.kind === 'timer' || smart.kind === 'countdown' || smart.kind === 'clock' || smart.kind === 'stopwatch' || smart.kind === 'pomodoro'))
+  ) {
    keys.push(key);
   }
  }

@@ -55,6 +55,7 @@ export function renderNotesShellHtml(el, {theme, surface, customSurface, viewMod
        ${el.themePopOpen ? `<div class="suite-theme-pop" role="menu" aria-label="Välj tema">${renderThemePickerOptions(theme, {attrName: 'data-notes-theme-opt'})}</div>` : ''}
       </div>
       <button type="button" class="n-btn" data-action="paste-data">📋 Klistra in data</button>
+      ${canEditNotes(el.doc, el.me) ? '<button type="button" class="n-btn" data-action="link-people" title="Skanna och länka personnamn till kollegor">👤 Länka personer</button>' : ''}
       <button type="button" class="n-btn" data-action="report">📄 Rapport</button>
       ${el.isAdmin ? '<button type="button" class="n-btn" data-action="facilitate">⚙️ Facilitera</button>' : ''}
      </div>
@@ -483,7 +484,7 @@ export function renderNotesModalHtml(el) {
        <button type="button" class="${el.reportTab === 'html' ? 'on' : ''}" data-rep-tab="html">HTML</button>
        <button type="button" class="${el.reportTab === 'md' ? 'on' : ''}" data-rep-tab="md">Markdown</button>
       </div>
-      <textarea rows="10" readonly style="background:rgba(255,255,255,0.06);color:#f8fafc;border:1px solid rgba(255,255,255,0.16);border-radius:8px;padding:10px;font-size:12px">${escHtml(content)}</textarea>
+      <textarea rows="10" readonly style="background:var(--surface-strong,rgba(255,255,255,0.06));color:var(--text,#f8fafc);border:1px solid var(--border,rgba(255,255,255,0.16));border-radius:8px;padding:10px;font-size:12px">${escHtml(content)}</textarea>
       <div style="display:flex;justify-content:flex-end;gap:8px">
        <button type="button" class="n-btn primary" data-copy-report>Kopiera</button>
       </div>
@@ -497,7 +498,7 @@ export function renderNotesModalHtml(el) {
     <div class="n-modal-backdrop" data-close-modal>
      <div class="n-modal" data-stop-modal>
       <div class="n-modal-head"><h3>Skicka till ${escHtml(target)}</h3><button type="button" class="n-btn" data-close-modal>Stäng</button></div>
-      <p style="margin:0;font-size:13px;color:#cbd5e1">Öppna i <strong>${escHtml(toolFullName('studio'))}</strong> för direkt dra-och-släpp mellan flikar, eller klistra in mål-rummets ID nedan:</p>
+      <p style="margin:0;font-size:13px;color:var(--muted,#cbd5e1)">Öppna i <strong>${escHtml(toolFullName('studio'))}</strong> för direkt dra-och-släpp mellan flikar, eller klistra in mål-rummets ID nedan:</p>
       <div class="n-field">
        <label>Mål-rummets ID (t.ex. d_... eller b_...)</label>
        <input id="n-target-room" type="text" placeholder="Klistra in rums-ID">

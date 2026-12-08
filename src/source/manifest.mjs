@@ -1,3 +1,4 @@
+import {itemMetaManifestOps} from '../core/itemMeta.mjs';
 import {defineToolManifest} from '../protocol/manifest.mjs';
 import {applySourceOp} from './model.mjs';
 
@@ -69,6 +70,26 @@ export const SOURCE_MANIFEST = defineToolManifest({
    risk: 'write',
    params: {}
   },
+  'rule:accept': {
+   description: 'Acceptera ett regelförslag (`föreslå`) med spårad `appliedByRuleId`.',
+   risk: 'write',
+   params: {ruleId: 'string', objectId: 'string?'}
+  },
+  'rule.accept': {
+   description: 'Acceptera ett regelförslag (`föreslå`) med spårad `appliedByRuleId`.',
+   risk: 'write',
+   params: {ruleId: 'string', objectId: 'string?'}
+  },
+  'rule:revert': {
+   description: 'Ångra ändringar eller förslag som applicerats av en specifik regel.',
+   risk: 'write',
+   params: {ruleId: 'string', objectId: 'string?', disableRule: 'boolean?'}
+  },
+  'rule.revert': {
+   description: 'Ångra ändringar eller förslag som applicerats av en specifik regel.',
+   risk: 'write',
+   params: {ruleId: 'string', objectId: 'string?', disableRule: 'boolean?'}
+  },
   'connector.upsert': {
    description: 'Lägg till eller uppdatera en extern källanslutning.',
    risk: 'write',
@@ -88,7 +109,8 @@ export const SOURCE_MANIFEST = defineToolManifest({
    description: 'Ta bort en anpassad vy.',
    risk: 'destructive',
    params: {viewId: 'string'}
-  }
+  },
+  ...itemMetaManifestOps({id: 'string'})
  },
  summarize(doc, {focusId = null} = {}) {
   const objects = Object.values(doc?.objects || {});

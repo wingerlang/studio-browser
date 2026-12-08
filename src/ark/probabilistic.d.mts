@@ -59,15 +59,8 @@ export declare function computeSensitivityDrivers(outputSamples: Float64Array, i
     sharePct: number;
     direction: string;
 }[];
-/**
- * Kör deterministisk Monte Carlo-simulering över hela arbetsboken och beräkna P10/P50/P90, histogram och känslighet.
- * @param {any} doc
- * @param {{ iterations?: number, seed?: string | null }} [opts]
- */
-export declare function runWorkbookMonteCarlo(doc: any, { iterations, seed }?: {
-    iterations?: number;
-    seed?: string | null;
-}): {
+/** Kör deterministisk Monte Carlo-simulering över hela arbetsboken och beräkna P10/P50/P90, histogram och känslighet. */
+export declare function runWorkbookMonteCarlo(doc: any, opts?: {}): {
     hasProbabilistic: boolean;
     iterations: number;
     inputs: {
@@ -82,12 +75,8 @@ export declare function runWorkbookMonteCarlo(doc: any, { iterations, seed }?: {
     bySheet: Record<string, Record<string, any>>;
     byFullId: Map<string, any>;
 };
-/**
- * Utvärdera arbetsboken tillsammans med Monte Carlo-simulering så P10/P50/P90/CHANS-formler alltid har aktuella fördelningar.
- * @param {any} doc
- * @param {Record<string, any>} [opts]
- */
-export declare function evaluateWorkbookWithMonteCarlo(doc: any, opts?: Record<string, any>): {
+/** Utvärdera arbetsboken tillsammans med Monte Carlo-simulering så P10/P50/P90/CHANS-formler alltid har aktuella fördelningar. */
+export declare function evaluateWorkbookWithMonteCarlo(doc: any, opts?: {}): {
     sheets: {};
     mc: {
         hasProbabilistic: boolean;
@@ -105,15 +94,10 @@ export declare function evaluateWorkbookWithMonteCarlo(doc: any, opts?: Record<s
         byFullId: Map<string, any>;
     };
 };
-/**
- * Rendera kompakt inline mini-histogram-SVG med medianmarkör för tabellceller.
- * @param {any} dist
- * @param {{ width?: number, height?: number }} [opts]
- * @returns {string}
- */
+/** Rendera kompakt inline mini-histogram-SVG med medianmarkör för tabellceller. */
 export declare function renderMiniDistributionSvg(dist: any, { width, height }?: {
-    width?: number;
-    height?: number;
+    height?: number | undefined;
+    width?: number | undefined;
 }): string;
 /**
  * Rendera detaljerad histogram-SVG med P10 / P50 / P90-markeringar för osäkerhetspopovern.

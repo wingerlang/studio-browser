@@ -1,13 +1,14 @@
 // Blad-, cell- och formateringsåtgärder (rensa, stil, rubriknamn, zoom, sammanslagning, autoanpassning, KPI, live-källa).
 
-import {saveViewState} from '../../suite/tokens.mjs';
-import {toolShortName} from '../../suite/tokens.mjs';
+import {saveViewState, toolShortName} from '../../suite/tokens.mjs';
 import {cellKey, colIndexToLabel, parseCellKey} from '../formula.mjs';
-import {computeAutoFitColumnWidth, expandBoundsForMerges} from '../merges.mjs';
-import {analyzeMergeSelection, computeMergedCellRaw} from '../mergeStrategies.mjs';
+import {computeAutoFitColumnWidth, computeMergeableNeighbors, expandBoundsForMerges} from '../merges.mjs';
+import {analyzeMergeSelection, computeMergedCellRaw, computePopulatedMergeBounds} from '../mergeStrategies.mjs';
 import {canEditArk} from '../model.mjs';
+import {collapseMultiverseToWorld} from '../multiverse.mjs';
 import {findTableAtCell, parseTableBounds} from '../tables.mjs';
 import {normalizeViewLayers} from '../viewLayers.mjs';
+import {resolveTargetColumnsForResize} from './selectionController.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
@@ -17,18 +18,22 @@ export function clearSelectedCells(host) {
   if (host.isTimeTraveling()) host.showTimeTravelReadOnlyToast();
   return;
  }
- const changes = host.selectedKeys().map(key => ({
-  key,
-  raw: '',
-  ...(sheet.cells?.[key]?.liveRef ? {liveRef: null} : {})
- }));
+ const changes = host
+  .selectedKeys()
+  .filter(key => !sheet.cells?.[key]?.redacted)
+  .map(key => ({
+   key,
+   raw: '',
+   ...(sheet.cells?.[key]?.liveRef ? {liveRef: null} : {})
+  }));
  if (changes.length) host.sendOp({type: 'cell:batch', sheetId: sheet.id, changes});
 }
 
 export function toggleStyleSelection(host, prop = 'bold') {
  const sheet = host.activeSheet();
  if (!sheet || !canEditArk(host.doc, host.me)) return;
- const keys = host.selectedKeys();
+ const keys = host.selectedKeys().filter(k => !sheet.cells?.[k]?.redacted);
+ if (!keys.length) return;
  const validProp = prop === 'italic' || prop === 'underline' || prop === 'strike' ? prop : 'bold';
  const nextVal = !sheet.cells?.[host.activeCellKey()]?.[validProp];
  if (
@@ -167,12 +172,63 @@ export function setGridZoom(host, nextZoomOrDir) {
  host.render();
 }
 
-export function measureGridTextPx(host, text, bold = false) {
+/**
+ * @param {{gridZoom?: number, shell?: {querySelector?: (sel: string) => Element | null} | null} | null | undefined} host
+ * @param {{bold?: boolean, italic?: boolean, mono?: boolean, header?: boolean, colIdx?: number, cellKey?: string}} [opts]
+ */
+function resolveGridMeasureFont(host, opts = {}) {
+ const scale = Number(host?.gridZoom) > 0 ? Number(host.gridZoom) : 1;
+ const bold = Boolean(opts.bold || opts.header);
+ const italic = Boolean(opts.italic);
+ const mono = Boolean(opts.mono);
+ const header = Boolean(opts.header);
+ let fontFamily = mono
+  ? "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+  : "'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, Segoe UI, sans-serif";
+ let baseSize = header ? 11.5 : 13;
+ let fontWeight = bold ? '700' : '400';
+ const fontStyle = italic ? 'italic' : 'normal';
+ if (typeof globalThis.getComputedStyle === 'function' && host?.shell?.querySelector) {
+  let sampleEl = null;
+  let fromHeaderEl = false;
+  if (header) {
+   sampleEl =
+    (opts.colIdx !== undefined ? host.shell.querySelector(`[data-col-hdr="${opts.colIdx}"]`) : null) ||
+    host.shell.querySelector('.a-col-hdr') ||
+    host.shell.querySelector('.a-table');
+   fromHeaderEl = Boolean(sampleEl && !sampleEl.classList?.contains('a-table'));
+  } else {
+   sampleEl =
+    (opts.cellKey
+     ? host.shell.querySelector(`.a-cell[data-key="${opts.cellKey}"] .a-cell-text`) || host.shell.querySelector(`.a-cell[data-key="${opts.cellKey}"]`)
+     : null) ||
+    host.shell.querySelector('.a-cell') ||
+    host.shell.querySelector('.a-table');
+  }
+  if (sampleEl) {
+   try {
+    const cs = globalThis.getComputedStyle(sampleEl);
+    if (!mono && cs?.fontFamily) fontFamily = cs.fontFamily;
+    const parsedPx = parseFloat(cs?.fontSize);
+    if (Number.isFinite(parsedPx) && parsedPx > 0) {
+     baseSize = fromHeaderEl ? parsedPx : parsedPx / scale;
+    }
+    if (!bold && cs?.fontWeight) fontWeight = cs.fontWeight;
+   } catch {
+    // Behåll standardtypsnitt i miljöer utan full getComputedStyle
+   }
+  }
+ }
+ return `${fontStyle} ${fontWeight} ${baseSize}px ${fontFamily}`;
+}
+
+export function measureGridTextPx(host, text, opts = false) {
+ const optObj = typeof opts === 'boolean' ? {bold: opts} : opts || {};
  if (!host._measureCtx && typeof document !== 'undefined') {
   host._measureCtx = document.createElement('canvas').getContext?.('2d') || null;
  }
  if (host._measureCtx) {
-  host._measureCtx.font = `${bold ? '700 ' : ''}13px system-ui, -apple-system, Segoe UI, sans-serif`;
+  host._measureCtx.font = resolveGridMeasureFont(host, optObj);
   return host._measureCtx.measureText(safeStr(text)).width;
  }
  return null;
@@ -184,25 +240,53 @@ export function selectionHasMerge(host, sheet = host.activeSheet()) {
  return sheet.merges.some(m => m && m.c1 <= b.c2 && m.c2 >= b.c1 && m.r1 <= b.r2 && m.r2 >= b.r1);
 }
 
-export function mergeSelectedCells(host, {strategy = null, separator = undefined, anchor = 'toolbar'} = {}) {
+export function mergeSelectedCells(host, {strategy = null, separator = undefined, anchor = 'toolbar', scope = null} = {}) {
  const sheet = host.activeSheet();
  if (!sheet || !canEditArk(host.doc, host.me)) return false;
  const bounds = expandBoundsForMerges(sheet.merges, host.selectionBounds());
  if (!bounds || (bounds.c1 === bounds.c2 && bounds.r1 === bounds.r2)) {
-  host.showToast('Markera minst två celler för att slå ihop');
-  return false;
+  const alreadyOpen = Boolean(
+   host.mergeNeighborPick &&
+    host.mergeNeighborPick.sheetId === sheet.id &&
+    host.mergeNeighborPick.origin?.col === bounds?.c1 &&
+    host.mergeNeighborPick.origin?.row === bounds?.r1
+  );
+  if (alreadyOpen) {
+   host.mergeNeighborPick = null;
+   host.render();
+   return false;
+  }
+  const neighbors = computeMergeableNeighbors(sheet, bounds);
+  if (!neighbors.length) {
+   host.showToast('Ingen ledig granne att slå ihop med');
+   return false;
+  }
+  host.mergeNeighborPick = {
+   sheetId: sheet.id,
+   origin: {col: bounds.c1, row: bounds.r1},
+   neighbors,
+   selectedDir: neighbors[0].dir
+  };
+  host.render();
+  host.showToast('Välj granncell med klick eller piltangent + Enter (Esc avbryter)');
+  return true;
  }
+ host.mergeNeighborPick = null;
  const evalCells = host.evaluatedSheet(sheet.id).cells || {};
+ const populatedBounds = computePopulatedMergeBounds(sheet, bounds);
  if (!strategy && analyzeMergeSelection(sheet, bounds, evalCells).hasChoice) {
   const next = !(host.mergePopOpen && host.mergePopAnchor === anchor);
   host.closeAllPopovers();
   host.mergePopOpen = next;
   host.mergePopAnchor = anchor;
+  if (next) host.mergePopScope = populatedBounds ? 'populated' : 'full';
   host.render();
   return true;
  }
+ const effScope = scope || (host.mergePopOpen ? host.mergePopScope : 'full');
+ const targetBounds = effScope === 'populated' && populatedBounds ? populatedBounds : bounds;
  const effStrategy = strategy || 'smart';
- const mergedRaw = computeMergedCellRaw(sheet, bounds, {
+ const mergedRaw = computeMergedCellRaw(sheet, targetBounds, {
   strategy: effStrategy,
   separator,
   evalCells
@@ -211,14 +295,14 @@ export function mergeSelectedCells(host, {strategy = null, separator = undefined
  const ok = host.sendOp({
   type: 'cell:merge',
   sheetId: sheet.id,
-  ...bounds,
+  ...targetBounds,
   strategy: effStrategy,
   ...(separator !== undefined ? {separator} : {}),
   mergedRaw
  });
  if (ok) {
-  host.setSelection(bounds.c1, bounds.r1, false);
-  const rangeRef = `${cellKey(bounds.c1, bounds.r1)}:${cellKey(bounds.c2, bounds.r2)}`;
+  host.setSelection(targetBounds.c1, targetBounds.r1, false);
+  const rangeRef = `${cellKey(targetBounds.c1, targetBounds.r1)}:${cellKey(targetBounds.c2, targetBounds.r2)}`;
   host.showToast(`Slog ihop ${rangeRef}${mergedRaw ? ` → ${mergedRaw.replace(/\n/g, ' ↵ ').slice(0, 42)}` : ''} (Ctrl+Z ångrar)`);
  }
  return ok;
@@ -244,33 +328,62 @@ export function openCellHistoryModal(host, key = host.activeCellKey()) {
  host.render();
 }
 
+function canMutateSheet(host) {
+ if (typeof host?.canMutateDoc === 'function') {
+  if (!host.canMutateDoc()) {
+   if (host.isTimeTraveling?.()) host.showTimeTravelReadOnlyToast?.();
+   return false;
+  }
+  return true;
+ }
+ return canEditArk(host?.doc, host?.me);
+}
+
 export function autoFitColumnWidth(host, colIdx) {
  const sheet = host.activeSheet();
- if (!sheet || !canEditArk(host.doc, host.me)) return;
- const width = computeAutoFitColumnWidth(sheet, host.evaluatedSheet(sheet.id).cells || {}, colIdx, {
-  measureText: (txt, bold) => measureGridTextPx(host, txt, bold),
-  isTableHeaderRow: r => {
-   const tbl = findTableAtCell(sheet, colIdx, r);
-   const tb = tbl ? parseTableBounds(tbl, sheet.name) : null;
-   return Boolean(tb && r === tb.r1);
-  }
- });
- host.sendOp({
+ if (!sheet || !canMutateSheet(host)) return false;
+ const evalCells = host.evaluatedSheet(sheet.id).cells || {};
+ const targetCols = resolveTargetColumnsForResize(host, sheet, colIdx);
+ if (!targetCols.length) return false;
+ const computeForCol = c =>
+  computeAutoFitColumnWidth(sheet, evalCells, c, {
+   measureText: (txt, bold, extra) => measureGridTextPx(host, txt, extra ? {...extra, bold} : bold),
+   isTableHeaderRow: r => {
+    const tbl = findTableAtCell(sheet, c, r);
+    const tb = tbl ? parseTableBounds(tbl, sheet.name) : null;
+    return Boolean(tb && r === tb.r1);
+   }
+  });
+ if (targetCols.length > 1) {
+  /** @type {Record<string, number>} */
+  const widths = {};
+  for (const c of targetCols) widths[String(c)] = computeForCol(c);
+  return host.sendOp({
+   type: 'col:update',
+   sheetId: sheet.id,
+   cols: targetCols,
+   widths
+  });
+ }
+ const targetCol = targetCols[0];
+ const width = computeForCol(targetCol);
+ return host.sendOp({
   type: 'col:update',
   sheetId: sheet.id,
-  col: colIdx,
+  col: targetCol,
   patch: {width}
  });
 }
 
 export function autoFitRowHeight(host, rowIdx) {
  const sheet = host.activeSheet();
- if (!sheet || !canEditArk(host.doc, host.me)) return;
+ if (!sheet || !canMutateSheet(host)) return;
  const evalCells = host.evaluatedSheet(sheet.id).cells || {};
  const colCount = sheet.colCount || 10;
  let maxLines = 1;
  for (let c = 0; c < colCount; c++) {
   const k = cellKey(c, rowIdx);
+  if (sheet.cells?.[k]?.redacted) continue;
   const txt = safeStr(evalCells[k]?.display ?? sheet.cells?.[k]?.raw);
   if (!txt) continue;
   const charsPerLine = Math.max(8, Math.floor(((sheet.columns?.[String(c)]?.width || 130) - 16) / 7.5));
@@ -340,5 +453,29 @@ export function updateViewLayers(host, patchOrLayers, {toast = ''} = {}) {
  host.viewLayers = next;
  saveViewState('ark:viewLayers', next);
  if (toast) host.showToast(toast);
+ host.render();
+}
+
+export function collapseMultiverseCell(host, key, branch = 'a') {
+ const sheet = host.activeSheet();
+ if (!sheet || !canEditArk(host.doc, host.me)) return false;
+ const res = collapseMultiverseToWorld(host.doc, sheet.id, key, branch === 'b' ? 'b' : 'a', host.me);
+ if (!res.ok || !res.op) return false;
+ const ok = host.sendOp(res.op);
+ if (ok) {
+  const lbl = branch === 'b' ? 'Värld B' : 'Värld A';
+  host.showToast(`Fällde ihop ${key} till ${lbl} (${res.raw || ''})`);
+ }
+ return ok;
+}
+
+export function openGroupEstimatePopover(host, key) {
+ const p = parseCellKey(key);
+ if (!p) return;
+ host.closeAllPopovers();
+ host.activeCell = {col: p.col, row: p.row};
+ host.selAnchor = {col: p.col, row: p.row};
+ host.selFocus = {col: p.col, row: p.row};
+ host.gePopKey = p.key;
  host.render();
 }

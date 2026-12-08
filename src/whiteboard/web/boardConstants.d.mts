@@ -1,5 +1,6 @@
 export declare const STORE: Storage;
 export declare const SESSION: Storage;
+export declare const isEmbeddedBoardHost: (el: any) => boolean;
 export declare const DARK_TEXT_COLORS: string[];
 export declare const LIGHT_TEXT_COLORS: string[];
 export declare const computeChecklistHeight: (itemCount: any, currentH?: number) => number;

@@ -1,3 +1,4 @@
+export declare const LOCKED_PULSE_OPS: Set<string>;
 export declare function connectPulseRealtime(host: any): void;
 export declare function buildPulseUndoEntry(host: any, operation: any): {
     undo: () => any;

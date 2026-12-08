@@ -1,6 +1,8 @@
 // Recept, capability-validering och svensk regelparser (`när X → gör Y`) för Facilitate-motorn (T-1767).
 // Ren webbläsarkompatibel ESM (< 500 rader).
 
+import {parseDslCondition, parseDslRule} from './dslGrammar.mjs';
+
 /** @typedef {import('../types/core.d.mts').FacilitateAction} FacilitateAction */
 /** @typedef {import('../types/core.d.mts').FacilitateCondition} FacilitateCondition */
 /** @typedef {import('../types/core.d.mts').FacilitatePhase} FacilitatePhase */
@@ -234,31 +236,7 @@ export function validateFacilitateAction(action, capsInput = null) {
  * @returns {FacilitateCondition}
  */
 export function parseFacilitateConditionText(rawText) {
- const clean = String(rawText ?? '')
-  .trim()
-  .replace(/^(?:när|nar|when)\s+/i, '')
-  .trim();
- if (!clean) return {kind: 'manual'};
- if (/^(?:timer|tid|klocka)\s*(?:=|==|<=)?\s*0\s*s?$/i.test(clean) || /^timer_zero$/i.test(clean)) {
-  return {kind: 'timer_zero', op: '=', value: 0};
- }
- const cmpMatch = clean.match(/^([A-Za-zÅÄÖåäö0-9_.:-]+)\s*(==|!=|<=|>=|=|<|>)\s*(.+)$/);
- if (cmpMatch) {
-  const metric = cmpMatch[1].trim();
-  const op = /** @type {FacilitateCondition['op']} */ (cmpMatch[2]);
-  const rhsRaw = cmpMatch[3].trim();
-  const isPercent = rhsRaw.endsWith('%');
-  const numCandidate = Number(rhsRaw.replace(/%$/, '').replace(',', '.').trim());
-  const value = Number.isFinite(numCandidate) ? numCandidate : rhsRaw;
-  const low = metric.toLowerCase();
-  if (low === 'timer' && Number(value) === 0 && (op === '=' || op === '==' || op === '<=')) {
-   return {kind: 'timer_zero', op, value: 0};
-  }
-  const kind = low === 'svarsfrekvens' || low === 'responserate' || low === 'response_rate' ? 'response_rate' : 'threshold';
-  const cellKey = /^[A-Z]{1,3}[1-9]\d{0,3}$/.test(metric) ? metric : undefined;
-  return {kind, metric, ...(cellKey ? {cellKey} : {}), op, value, ...(isPercent ? {isPercent: true} : {})};
- }
- return {kind: 'formula', expr: clean};
+ return parseDslCondition(rawText);
 }
 
 /** @param {string} part @returns {FacilitateAction | null} */
@@ -309,10 +287,10 @@ export function parseFacilitateActionsText(rawText) {
  */
 export function parseFacilitateRuleText(text, opts = {}) {
  const raw = String(text ?? '').trim();
- const arrowMatch = raw.match(/^(?:när|nar|when)?\s*(.+?)\s*(?:→|->|=>)\s*(?:gör\s+)?(.+)$/i);
- if (!arrowMatch) return null;
- const when = parseFacilitateConditionText(arrowMatch[1]);
- const then = parseFacilitateActionsText(arrowMatch[2]);
+ const parsed = parseDslRule(raw);
+ if (!parsed) return null;
+ const when = parsed.when;
+ const then = parseFacilitateActionsText(parsed.thenRaw);
  if (then.length === 0) return null;
  return {
   id: String(opts.id || `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`),
@@ -366,9 +344,41 @@ export function getRemainingTimerMs(state, now = Date.now()) {
  return null;
 }
 
+const WIDGET_KIND_ALIASES = {
+ trafikljus: 'rag',
+ rag: 'rag',
+ räknare: 'counter',
+ raknare: 'counter',
+ counter: 'counter',
+ beslut: 'decision',
+ decision: 'decision',
+ betyg: 'rating',
+ rating: 'rating',
+ todo: 'todo',
+ attgöra: 'todo',
+ attgora: 'todo'
+};
+
 function readMetricFromContext(cond, context, state) {
  const keys = [cond.metric, cond.cellKey, cond.expr].filter(Boolean).map(k => String(k).trim());
- for (const src of [context?.metrics, context?.cells, context?.values, context]) {
+ if (cond.widget && typeof cond.widget === 'string' && cond.widget.startsWith('{{') && cond.widget.endsWith('}}')) {
+  const inner = cond.widget.slice(2, -2).trim();
+  if (inner) keys.push(inner);
+  const colonIdx = inner.indexOf(':');
+  const head = (colonIdx >= 0 ? inner.slice(0, colonIdx) : inner).trim().toLowerCase();
+  const arg = colonIdx >= 0 ? inner.slice(colonIdx + 1).trim() : '';
+  const mappedKind = WIDGET_KIND_ALIASES[head] || head;
+  if (!arg) keys.push(`${mappedKind}:default`);
+  if (context?.widgets && typeof context.widgets === 'object') {
+   for (const [wk, wv] of Object.entries(context.widgets)) {
+    if (!wv || typeof wv !== 'object') continue;
+    const wKind = String(wv.kind || wk.split(':')[0] || '').toLowerCase();
+    if (wKind !== mappedKind) continue;
+    if (!arg || String(wv.label || wv.title || '').toLowerCase() === arg.toLowerCase()) return wv;
+   }
+  }
+ }
+ for (const src of [context?.metrics, context?.widgets, context?.cells, context?.values, context]) {
   if (!src || typeof src !== 'object') continue;
   for (const key of keys) {
    if (Object.prototype.hasOwnProperty.call(src, key)) return src[key];
@@ -388,7 +398,10 @@ function compareValues(lhsRaw, op = '=', rhsRaw, isPercent = false) {
  const rhsStr = String(rhsRaw ?? '').trim();
  const rhsIsPct = Boolean(isPercent || rhsStr.endsWith('%'));
  const rhsNum = Number(rhsStr.replace(/%$/, '').replace(',', '.'));
- const lhsVal = typeof lhsRaw === 'object' && lhsRaw !== null && 'value' in lhsRaw ? lhsRaw.value : lhsRaw;
+ const lhsVal =
+  typeof lhsRaw === 'object' && lhsRaw !== null
+   ? (lhsRaw.value ?? lhsRaw.state ?? lhsRaw.status ?? lhsRaw.average ?? lhsRaw.side ?? lhsRaw.winner ?? lhsRaw)
+   : lhsRaw;
  const lhsStr = String(lhsVal ?? '').trim();
  let lhsNum = Number(lhsStr.replace(/%$/, '').replace(',', '.'));
  if (Number.isFinite(lhsNum) && Number.isFinite(rhsNum)) {

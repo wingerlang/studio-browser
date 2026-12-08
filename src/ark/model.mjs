@@ -15,8 +15,13 @@ export {
  applyArkPatch,
  canEditArk,
  createArkState,
+ extractRestorableWorkbookSnapshot,
  getArkPermissions,
- resolveDatabarAxis
+ getHiddenColumnSet,
+ getVisibleColumnIndices,
+ isColumnHidden,
+ resolveDatabarAxis,
+ stepVisibleColumn
 } from './modelState.mjs';
 
 export function applyArkOp(doc, op, actor = {id: 'anon', name: 'Deltagare', role: 'member'}, options = {}) {

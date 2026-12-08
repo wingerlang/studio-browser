@@ -57,7 +57,15 @@ export function normalizeOpForEditLog(op, prevDoc, nextDoc) {
  if (cloned.type === 'sheet:add' && !cloned.id && nextDoc?.activeSheetId) cloned.id = nextDoc.activeSheetId;
  else if (cloned.type === 'sheet:duplicate' && !cloned.newId && nextDoc?.activeSheetId) cloned.newId = nextDoc.activeSheetId;
  else if (cloned.type === 'table:create' && !cloned.id) cloned.id = findAddedMapKey(prevSheet?.tables, nextSheet?.tables) || cloned.id;
- else if (cloned.type === 'chart:upsert' && !cloned.id) cloned.id = findAddedMapKey(prevSheet?.charts, nextSheet?.charts) || cloned.id;
+ else if (cloned.type === 'table:aggregate') {
+  if (cloned.target === 'new_sheet' && !cloned.newSheetId && nextDoc?.activeSheetId && nextDoc.activeSheetId !== prevDoc?.activeSheetId) {
+   cloned.newSheetId = nextDoc.activeSheetId;
+  }
+  const destSid = cloned.newSheetId || sid;
+  const destPrev = prevDoc?.sheets?.[destSid];
+  const destNext = nextDoc?.sheets?.[destSid];
+  if (!cloned.newTableId) cloned.newTableId = findAddedMapKey(destPrev?.tables, destNext?.tables) || cloned.newTableId;
+ } else if (cloned.type === 'chart:upsert' && !cloned.id) cloned.id = findAddedMapKey(prevSheet?.charts, nextSheet?.charts) || cloned.id;
  else if (cloned.type === 'range:upsert' && !cloned.id) cloned.id = findAddedMapKey(prevSheet?.namedRanges, nextSheet?.namedRanges) || cloned.id;
  else if (cloned.type === 'widget:upsert' && !cloned.id) cloned.id = findAddedMapKey(prevDoc?.widgets, nextDoc?.widgets) || cloned.id;
  else if (cloned.type === 'formatRule:upsert') {
@@ -116,7 +124,10 @@ export function extractChangedKeysForOp(op, prevDoc = null) {
  if (op.type === 'cell:set' || op.type === 'cell:toggleCheckbox') pushKey(op.key);
  else if (op.type === 'cell:batch' && Array.isArray(op.changes)) op.changes.forEach(ch => pushKey(ch?.key));
  else if (op.type === 'cell:style' && Array.isArray(op.keys)) op.keys.forEach(pushKey);
- else if (op.type === 'cell:setMerges' && Array.isArray(op.cellChanges)) op.cellChanges.forEach(ch => pushKey(ch?.key));
+ else if (op.type === 'target:lock' || op.type === 'target:unlock') {
+  if (op.targetKey) pushKey(op.targetKey);
+  if (op.byKey) pushKey(op.byKey);
+ } else if (op.type === 'cell:setMerges' && Array.isArray(op.cellChanges)) op.cellChanges.forEach(ch => pushKey(ch?.key));
  else if (op.type === 'cell:merge' || op.type === 'cell:unmerge') {
   const sid = op.sheetId || prevDoc?.activeSheetId;
   const parsed = op.range ? parseRangeRef(op.range, prevDoc?.sheets?.[sid]?.name) : null;
@@ -141,6 +152,12 @@ const STATIC_OP_LABELS = {
  'ruleTemplate:apply': 'Applicerade regelmall',
  'table:update': 'Uppdaterade tabell',
  'table:delete': 'Tog bort tabellram',
+ 'table:reverse': 'Vände radordning i tabell',
+ 'table:transpose': 'Transponerade tabell',
+ 'table:dedupe': 'Tog bort dubblettrader',
+ 'table:addCalcCol': 'La till beräknad kolumn',
+ 'table:aggregate': 'Skapade aggregeringstabell',
+ 'table:restoreSnapshot': 'Återställde tabell',
  'chart:delete': 'Tog bort diagram',
  'range:delete': 'Tog bort namngivet område',
  'scenario:delete': 'Tog bort scenario',
@@ -158,6 +175,12 @@ const STATIC_OP_LABELS = {
 export function describeArkEditOp(op, prevDoc = null, nextDoc = null) {
  if (!op || typeof op !== 'object') return 'Redigering';
  if (STATIC_OP_LABELS[op.type]) return STATIC_OP_LABELS[op.type];
+ if (op.type === 'target:lock') {
+  return `Låste ${parseCellKey(op.targetKey)?.key || safeStr(op.targetKey)} = ${safeStr(op.targetValue)}`;
+ }
+ if (op.type === 'target:unlock') {
+  return `Låste upp ${parseCellKey(op.targetKey)?.key || safeStr(op.targetKey)}`;
+ }
  if (op.type === 'cell:set') {
   const key = parseCellKey(op.key)?.key || safeStr(op.key);
   if (op.clear || op.raw === '') return `${key} rensad`;
@@ -190,7 +213,16 @@ export function describeArkEditOp(op, prevDoc = null, nextDoc = null) {
   const lbl = colIndexToLabel(Math.max(0, Math.trunc(Number(op.atCol) || 0)));
   return `${op.type === 'col:insert' ? 'Infogade' : 'Tog bort'} ${cnt} ${cnt === 1 ? 'kolumn' : 'kolumner'} vid ${lbl}`;
  }
- if (op.type === 'col:update') return `Uppdaterade kolumn ${colIndexToLabel(Math.max(0, Math.trunc(Number(op.col ?? op.cols?.[0] ?? 0))))}`;
+ if (op.type === 'col:update') {
+  const wCols = op.widths && typeof op.widths === 'object' ? Object.keys(op.widths) : [];
+  const targetCols = Array.isArray(op.cols) && op.cols.length ? op.cols : wCols.length ? wCols : [op.col ?? 0];
+  const firstLbl = colIndexToLabel(Math.max(0, Math.trunc(Number(targetCols[0] ?? 0))));
+  if (targetCols.length > 1) {
+   const lastLbl = colIndexToLabel(Math.max(0, Math.trunc(Number(targetCols[targetCols.length - 1] ?? 0))));
+   return `Uppdaterade kolumner ${firstLbl}–${lastLbl}`;
+  }
+  return `Uppdaterade kolumn ${firstLbl}`;
+ }
  if (op.type === 'sheet:sort') return op.dir === 'none' ? 'Återställde sortering' : `Sorterade kolumn ${colIndexToLabel(Number(op.col) || 0)}`;
  if (op.type === 'table:sort') return op.dir === 'none' ? 'Återställde tabellsortering' : `Sorterade tabell (${colIndexToLabel(Number(op.col) || 0)})`;
  if (op.type === 'sheet:add') return `Nytt blad: ${safeStr(op.name || nextDoc?.sheets?.[nextDoc?.activeSheetId]?.name || 'Blad')}`;
@@ -203,6 +235,9 @@ export function describeArkEditOp(op, prevDoc = null, nextDoc = null) {
  if (op.type === 'scenario:apply') return `Växlade scenario "${safeStr(op.name || op.id)}"`;
  if (op.type === 'widget:upsert') return `Uppdaterade reglage "${safeStr(op.title || 'Widget')}"`;
  if (op.type === 'ark:setTitle') return `Bytte titel till "${safeStr(op.title)}"`;
+ if (op.type === 'ark:restoreSnapshot') {
+  return op.targetStep !== undefined ? `Återställde till steg ${Number(op.targetStep)}` : 'Återställde arbetsbok';
+ }
  return safeStr(op.type || 'Redigering');
 }
 
@@ -308,6 +343,27 @@ function buildFallbackTimelineFromCellHistory(doc) {
  }));
 
  return {source: 'cellHistory', base, entries, totalSteps: entries.length};
+}
+
+/**
+ * Returnerar antalet loggade steg i `doc.editLog` oavsett lagringsformat (`{base, entries}` eller legacy-array).
+ * Returnerar 0 om `editLog` saknas/strippats (bevarar Zero-Leak utan fallback till `cellHistory`).
+ * @param {any} doc
+ * @returns {number}
+ */
+export function getArkEditLogLength(doc) {
+ if (Array.isArray(doc?.editLog?.entries)) return doc.editLog.entries.length;
+ if (Array.isArray(doc?.editLog)) return doc.editLog.length;
+ return 0;
+}
+
+/**
+ * Returnerar sant om dokumentet har synlig tidslinjehistorik i `doc.editLog`.
+ * @param {any} doc
+ * @returns {boolean}
+ */
+export function hasArkEditLog(doc) {
+ return getArkEditLogLength(doc) > 0;
 }
 
 /**

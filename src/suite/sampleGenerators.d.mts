@@ -33,16 +33,16 @@ export declare function buildNotesSampleOps(doc?: {}, { schema, pageId, seed }?:
     schema?: string | undefined;
     seed?: string | undefined;
 }): ({
+    rows?: undefined;
+    headers?: undefined;
     type: string;
     pageId: any;
     kind: string;
     level: number;
     text: string;
-    headers?: undefined;
-    rows?: undefined;
 } | {
-    text?: undefined;
     level?: undefined;
+    text?: undefined;
     type: string;
     pageId: any;
     kind: string;

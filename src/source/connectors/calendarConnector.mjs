@@ -7,50 +7,49 @@
 import {resolveBlocker} from '../../core/actions.mjs';
 import {addNode, attachExternalBinding, findNodeByExternalBinding, updateNode} from '../../core/node.mjs';
 import {evaluateAccess} from '../../core/security.mjs';
+import {
+ applyCalendarHistoryBatch,
+ buildCalendarDedupeKey,
+ normalizeCalendarEventRecord,
+ queryCalendarHistory,
+ resolveCalendarRange,
+ shouldIncludeCalendarEvent,
+ syncHistoricalCalendarRange,
+ toCalIso,
+ toCalMs
+} from './calendarHistory.mjs';
 
-/** @param {number | string} [input] */
-function toIso(input = Date.now()) {
- if (typeof input === 'string' && input.trim()) {
-  const ms = Date.parse(input);
-  if (Number.isFinite(ms)) return new Date(ms).toISOString();
- }
- const ms = Number.isFinite(Number(input)) ? Number(input) : Date.now();
- return new Date(ms).toISOString();
-}
-
-function toMs(val) {
- if (typeof val === 'number' && Number.isFinite(val)) return val;
- if (typeof val === 'string' && val.trim()) {
-  const parsed = Date.parse(val);
-  if (Number.isFinite(parsed)) return parsed;
- }
- return NaN;
-}
-
-function mapEmailToPrincipal(rawEmail, entraPeople = []) {
- const email = String(rawEmail || '')
-  .trim()
-  .toLowerCase();
- if (!email) return '';
- const hit = entraPeople.find(p => String(p?.email || p?.mail || '').toLowerCase() === email);
- if (hit?.id) return hit.id.includes(':') ? hit.id : `u:${hit.id}`;
- return `email:${email}`;
-}
+export {
+ applyCalendarHistoryBatch,
+ buildCalendarDedupeKey,
+ normalizeCalendarEventRecord,
+ queryCalendarHistory,
+ resolveCalendarRange,
+ shouldIncludeCalendarEvent,
+ syncHistoricalCalendarRange
+};
 
 /**
  * Skapar en lokal, minnesbaserad kalender-delta-cache ägd av en specifik `ownerPrincipalId`.
- * @param {{ ownerPrincipalId?: string, staleMs?: number }} [opts]
+ * @param {{ ownerPrincipalId?: string, staleMs?: number, isOfficeCalendar?: boolean }} [opts]
  */
-export function createCalendarCache({ownerPrincipalId = '', staleMs = 60_000} = {}) {
+export function createCalendarCache({ownerPrincipalId = '', staleMs = 60_000, isOfficeCalendar = false} = {}) {
  const owner = String(ownerPrincipalId || '').trim();
  if (!owner) throw new Error('createCalendarCache kräver `ownerPrincipalId`.');
  return {
   ownerPrincipalId: owner,
   staleMs: Math.max(1000, Number(staleMs) || 60_000),
+  isOfficeCalendar: Boolean(isOfficeCalendar),
   /** @type {Map<string, any>} */
   eventsById: new Map(),
   /** @type {Map<string, string>} */
   byICalUId: new Map(),
+  /** @type {Map<string, string>} */
+  byDedupeKey: new Map(),
+  /** @type {Set<string>} */
+  tombstones: new Set(),
+  /** @type {Array<{ key: string, fromIso: string, toIso: string, syncedAt: string }>} */
+  indexedRanges: [],
   deltaLink: null,
   lastSyncedAt: null,
   subscriptionId: null
@@ -60,109 +59,25 @@ export function createCalendarCache({ownerPrincipalId = '', staleMs = 60_000} = 
 /**
  * Normaliserar ett Microsoft Graph `/me/calendarView/delta`-objekt till kanonisk `CalendarEventProperties`-form.
  * @param {Record<string, any>} raw
- * @param {{ ownerPrincipalId?: string, entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
+ * @param {{ ownerPrincipalId?: string, entraPeople?: Array<Record<string, any>>, sourceKind?: string, isOfficeCalendar?: boolean, boundConceptId?: string | null, now?: number | string }} [opts]
  */
-export function normalizeGraphCalendarEvent(raw, {ownerPrincipalId = '', entraPeople = [], now = Date.now()} = {}) {
- if (!raw || typeof raw !== 'object') return null;
- const externalId = String(raw.id ?? raw.externalId ?? '').trim();
- if (!externalId) return null;
-
- if (raw['@removed'] || raw.isCancelled === true) {
-  return {
-   externalId,
-   iCalUId: raw.iCalUId ? String(raw.iCalUId).trim() : null,
-   removed: true
-  };
- }
-
- const startsAtRaw = raw.startsAt ?? raw.start?.dateTime ?? raw.start ?? toIso(now);
- const endsAtRaw = raw.endsAt ?? raw.end?.dateTime ?? raw.end ?? startsAtRaw;
- const startsAt = toIso(startsAtRaw);
- const endsAt = toIso(endsAtRaw);
- const sensitivity = String(raw.sensitivity || '').toLowerCase();
- const isPrivateInCalendar = Boolean(raw.isPrivateInCalendar || sensitivity === 'private' || sensitivity === 'confidential' || sensitivity === 'personal');
-
- const orgEmail = raw.organizer?.emailAddress?.address || raw.organizerEmail || '';
- const organizerPrincipalId = raw.organizerPrincipalId || mapEmailToPrincipal(orgEmail, entraPeople) || ownerPrincipalId || '';
-
- const attendeeSet = new Set(Array.isArray(raw.attendeePrincipalIds) ? raw.attendeePrincipalIds.filter(Boolean) : []);
- for (const att of Array.isArray(raw.attendees) ? raw.attendees : []) {
-  const addr = att?.emailAddress?.address || att?.email || att;
-  const pid = mapEmailToPrincipal(addr, entraPeople);
-  if (pid) attendeeSet.add(pid);
- }
-
- const responseMap = {
-  organizer: 'organizer',
-  accepted: 'accepted',
-  tentativelyaccepted: 'tentative',
-  tentative: 'tentative',
-  declined: 'declined',
-  none: 'none',
-  notresponded: 'none'
- };
- const rawStatus = String(raw.responseStatus?.response ?? raw.responseStatus ?? 'none').toLowerCase();
- const responseStatus = responseMap[rawStatus] || 'none';
- const location = typeof raw.location === 'string' ? raw.location : String(raw.location?.displayName ?? '').trim();
-
- return {
-  externalId,
-  iCalUId: String(raw.iCalUId || externalId).trim(),
-  subject: String(raw.subject ?? raw.title ?? 'Möte').trim(),
-  startsAt,
-  endsAt,
-  location,
-  organizerPrincipalId,
-  attendeePrincipalIds: [...attendeeSet],
-  responseStatus,
-  isPrivateInCalendar,
-  sensitivity: sensitivity || (isPrivateInCalendar ? 'private' : 'normal'),
-  removed: false
- };
+export function normalizeGraphCalendarEvent(raw, opts = {}) {
+ return normalizeCalendarEventRecord(raw, opts);
 }
 
 /**
  * Applicerar ett Graph-delta-svar (upserts & tombstones) atomiskt på lokal kalendercache.
  * @param {ReturnType<typeof createCalendarCache>} cache
  * @param {Record<string, any>} deltaPayload
- * @param {{ entraPeople?: Array<Record<string, any>>, now?: number | string }} [opts]
+ * @param {{ entraPeople?: Array<Record<string, any>>, sourceKind?: string, isOfficeCalendar?: boolean, now?: number | string }} [opts]
  */
-export function applyCalendarDelta(cache, deltaPayload, {entraPeople = [], now = Date.now()} = {}) {
- if (!cache || !deltaPayload || typeof deltaPayload !== 'object') {
-  return {upserted: 0, removed: 0, deltaLink: cache?.deltaLink ?? null, nextLink: null, totalCached: cache?.eventsById?.size ?? 0};
- }
-
- const items = Array.isArray(deltaPayload.value) ? deltaPayload.value : [];
- let upserted = 0;
- let removed = 0;
-
- for (const raw of items) {
-  const norm = normalizeGraphCalendarEvent(raw, {ownerPrincipalId: cache.ownerPrincipalId, entraPeople, now});
-  if (!norm) continue;
-  if (norm.removed) {
-   const prev = cache.eventsById.get(norm.externalId);
-   if (prev?.iCalUId) cache.byICalUId.delete(prev.iCalUId);
-   if (norm.iCalUId) cache.byICalUId.delete(norm.iCalUId);
-   if (cache.eventsById.delete(norm.externalId)) removed += 1;
-   continue;
-  }
-  cache.eventsById.set(norm.externalId, norm);
-  cache.byICalUId.set(norm.iCalUId, norm.externalId);
-  upserted += 1;
- }
-
- const deltaLink = deltaPayload['@odata.deltaLink'] ?? deltaPayload.deltaLink ?? null;
- const nextLink = deltaPayload['@odata.nextLink'] ?? deltaPayload.nextLink ?? null;
- if (deltaLink) cache.deltaLink = String(deltaLink);
- cache.lastSyncedAt = toIso(now);
-
- return {
-  upserted,
-  removed,
-  deltaLink: cache.deltaLink,
-  nextLink: nextLink ? String(nextLink) : null,
-  totalCached: cache.eventsById.size
- };
+export function applyCalendarDelta(cache, deltaPayload, {entraPeople = [], sourceKind = 'outlook_calendar', isOfficeCalendar, now = Date.now()} = {}) {
+ return applyCalendarHistoryBatch(cache, deltaPayload, {
+  entraPeople,
+  sourceKind,
+  isOfficeCalendar: isOfficeCalendar ?? Boolean(cache?.isOfficeCalendar),
+  now
+ });
 }
 
 /**
@@ -180,7 +95,7 @@ export async function syncOutlookCalendarDelta(
 
  let nextUrl =
   cache.deltaLink ||
-  `https://graph.microsoft.com/v1.0/me/calendarView/delta?startDateTime=${encodeURIComponent(toIso(rangeFrom ?? now))}&endDateTime=${encodeURIComponent(toIso(rangeTo ?? Number(now) + 7 * 86400_000))}`;
+  `https://graph.microsoft.com/v1.0/me/calendarView/delta?startDateTime=${encodeURIComponent(toCalIso(rangeFrom ?? now))}&endDateTime=${encodeURIComponent(toCalIso(rangeTo ?? Number(now) + 7 * 86400_000))}`;
 
  let pages = 0;
  let upserted = 0;
@@ -263,10 +178,10 @@ export function handleCalendarWebhookNotification({query = {}, body = null, expe
 export function projectCalendarForPrincipal(
  cache,
  viewerPrincipalId,
- {from = null, to = null, isSharedOfficeCalendar = false, sharedAllowedPrincipalIds = [], now = Date.now()} = {}
+ {from = null, to = null, isSharedOfficeCalendar = false, sharedAllowedPrincipalIds = [], audienceView = false, now = Date.now()} = {}
 ) {
  const viewer = String(viewerPrincipalId || '').trim();
- if (!cache || !viewer || viewer === 'g:anon') {
+ if (!cache || !viewer || viewer === 'g:anon' || viewer.startsWith('g:') || viewer.startsWith('guest:') || viewer.startsWith('external_guest:')) {
   return {events: [], visibleCount: 0, blocked: true, stale: false, syncRecommended: false, lastSyncedAt: null};
  }
 
@@ -276,25 +191,25 @@ export function projectCalendarForPrincipal(
   return {events: [], visibleCount: 0, blocked: true, stale: false, syncRecommended: false, lastSyncedAt: null};
  }
 
- const fromMs = from ? toMs(from) : -Infinity;
- const toWindowMs = to ? toMs(to) : Infinity;
+ const fromMs = from ? toCalMs(from) : -Infinity;
+ const toWindowMs = to ? toCalMs(to) : Infinity;
  const events = [];
 
  for (const ev of cache.eventsById.values()) {
-  if (!isOwner && ev.isPrivateInCalendar) {
-   // Strikt invisible: 0 bytes av privata händelser ens i delad kontorskalender
+  if ((!isOwner || audienceView) && ev.isPrivateInCalendar) {
+   // Strikt invisible: 0 bytes av privata händelser ens i delad kontorskalender eller Audience View
    continue;
   }
-  const evStart = toMs(ev.startsAt);
-  const evEnd = toMs(ev.endsAt);
+  const evStart = toCalMs(ev.startsAt);
+  const evEnd = toCalMs(ev.endsAt);
   if (Number.isFinite(fromMs) && evEnd <= fromMs) continue;
   if (Number.isFinite(toWindowMs) && evStart >= toWindowMs) continue;
   events.push(structuredClone(ev));
  }
 
  events.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
- const nowMs = toMs(now);
- const lastMs = cache.lastSyncedAt ? toMs(cache.lastSyncedAt) : NaN;
+ const nowMs = toCalMs(now);
+ const lastMs = cache.lastSyncedAt ? toCalMs(cache.lastSyncedAt) : NaN;
  const stale = !Number.isFinite(lastMs) || nowMs - lastMs > cache.staleMs;
 
  return {
@@ -339,7 +254,7 @@ export function bindCalendarEventToConcept(
   externalId: ev.externalId,
   iCalUId: ev.iCalUId,
   syncMode: 'delta',
-  lastSyncedAt: cache.lastSyncedAt || toIso(now)
+  lastSyncedAt: cache.lastSyncedAt || toCalIso(now)
  };
 
  const meetingProps = {
@@ -363,6 +278,7 @@ export function bindCalendarEventToConcept(
   if (isOwnerOfPrivate || canReuseShared) {
    updateNode(graph, existing.id, {properties: meetingProps}, {actorId: actor, now});
    const bound = attachExternalBinding(graph, existing.id, binding, {actorId: actor, now});
+   ev.boundConceptId = bound.id;
    return {concept: bound, created: false, event: ev};
   }
  }
@@ -394,6 +310,7 @@ export function bindCalendarEventToConcept(
   },
   {actorId: actor, now}
  );
+ ev.boundConceptId = concept.id;
 
  return {concept, created: true, event: ev};
 }

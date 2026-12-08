@@ -67,12 +67,12 @@ export declare function parseDataFileToArkSpec(text: string, { filename, format,
     delimiter?: 'auto' | ',' | ';' | '\t';
 }): {
     rows?: undefined;
+    headers?: undefined;
+    sheetName?: undefined;
     ok: boolean;
     error: string;
     format?: undefined;
-    sheetName?: undefined;
     hasHeader?: undefined;
-    headers?: undefined;
     columns?: undefined;
     rowCount?: undefined;
     colCount?: undefined;

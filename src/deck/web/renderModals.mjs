@@ -1,135 +1,46 @@
 // Master-drawer och modaler (rena HTML-strängar, 0 .innerHTML) för Concept | Deck.
 
 import {escHtml} from '../../core/sanitize.mjs';
-import {getStudioTheme, getThemePalette, SUITE_THEMES, suiteName, toolFullName} from '../../suite/tokens.mjs';
+import {getStudioTheme, getThemePalette, pickReadableInk, SUITE_THEMES, suiteName, toolFullName} from '../../suite/tokens.mjs';
+import {DECK_CHART_PRESETS, DECK_CHART_TYPES, DECK_CHART_TYPE_LABELS, formatChartItemsText} from '../animatedCharts.mjs';
 import {DECK_FONTS, DECK_LAYOUTS, DECK_REVEAL_MODES, DECK_TRANSITIONS} from '../model.mjs';
 import {deckToHtml, deckToMarkdown} from '../report.mjs';
 import {EVENT_SOURCE_LABELS, FONT_LABELS, LAYOUT_LABELS, REVEAL_LABELS, TRANSITION_LABELS} from './deckConstants.mjs';
+import {renderDeckMasterDrawerHtml} from './renderMasterDrawer.mjs';
+import {renderPptxImportModalHtml} from './renderPptxImportModal.mjs';
+import {renderSmartSlideModalHtml} from './renderSmartSlideModal.mjs';
+
+export {renderDeckMasterDrawerHtml};
 
 const esc = escHtml;
+const humanizeField = val =>
+ String(val ?? '')
+  .replace(/\[\[ref:entra:[^|\]]+\|(?!view=)([^|\]]+)(?:\|view=[^\]]*)?\]\]/gi, '$1')
+  .replace(/\[\[ref:entra:([^|\]]+)(?:\|view=[^\]]*)?\]\]/gi, '@$1');
 
-export function renderDeckMasterDrawerHtml(el, slide, curIdx, total) {
- if (el.modalKind !== 'master' || !el.canInteractiveEdit) return '';
- const m = el.master;
- const tab = el.masterTab || 'slideNumber';
- const tabs = [
-  {id: 'slideNumber', label: 'Sidnr'},
-  {id: 'header', label: 'Header'},
-  {id: 'footer', label: 'Footer'},
-  {id: 'leftZone', label: 'Vänster'},
-  {id: 'rightZone', label: 'Höger'},
-  {id: 'content', label: 'Innehåll'},
-  {id: 'layout', label: 'Typsnitt & yta'}
- ];
- const renderNudgePad = (target, rotVal, orientVal, allowAlign = true, alignVal = 'left') => `
-   ${
-    allowAlign
-     ? `<div class="deck-field">Justering
-        <div class="deck-row">
-         <button type="button" class="deck-btn sm ${alignVal === 'left' ? 'primary' : ''}" data-m-align="${target}:left">Vänster</button>
-         <button type="button" class="deck-btn sm ${alignVal === 'center' ? 'primary' : ''}" data-m-align="${target}:center">Center</button>
-         <button type="button" class="deck-btn sm ${alignVal === 'right' ? 'primary' : ''}" data-m-align="${target}:right">Höger</button>
-        </div>
-       </div>`
-     : ''
-   }
-   <div class="deck-field">Riktning &amp; snabb rotation (${rotVal}°)
-    <div class="deck-row">
-     <button type="button" class="deck-btn sm ${orientVal === 'horizontal' ? 'primary' : ''}" data-m-orient="${target}:horizontal">Horisontell</button>
-     <button type="button" class="deck-btn sm ${orientVal === 'vertical' ? 'primary' : ''}" data-m-orient="${target}:vertical">Vertikal</button>
-     <button type="button" class="deck-btn sm" data-m-rot-delta="${target}:-15" title="Rotera 15° motsols">↺ -15°</button>
-     <button type="button" class="deck-btn sm" data-m-rot-delta="${target}:15" title="Rotera 15° medsols">↻ +15°</button>
-     <button type="button" class="deck-btn sm" data-m-rot-set="${target}:0">0°</button>
-    </div>
-   </div>
-   <div class="deck-field">Finjustera placering (Shift = större steg)
-    <div class="deck-nudge-pad">
-     <span></span><button type="button" class="deck-btn sm" data-m-nudge="${target}:0:-8">↑</button><span></span>
-     <button type="button" class="deck-btn sm" data-m-nudge="${target}:-8:0">←</button>
-     <button type="button" class="deck-btn sm" data-m-reset-pos="${target}" title="Nollställ position &amp; rotation">↺</button>
-     <button type="button" class="deck-btn sm" data-m-nudge="${target}:8:0">→</button>
-     <span></span><button type="button" class="deck-btn sm" data-m-nudge="${target}:0:8">↓</button><span></span>
-    </div>
-   </div>`;
-
- let body = '';
- if (tab === 'slideNumber') {
-  const sn = m.slideNumber;
-  const positions = [
-   {id: 'bottom-right', label: '↘ Nere höger'},
-   {id: 'bottom-left', label: '↙ Nere vänster'},
-   {id: 'top-right', label: '↗ Uppe höger'},
-   {id: 'top-left', label: '↖ Uppe vänster'},
-   {id: 'header', label: 'I header'},
-   {id: 'footer', label: 'I footer'}
-  ];
-  body = `
-    <div class="deck-field">Visning
-     <div class="deck-row">
-      <button type="button" class="deck-btn sm ${sn.mode === 'off' ? 'primary' : ''}" data-m-sn-mode="off">Av</button>
-      <button type="button" class="deck-btn sm ${sn.mode === 'number' ? 'primary' : ''}" data-m-sn-mode="number">Bara siffra (${curIdx + 1})</button>
-      <button type="button" class="deck-btn sm ${sn.mode === 'fraction' ? 'primary' : ''}" data-m-sn-mode="fraction">Med total (${curIdx + 1}/${total})</button>
-     </div>
-    </div>
-    <div class="deck-field">Placering
-     <div class="deck-row">
-      ${positions.map(p => `<button type="button" class="deck-btn sm ${sn.position === p.id ? 'primary' : ''}" data-m-sn-pos="${p.id}">${esc(p.label)}</button>`).join('')}
-     </div>
-    </div>
-    ${renderNudgePad('slideNumber', sn.rotation, sn.orientation, false)}`;
- } else if (tab === 'header' || tab === 'footer' || tab === 'leftZone' || tab === 'rightZone') {
-  const zone = m.zones[tab];
-  const lbl = {header: 'Header-text', footer: 'Footer-text', leftZone: 'Vänster marginal', rightZone: 'Höger marginal'}[tab];
-  body = `
-    <label class="deck-field">${lbl}
-     <input type="text" data-m-live-text="${tab}" value="${esc(m[tab])}" placeholder="Skriv text eller {{token}}…">
-    </label>
-    ${tab === 'footer' ? `<label class="deck-row" style="align-items:center;font-size:12px"><input type="checkbox" data-m-footer-title ${m.showDeckTitleInFooter ? 'checked' : ''}> Visa presentationstitel i sidfot</label>` : ''}
-    ${renderNudgePad(tab, zone.rotation, zone.orientation, true, zone.align)}`;
- } else if (tab === 'content') {
-  const cz = m.zones.content;
-  body = renderNudgePad('content', cz.rotation, cz.orientation, true, cz.align);
- } else {
-  body = `
-    <div class="deck-field">Typsnitt (Font)
-     <select data-m="font">${DECK_FONTS.map(f => `<option value="${f}" ${m.font === f ? 'selected' : ''}>${esc(FONT_LABELS[f] ?? f)}</option>`).join('')}</select>
-    </div>
-    <div class="deck-row">
-     <label class="deck-field" style="flex:1">Global bredd (px)<input type="number" min="480" max="1600" data-m="stageW" value="${m.stageSize.w}"></label>
-     <label class="deck-field" style="flex:1">Global höjd (px)<input type="number" min="300" max="1000" data-m="stageH" value="${m.stageSize.h}"></label>
-    </div>
-    <div class="deck-row" style="justify-content:space-between">
-     ${slide?.stageSize ? `<button type="button" class="deck-btn sm" data-m-reset-slide>Återställ slidens storlek</button>` : '<span></span>'}
-     <button type="button" class="deck-btn sm primary" data-m-apply-size>Tillämpa storlek</button>
-    </div>`;
- }
-
- return `<aside class="deck-master-drawer" role="region" aria-label="Tema &amp; Master-layout">
-   <div class="deck-modal-head"><strong>🎨 Master &amp; Placering</strong><button type="button" class="deck-btn sm" data-modal-close>Klar</button></div>
-   <div class="deck-master-tabs" role="tablist">
-    ${tabs.map(t => `<button type="button" role="tab" aria-selected="${tab === t.id ? 'true' : 'false'}" class="deck-btn sm ${tab === t.id ? 'primary' : ''}" data-m-tab="${t.id}">${esc(t.label)}</button>`).join('')}
-   </div>
-   <div class="deck-master-drawer-body">${body}</div>
-  </aside>`;
-}
+const modalBgOpen = el => {
+ const themeId = el.activeThemeId();
+ const mode = getStudioTheme(themeId).mode;
+ return `<div class="deck-modal-bg" data-theme="${esc(themeId)}" data-theme-mode="${esc(mode)}">`;
+};
 
 export function renderDeckModalHtml(el, slide) {
  if (!el.modalKind) return '';
  if (el.modalKind === 'edit' && slide && el.canEdit) {
   const factsText = (slide.spotlight?.facts || []).map(f => `${f.label} | ${f.value}`).join('\n');
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Redigera slide">
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Redigera slide">
     <div class="deck-modal-head"><strong>Redigera slide</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-row">
      <label class="deck-field" style="flex:1">Layout<select data-ed="layout">${DECK_LAYOUTS.map(l => `<option value="${l}" ${slide.layout === l ? 'selected' : ''}>${esc(LAYOUT_LABELS[l] ?? l)}</option>`).join('')}</select></label>
      <label class="deck-field" style="flex:1">Övergångseffekt<select data-ed="transition">${DECK_TRANSITIONS.map(t => `<option value="${t}" ${slide.transition === t ? 'selected' : ''}>${esc(TRANSITION_LABELS[t] ?? t)}</option>`).join('')}</select></label>
      <label class="deck-field" style="flex:1">Avslöjande<select data-ed="revealMode">${DECK_REVEAL_MODES.map(r => `<option value="${r}" ${slide.revealMode === r ? 'selected' : ''}>${esc(REVEAL_LABELS[r] ?? r)}</option>`).join('')}</select></label>
     </div>
-    <label class="deck-field">Rubrik<input type="text" data-ed="title" value="${esc(slide.title)}"></label>
-    <label class="deck-field">Underrubrik<input type="text" data-ed="subtitle" value="${esc(slide.subtitle)}"></label>
+    <label class="deck-field">Rubrik<input type="text" data-ed="title" value="${esc(humanizeField(slide.title))}"></label>
+    <label class="deck-field">Underrubrik<input type="text" data-ed="subtitle" value="${esc(humanizeField(slide.subtitle))}"></label>
     ${
      slide.layout === 'split'
-      ? `<div class="deck-row"><label class="deck-field" style="flex:1">Vänster rubrik<input type="text" data-ed="leftTitle" value="${esc(slide.leftTitle)}"></label><label class="deck-field" style="flex:1">Höger rubrik<input type="text" data-ed="rightTitle" value="${esc(slide.rightTitle)}"></label></div>
-         <div class="deck-row"><label class="deck-field" style="flex:1">Vänster text<textarea rows="3" data-ed="leftBody">${esc(slide.leftBody)}</textarea></label><label class="deck-field" style="flex:1">Höger text<textarea rows="3" data-ed="rightBody">${esc(slide.rightBody)}</textarea></label></div>`
+      ? `<div class="deck-row"><label class="deck-field" style="flex:1">Vänster rubrik<input type="text" data-ed="leftTitle" value="${esc(humanizeField(slide.leftTitle))}"></label><label class="deck-field" style="flex:1">Höger rubrik<input type="text" data-ed="rightTitle" value="${esc(humanizeField(slide.rightTitle))}"></label></div>
+         <div class="deck-row"><label class="deck-field" style="flex:1">Vänster text<textarea rows="3" data-ed="leftBody">${esc(humanizeField(slide.leftBody))}</textarea></label><label class="deck-field" style="flex:1">Höger text<textarea rows="3" data-ed="rightBody">${esc(humanizeField(slide.rightBody))}</textarea></label></div>`
       : slide.layout === 'embed'
         ? `<div class="deck-row"><label class="deck-field" style="flex:1">Verktyg<select data-ed="embedTool"><option value="pulse" ${slide.embedTool === 'pulse' ? 'selected' : ''}>${esc(toolFullName('pulse'))}</option><option value="mindmap" ${slide.embedTool === 'mindmap' ? 'selected' : ''}>${esc(toolFullName('mindmap'))}</option><option value="whiteboard" ${slide.embedTool === 'whiteboard' ? 'selected' : ''}>${esc(toolFullName('whiteboard'))}</option><option value="ark" ${slide.embedTool === 'ark' ? 'selected' : ''}>${esc(toolFullName('ark'))} (Reglage & Scenarier)</option></select></label><label class="deck-field" style="flex:2">Rums-ID (t.ex. p_... eller m_...)<input type="text" data-ed="embedRoomId" value="${esc(slide.embedRoomId)}" placeholder="p_..."></label></div>`
         : slide.layout === 'kpi-digest'
@@ -167,8 +78,26 @@ export function renderDeckModalHtml(el, slide) {
                       <div class="deck-row"><label class="deck-field" style="flex:2">Source Rums-ID<input type="text" data-ed="sourceId" value="${esc(curId)}" placeholder="src_..."></label><label class="deck-field" style="flex:1">Vy<select data-ed="sourceViewId">${viewList.map(v => `<option value="${esc(v.id)}" ${curView === v.id ? 'selected' : ''}>${esc(v.name || v.id)}</option>`).join('')}</select></label></div>
                       <div class="deck-row"><label class="deck-field" style="flex:1">Visning<select data-ed="sourceLayout"><option value="gallery" ${slide.sourceBinding?.layout === 'gallery' ? 'selected' : ''}>Galleri</option><option value="cards" ${slide.sourceBinding?.layout === 'cards' ? 'selected' : ''}>Kort</option><option value="list" ${slide.sourceBinding?.layout === 'list' ? 'selected' : ''}>Lista</option></select></label><label class="deck-field" style="width:110px">Max antal<input type="number" min="1" max="40" data-ed="sourceLimit" value="${slide.sourceBinding?.limit || 12}"></label></div>`;
                     })()
-                  : `<label class="deck-field">${slide.layout === 'quote' ? 'Citat' : 'Punkter / text (en per rad)'}<textarea rows="4" data-ed="body">${esc(slide.body)}</textarea></label>
-                   ${slide.layout === 'quote' ? `<label class="deck-field">Avsändare<input type="text" data-ed="quoteAuthor" value="${esc(slide.quoteAuthor)}"></label>` : ''}`
+                  : slide.layout === 'chart'
+                    ? (() => {
+                       const c = slide.chart || DECK_CHART_PRESETS.growth;
+                       const presetBtns = [
+                        {id: 'growth', label: 'Tillväxt'},
+                        {id: 'trend', label: 'Trend'},
+                        {id: 'mix', label: 'Mix'},
+                        {id: 'goals', label: 'Mål'}
+                       ];
+                       return `<div class="deck-row">
+                         <label class="deck-field" style="flex:1">Diagramtyp<select data-ed="chartType">${DECK_CHART_TYPES.map(t => `<option value="${esc(t)}" ${c.type === t ? 'selected' : ''}>${esc(DECK_CHART_TYPE_LABELS[t] || t)}</option>`).join('')}</select></label>
+                         <label class="deck-field" style="width:120px">Enhet<input type="text" data-ed="chartUnit" value="${esc(c.unit || '')}" placeholder="MSEK / %"></label>
+                        </div>
+                        <div class="deck-field">Värden (ett per rad: Etikett | Värde)
+                         <div class="deck-row" style="margin:2px 0 4px">${presetBtns.map(p => `<button type="button" class="deck-btn sm" data-chart-preset="${p.id}">Exempel: ${p.label}</button>`).join('')}</div>
+                         <textarea rows="5" data-ed="chartItems">${esc(formatChartItemsText(c.items))}</textarea>
+                        </div>`;
+                      })()
+                    : `<label class="deck-field">${slide.layout === 'quote' ? 'Citat' : 'Punkter / text (en per rad)'}<textarea rows="4" data-ed="body">${esc(humanizeField(slide.body))}</textarea></label>
+                   ${slide.layout === 'quote' ? `<label class="deck-field">Avsändare<input type="text" data-ed="quoteAuthor" value="${esc(humanizeField(slide.quoteAuthor))}"></label>` : ''}`
     }
     <div class="deck-row">
      <label class="deck-field" style="flex:1">Visa i Agenda<select data-ed="includeInToc"><option value="auto" ${slide.includeInToc === 'auto' ? 'selected' : ''}>Auto</option><option value="true" ${slide.includeInToc === true ? 'selected' : ''}>Alltid med</option><option value="false" ${slide.includeInToc === false ? 'selected' : ''}>Uteslut</option></select></label>
@@ -180,7 +109,7 @@ export function renderDeckModalHtml(el, slide) {
      <div class="deck-row">${getThemePalette(el.activeThemeId())
       .map(
        c =>
-        `<button type="button" class="deck-btn sm" data-ed-color="${c.hex}" style="background:${c.hex};color:#0f172a;border:${slide.accent === c.hex ? '2px solid #fff' : '1px solid transparent'}">${esc(c.label)}</button>`
+        `<button type="button" class="deck-btn sm" data-ed-color="${c.hex}" style="background:${c.hex};color:${pickReadableInk(c.hex, '#0f172a', '#ffffff')};border:${slide.accent === c.hex ? '2px solid var(--ink, #fff)' : '1px solid var(--line, transparent)'}">${esc(c.label)}</button>`
       )
       .join('')}</div>
     </div>
@@ -199,7 +128,7 @@ export function renderDeckModalHtml(el, slide) {
    '{{daysUntil:2026-12-12}}',
    '{{slide.number}} / {{slide.total}}'
   ];
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Möteskontext och smarta tokens">
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Möteskontext och smarta tokens">
     <div class="deck-modal-head"><strong>📅 Möteskontext &amp; Dynamiska Tokens</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-row">
      <label class="deck-field" style="flex:1">Kontor<input type="text" data-ctx="officeName" value="${esc(c.officeName)}" placeholder="T.ex. Kristianstad"></label>
@@ -211,7 +140,7 @@ export function renderDeckModalHtml(el, slide) {
      <label class="deck-field" style="flex:1">Period till<input type="date" data-ctx="periodEnd" value="${esc(c.periodEnd)}"></label>
     </div>
     <div class="deck-field">Klicka för att kopiera smart token till urklipp:
-     <div class="deck-row">${tokens.map(t => `<button type="button" class="deck-btn sm" data-ctx-token="${esc(t)}" title="Förhandsvisning: ${esc(el.tok(t, slide, 0))}"><code>${esc(t)}</code> → ${esc(el.tok(t, slide, 0))}</button>`).join('')}</div>
+     <div class="deck-row">${tokens.map(t => `<button type="button" class="deck-btn sm deck-ctx-token-btn" data-ctx-token="${esc(t)}" title="Förhandsvisning: ${esc(el.tok(t, slide, 0))}"><code>${esc(t)}</code> → ${esc(el.tok(t, slide, 0))}</button>`).join('')}</div>
     </div>
     <div class="deck-row" style="justify-content:space-between;margin-top:6px">
      <button type="button" class="deck-btn sm ${frozen ? 'primary' : ''}" data-ctx-freeze="${frozen ? 'unfreeze' : 'freeze'}">${frozen ? '🔓 Lås upp ögonblicksbild' : '🔒 Lås ögonblicksbild (arkiv)'}</button>
@@ -227,7 +156,7 @@ export function renderDeckModalHtml(el, slide) {
   const allItems = [...allMap.values()].sort((a, x) => String(a.date || '9999').localeCompare(String(x.date || '9999')));
   const selectedSet = new Set(b.selectedUids ?? []);
   const ov = b.customOverrides || {};
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Kuratera kommande händelser" style="width:min(760px,100%)">
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Kuratera kommande händelser" style="width:min(760px,100%)">
     <div class="deck-modal-head"><strong>✨ Välj händelser för ”Kommande”</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-row" style="justify-content:space-between">
      <div class="deck-row">
@@ -244,16 +173,16 @@ export function renderDeckModalHtml(el, slide) {
        ? allItems
           .map(
            it =>
-            `<div class="deck-up-curate-row"><label class="deck-up-check"><input type="checkbox" data-up-pick="${esc(it.uid)}" ${selectedSet.has(it.uid) ? 'checked' : ''}><span><strong>${esc(it.date || 'Löpande')}</strong> · ${esc(it.title)} <small class="deck-up-src">${esc(EVENT_SOURCE_LABELS[it.source] ?? it.source)}</small></span></label><div class="deck-row"><input type="text" data-up-note="${esc(it.uid)}" value="${esc(ov[it.uid]?.note || '')}" placeholder="Valfri egen kommentar på sliden…" style="flex:1;padding:4px 8px;border:1px solid rgba(148,163,184,.25);background:rgba(15,23,42,.85);color:#fff;font-size:12px"><button type="button" class="deck-btn sm" data-up-lift="${esc(it.uid)}" title="Skapa separat Spotlight-slide direkt efteråt">★ Lyft till Spotlight</button></div></div>`
+            `<div class="deck-up-curate-row"><label class="deck-up-check"><input type="checkbox" data-up-pick="${esc(it.uid)}" ${selectedSet.has(it.uid) ? 'checked' : ''}><span><strong>${esc(it.date || 'Löpande')}</strong> · ${esc(it.title)} <small class="deck-up-src">${esc(EVENT_SOURCE_LABELS[it.source] ?? it.source)}</small></span></label><div class="deck-row"><input type="text" data-up-note="${esc(it.uid)}" value="${esc(ov[it.uid]?.note || '')}" placeholder="Valfri egen kommentar på sliden…" style="flex:1;padding:4px 8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink);font-size:12px"><button type="button" class="deck-btn sm" data-up-lift="${esc(it.uid)}" title="Skapa separat Spotlight-slide direkt efteråt">★ Lyft till Spotlight</button></div></div>`
           )
           .join('')
        : `<p class="deck-empty-hint">Inga hämtade händelser ännu — klicka <strong>↻ Synka C3/Outlook nu</strong> eller lägg till en egen nedan.</p>`
      }
     </div>
     <form class="deck-row" data-up-manual-form>
-     <input type="date" name="mDate" style="width:140px;padding:6px 8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff">
-     <input type="text" name="mTitle" placeholder="+ Lägg till egen händelse…" style="flex:1;padding:6px 8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff">
-     <input type="text" name="mLoc" placeholder="Plats" style="width:120px;padding:6px 8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff">
+     <input type="date" name="mDate" style="width:140px;padding:6px 8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink)">
+     <input type="text" name="mTitle" placeholder="+ Lägg till egen händelse…" style="flex:1;padding:6px 8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink)">
+     <input type="text" name="mLoc" placeholder="Plats" style="width:120px;padding:6px 8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink)">
      <button type="submit" class="deck-btn sm">+ Lägg till</button>
     </form>
     <div class="deck-row">
@@ -264,38 +193,23 @@ export function renderDeckModalHtml(el, slide) {
    </div></div>`;
  }
  if (el.modalKind === 'slash' && el.canAdd) {
-  const q = (el.slashQuery || '').trim().toLowerCase();
-  const commands = [
-   {id: 'upcoming', title: 'Kommande aktiviteter (C3 + Outlook)', hint: 'Levande eventlista med Tidslinje / Kort'},
-   {id: 'toc', title: 'Agenda (Auto-TOC)', hint: 'Uppdateras automatiskt från presentationens slides'},
-   {id: 'kpi-digest', title: 'Siffror & KPI-kort', hint: 'Stora nyckeltal + källor (t.ex. Fredagsmejlet)'},
-   {id: 'spotlight', title: 'Event-spotlight + QR', hint: 'Fakta-rutor (När/Var/Anmälan) + QR-kod'},
-   {id: 'qa-live', title: 'Frågor? (Live Q&A + QR)', hint: 'Publik QR-kod + live frågekö'},
-   {id: 'bullets', title: 'Punktlista / Text', hint: 'Klassisk innehållsslide'},
-   {id: 'split', title: 'Två kolumner', hint: 'Jämförelse eller delat innehåll'},
-   {id: 'quote', title: 'Citat / Highlight', hint: 'Stort citat eller huvudfråga'},
-   {id: 'embed', title: `Inbäddat ${suiteName()}-rum`, hint: 'Live Pulse, Mindmap eller Board på sliden'},
-   {id: 'source-view', title: 'Live Source-vy (Galleri / Kort)', hint: 'Dynamisk datavy kopplad till Concept | Source'},
-   {id: 'title', title: 'Titelsida', hint: 'Stor rubrik + underrubrik'}
-  ].filter(c => !q || c.title.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || c.id.includes(q));
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Lägg till smart slide" style="width:min(540px,100%)">
-    <div class="deck-modal-head"><strong>/ Lägg till smart slide</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
-    <input type="text" data-slash-search value="${esc(el.slashQuery)}" placeholder="Sök slidetyp (t.ex. kommande, agenda, frågor, kpi)…" style="padding:8px 10px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff">
-    <div class="deck-slash-list">${commands.map(c => `<button type="button" class="deck-slash-item" data-slash-add="${esc(c.id)}"><strong>/${esc(c.id)} · ${esc(c.title)}</strong><span>${esc(c.hint)}</span></button>`).join('')}</div>
-   </div></div>`;
+  return renderSmartSlideModalHtml(el);
+ }
+ if (el.modalKind === 'pptx-import' && el.canAdd && el.pptxDraft) {
+  return renderPptxImportModalHtml(el);
  }
  if (el.modalKind === 'qa') {
   const items = (el.doc?.qa ?? []).filter(q => q.slideId === slide?.id);
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Q&A för sliden">
-    <div class="deck-modal-head"><strong>Q&amp;A · ${esc(slide?.title)}</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
-    ${el.perms.allowQa || el.isAdmin ? `<form class="deck-row" data-qa-form><input type="text" name="qaText" placeholder="Ställ en fråga eller lämna en kommentar…" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff"><button type="submit" class="deck-btn primary">Skicka</button></form>` : '<p style="color:#94a3b8;font-size:13px">Q&amp;A är tillfälligt pausat av facilitatorn.</p>'}
-    ${items.length ? items.map(q => `<div class="deck-qa-item ${q.resolved ? 'resolved' : ''}"><div class="deck-row" style="justify-content:space-between"><strong>${esc(q.authorName)}</strong><div class="deck-row">${el.isAdmin ? `<button type="button" class="deck-btn sm" data-qa-res="${q.id}">${q.resolved ? 'Återöppna' : 'Besvarad'}</button>` : ''}${el.isAdmin || q.authorId === el.me?.id ? `<button type="button" class="deck-btn sm" data-qa-del="${q.id}">Ta bort</button>` : ''}</div></div><span>${esc(q.text)}</span></div>`).join('') : '<p style="color:#94a3b8;font-size:13px">Inga frågor på den här sliden ännu.</p>'}
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Q&A för sliden">
+    <div class="deck-modal-head"><strong>Q&amp;A · ${esc(el.humanize(slide?.title || '', slide, 0))}</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
+    ${el.perms.allowQa || el.isAdmin ? `<form class="deck-row" data-qa-form><input type="text" name="qaText" placeholder="Ställ en fråga eller lämna en kommentar…" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink)"><button type="submit" class="deck-btn primary">Skicka</button></form>` : '<p style="color:var(--stage-muted);font-size:13px">Q&amp;A är tillfälligt pausat av facilitatorn.</p>'}
+    ${items.length ? items.map(q => `<div class="deck-qa-item ${q.resolved ? 'resolved' : ''}"><div class="deck-row" style="justify-content:space-between"><strong>${esc(q.authorName)}</strong><div class="deck-row">${el.isAdmin ? `<button type="button" class="deck-btn sm" data-qa-res="${q.id}">${q.resolved ? 'Återöppna' : 'Besvarad'}</button>` : ''}${el.isAdmin || q.authorId === el.me?.id ? `<button type="button" class="deck-btn sm" data-qa-del="${q.id}">Ta bort</button>` : ''}</div></div><span>${esc(q.text)}</span></div>`).join('') : '<p style="color:var(--stage-muted);font-size:13px">Inga frågor på den här sliden ännu.</p>'}
    </div></div>`;
  }
  if (el.modalKind === 'report') {
   const md = deckToMarkdown(el.doc);
   const html = deckToHtml(el.doc);
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Rapport & Export">
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Rapport & Export">
     <div class="deck-modal-head"><strong>Rapport &amp; Export</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-row"><button type="button" class="deck-btn sm ${el.reportTab === 'html' ? 'primary' : ''}" data-rep-tab="html">HTML</button><button type="button" class="deck-btn sm ${el.reportTab === 'md' ? 'primary' : ''}" data-rep-tab="md">Markdown</button></div>
     ${el.reportTab === 'html' ? `<iframe class="deck-rep-frame" srcdoc="${esc(html)}"></iframe>` : `<pre class="deck-rep-pre">${esc(md)}</pre>`}
@@ -305,13 +219,13 @@ export function renderDeckModalHtml(el, slide) {
  if (el.modalKind === 'facilitate' && el.isAdmin) {
   const wm = el.doc?.watermark ?? {preset: 'none', text: ''};
   const p = el.perms;
-  return `<div class="deck-modal-bg"><div class="deck-modal" role="dialog" aria-label="Facilitera · ${esc(toolFullName('deck'))}">
+  return `${modalBgOpen(el)}<div class="deck-modal" role="dialog" aria-label="Facilitera · ${esc(toolFullName('deck'))}">
     <div class="deck-modal-head"><strong>Facilitera · ${esc(toolFullName('deck'))}</strong><button type="button" class="deck-btn sm" data-modal-close>Stäng (Esc)</button></div>
     <div class="deck-field">Behörigheter &amp; Live-bygge (vem får göra vad?)<div class="deck-row"><button type="button" class="deck-btn sm ${p.editMode === 'admin' ? 'primary' : ''}" data-perm-edit="admin">Endast facilitator</button><button type="button" class="deck-btn sm ${p.editMode === 'add_only' ? 'primary' : ''}" data-perm-edit="add_only">Alla lägger till punkter/slides</button><button type="button" class="deck-btn sm ${p.editMode === 'collab' ? 'primary' : ''}" data-perm-edit="collab">Live-bygge (alla redigerar &amp; flyttar)</button></div></div>
     <div class="deck-field">Navigering &amp; Interaktion<div class="deck-row"><button type="button" class="deck-btn sm ${p.navMode === 'free' ? 'primary' : ''}" data-perm-nav="free">Fri bläddring</button><button type="button" class="deck-btn sm ${p.navMode === 'follow' ? 'primary' : ''}" data-perm-nav="follow">Följ ledare</button><button type="button" class="deck-btn sm ${p.allowQa ? 'primary' : ''}" data-perm-qa="${p.allowQa ? '0' : '1'}">Q&amp;A: ${p.allowQa ? 'På' : 'Av'}</button><button type="button" class="deck-btn sm ${p.allowReactions ? 'primary' : ''}" data-perm-rx="${p.allowReactions ? '0' : '1'}">Reaktioner: ${p.allowReactions ? 'På' : 'Av'}</button></div></div>
     <div class="deck-field">Tema<div class="deck-row">${SUITE_THEMES.map(t => `<button type="button" class="deck-btn sm ${el.activeThemeId() === t.id ? 'primary' : ''}" data-fac-theme="${t.id}">${esc(t.label)}</button>`).join('')}</div></div>
     <div class="deck-field">Timer<div class="deck-row"><button type="button" class="deck-btn sm" data-fac-timer="60000">⏱ 1 min</button><button type="button" class="deck-btn sm" data-fac-timer="180000">⏱ 3 min</button><button type="button" class="deck-btn sm" data-fac-timer="300000">⏱ 5 min</button><button type="button" class="deck-btn sm" data-fac-timer="0">Stoppa</button></div></div>
-    <div class="deck-field">Vattenmärke<div class="deck-row"><button type="button" class="deck-btn sm ${wm.preset === 'none' ? 'primary' : ''}" data-fac-wm="none">Inget</button><button type="button" class="deck-btn sm ${wm.preset === 'consid' ? 'primary' : ''}" data-fac-wm="consid">Consid-logotyp</button><input type="text" data-fac-wm-text value="${esc(wm.text || '')}" placeholder="Valfri text…" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.3);background:rgba(15,23,42,.9);color:#fff"><button type="button" class="deck-btn sm" data-fac-wm="save">Verkställ</button></div></div>
+    <div class="deck-field">Vattenmärke<div class="deck-row"><button type="button" class="deck-btn sm ${wm.preset === 'none' ? 'primary' : ''}" data-fac-wm="none">Inget</button><button type="button" class="deck-btn sm ${wm.preset === 'consid' ? 'primary' : ''}" data-fac-wm="consid">Consid-logotyp</button><input type="text" data-fac-wm-text value="${esc(wm.text || '')}" placeholder="Valfri text…" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid var(--stage-line);background:var(--stage-bg);color:var(--stage-ink)"><button type="button" class="deck-btn sm" data-fac-wm="save">Verkställ</button></div></div>
     <div class="deck-row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="deck-btn primary" data-fac-save-close>Spara &amp; stäng</button></div>
    </div></div>`;
  }

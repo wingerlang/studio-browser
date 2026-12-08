@@ -3,10 +3,13 @@
 import {saveViewState} from '../../suite/tokens.mjs';
 import {parseSimpleRules} from '../formatRules.mjs';
 import {cellKey, parseCellKey} from '../formula.mjs';
+import {getGroupEstimateSpec, isGroupEstimateRevealed} from '../groupEstimate.mjs';
 import {extractTemplateRulesFromSheet, mergeRuleTemplates} from '../ruleTemplates.mjs';
 import {applyViewLayerPreset, DEFAULT_VIEW_LAYERS} from '../viewLayers.mjs';
 import {wireAssertPopover} from './assertPopover.mjs';
 import {wireCalcRowsPopover} from './calcRowsPopover.mjs';
+import {wireLockPopover} from './lockPopover.mjs';
+import {wireGroupEstimatePopover} from './groupEstimatePopover.mjs';
 import {wireMergePopover} from './mergePopover.mjs';
 import {wireProbInspectorPopover} from './probPopover.mjs';
 import {wireColorAndRulesPopover} from './rulesPopover.mjs';
@@ -172,7 +175,19 @@ function wireFreezeAndSortPopovers(host, s, sheet, evalCells, togglePop) {
    host.sendPopOpen = false;
    if (act === 'widget') host.addWidgetFromActiveCell();
    else if (act === 'live-board') void host.startLiveBoardProjection();
-   else host.sendSelectionTo(act, mode);
+   else if (act === 'vault-ark') {
+    host.dispatchEvent(
+     new CustomEvent('concept-create-vault-ark', {
+      bubbles: true,
+      composed: true,
+      detail: {
+       roomId: host.roomId || null,
+       sheetId: host.doc?.activeSheetId || null,
+       columns: ['A', 'B', 'C']
+      }
+     })
+    );
+   } else host.sendSelectionTo(act, mode);
   });
  });
 
@@ -209,6 +224,15 @@ export function wirePopoverEvents(host, s, sheet, evalCells) {
    popEl: s.querySelector('[data-view-pop]'),
    onPreset: presetId => host.updateViewLayers(applyViewLayerPreset(presetId)),
    onToggle: (key, checked) => host.updateViewLayers({[key]: checked}),
+   onToggleReactions: enabled => {
+    if (!sheet || !host.canMutateDoc() || host.isTimeTraveling()) return;
+    host.sendOp({type: 'sheet:setReactions', sheetId: sheet.id, enabled: Boolean(enabled)});
+    host.showToast(enabled ? 'Emojis & röstningar aktiverade i bladet' : 'Emojis & röstningar dolda i bladet');
+   },
+   onToggleTimeline: () => {
+    host.viewPopOpen = false;
+    host.toggleTimelinePopup?.();
+   },
    onReset: () =>
     host.updateViewLayers(DEFAULT_VIEW_LAYERS, {
      toast: 'Visar allt igen'
@@ -218,8 +242,12 @@ export function wirePopoverEvents(host, s, sheet, evalCells) {
  if (host.mergePopOpen) {
   wireMergePopover({
    popEl: s.querySelector('[data-merge-pop]'),
-   onSelectStrategy: id => host.mergeSelectedCells({strategy: id}),
-   onCustomSeparator: sep => host.mergeSelectedCells({strategy: 'custom', separator: sep}),
+   onSelectScope: nextScope => {
+    host.mergePopScope = nextScope;
+    host.render();
+   },
+   onSelectStrategy: id => host.mergeSelectedCells({strategy: id, scope: host.mergePopScope || 'full'}),
+   onCustomSeparator: sep => host.mergeSelectedCells({strategy: 'custom', separator: sep, scope: host.mergePopScope || 'full'}),
    onClose: () => {
     host.mergePopOpen = false;
     host.render();
@@ -291,8 +319,32 @@ export function wirePopoverEvents(host, s, sheet, evalCells) {
     });
    },
    onAddRule: rule => {
+    const wasEditing = Boolean(host.ruleDraft?.editingId && rule?.id === host.ruleDraft.editingId);
     host.sendOp({type: 'formatRule:upsert', sheetId: sheet.id, rule});
-    host.showToast('Färgregel tillagd (Ctrl+Z ångrar)');
+    if (wasEditing) {
+     host.ruleDraft = {editingId: null, op: 'gt', value: '0', value2: '', bg: 'semantic:ok', bold: false};
+     host.render();
+    }
+    host.showToast(wasEditing ? 'Färgregel uppdaterad (Ctrl+Z ångrar)' : 'Färgregel tillagd (Ctrl+Z ångrar)');
+   },
+   onEditRule: ruleId => {
+    const existing = (sheet.formatRules || []).find(r => r?.id === ruleId);
+    if (!existing) return;
+    host.ruleDraft = {
+     editingId: existing.id,
+     scope: existing.scope,
+     op: existing.op,
+     value: existing.value ?? '',
+     value2: existing.value2 ?? '',
+     bg: existing.bg || 'semantic:ok',
+     bold: Boolean(existing.bold),
+     metric: existing.metric || ''
+    };
+    host.render();
+   },
+   onCancelEditRule: () => {
+    host.ruleDraft = {editingId: null, op: 'gt', value: '0', value2: '', bg: 'semantic:ok', bold: false};
+    host.render();
    },
    onToggleRule: (ruleId, enabled) => {
     const existing = (sheet.formatRules || []).find(r => r?.id === ruleId);
@@ -303,7 +355,12 @@ export function wirePopoverEvents(host, s, sheet, evalCells) {
       rule: {...existing, enabled}
      });
    },
-   onDeleteRule: ruleId => host.sendOp({type: 'formatRule:delete', sheetId: sheet.id, ruleId}),
+   onDeleteRule: ruleId => {
+    if (host.ruleDraft?.editingId === ruleId) {
+     host.ruleDraft = {editingId: null, op: 'gt', value: '0', value2: '', bg: 'semantic:ok', bold: false};
+    }
+    host.sendOp({type: 'formatRule:delete', sheetId: sheet.id, ruleId});
+   },
    onQuickRuleChange: text => {
     host.quickRuleText = text;
     host.quickRuleError = '';
@@ -446,6 +503,61 @@ export function wirePopoverEvents(host, s, sheet, evalCells) {
    onReroll: () => {
     host.sendOp({type: 'ark:rerollSeed', all: true});
     host.showToast('Körde ny Monte Carlo-simulering');
+   }
+  });
+ }
+
+ if (host.lockPopKey && sheet) {
+  wireLockPopover(host, s.querySelector('[data-lock-pop]'), sheet);
+ }
+
+ s.querySelectorAll('[data-ge-open]').forEach(btn => {
+  btn.addEventListener('pointerdown', e => e.stopPropagation());
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const key = btn.dataset.geOpen;
+   const same = host.gePopKey === key;
+   host.closeAllPopovers();
+   host.gePopKey = same ? null : key;
+   const p = parseCellKey(key);
+   if (p) {
+    host.activeCell = {col: p.col, row: p.row};
+    host.selAnchor = {col: p.col, row: p.row};
+    host.selFocus = {col: p.col, row: p.row};
+   }
+   host.render();
+  });
+ });
+ if (host.gePopKey && sheet) {
+  const geKey = host.gePopKey;
+  const geSpec = getGroupEstimateSpec(sheet, geKey);
+  const revealed = geSpec ? isGroupEstimateRevealed(geSpec, host.workingDoc()?.facilitate) : false;
+  wireGroupEstimatePopover({
+   popEl: s.querySelector('[data-ge-pop]'),
+   unit: geSpec?.unit || 'number',
+   onClose: () => {
+    host.gePopKey = null;
+    host.render();
+   },
+   onStart: cfg => {
+    host.sendOp({type: 'groupEstimate:configure', sheetId: sheet.id, key: geKey, enabled: true, ...cfg});
+    host.showToast(`Startade Gruppgissning i ${geKey}`);
+   },
+   onSubmitValue: value => {
+    host.sendOp({type: 'groupEstimate:submit', sheetId: sheet.id, key: geKey, value});
+   },
+   onToggleReveal: () => {
+    host.sendOp({type: 'groupEstimate:reveal', sheetId: sheet.id, key: geKey, revealed: !revealed});
+   },
+   onOpenMc: () => {
+    host.closeAllPopovers();
+    host.probPopKey = geKey;
+    host.render();
+   },
+   onRemove: () => {
+    host.gePopKey = null;
+    host.sendOp({type: 'groupEstimate:remove', sheetId: sheet.id, key: geKey});
+    host.showToast(`Tog bort Gruppgissning från ${geKey}`);
    }
   });
  }

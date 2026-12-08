@@ -8,6 +8,9 @@ const TOOL_ALIASES = Object.freeze({
  live_pulse: 'pulse',
  mind: 'mindmap',
  src: 'source',
+ msg: 'messages',
+ mail: 'messages',
+ inbox: 'messages',
  space: 'studio'
 });
 
@@ -45,6 +48,10 @@ export const DEFAULT_SUITE_BRAND = Object.freeze({
   source: Object.freeze({
    name: 'Source',
    tagline: 'Kurateringsbart källflöde med inkorg, regler, vyer och gemensam Blob Store.'
+  }),
+  messages: Object.freeze({
+   name: 'Messages',
+   tagline: 'Enhetlig kommunikationsbas för mejl, meddelanden, @notiser och förhandsvisade utskick.'
   }),
   studio: Object.freeze({
    name: 'Space',

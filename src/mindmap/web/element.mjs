@@ -6,6 +6,7 @@ import {clearActiveClipboardTool, markActiveClipboardTool, openClipboardHistoryM
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {mindToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {createToolFacilitateHooks} from '../../suite/docBarFacilitate.mjs';
 import {syncIdleFooter} from '../../suite/docStats.mjs';
 import {applyInlineMarkdownHtml} from '../../suite/textFormat.mjs';
 import {renderRichConceptHtml, serializeRichEditable} from '../../suite/conceptChips.mjs';
@@ -64,9 +65,11 @@ import {
  applyMindmapSearchState,
  bindMindmapIntegrations,
  connectMindmapRealtime,
+ generateMindmapContextMap,
  getMindmapRoomContext,
  handleMindmapGlobalKeyDown,
  handleMindmapWidgetAction,
+ openMindmapLiveArkProjection,
  wireMindmapBarAndCanvas,
  wireMindmapBulkBar,
  wireMindmapCanvasKeyboard,
@@ -99,8 +102,14 @@ export class EmergensMindmap extends ConceptToolElement {
   this._searchCtrl = null;
   this._searchCursor = 0;
   this.history = createHistoryStack(50);
+  /** @type {'saved' | 'dirty' | 'saving'} */
   this.saveState = 'saved';
+  /** @type {Record<string, unknown> | null} */
   this.docAccess = null;
+  /** @type {((state: unknown) => void) | null} */
+  this.onConvertToBoard = null;
+  this._clickEditTimer = null;
+  this._dblResetTimer = null;
   this.docBar = null;
   this.docBarEl = null;
   this._lastSurfaceTheme = null;
@@ -149,8 +158,9 @@ export class EmergensMindmap extends ConceptToolElement {
    }
   }
   if (name === 'theme') {
-   this.localTheme = null;
-   if (this.wrapEl) applyStudioTheme(this.wrapEl, this.activeThemeId());
+   this.localTheme = newVal === null ? null : normalizeStudioThemeId(newVal);
+   const t = this.activeThemeId();
+   applyStudioTheme([this, this.wrapEl, this.docBarEl], t);
   }
   this.render();
  }
@@ -166,7 +176,9 @@ export class EmergensMindmap extends ConceptToolElement {
   const normalized = normalizeStudioThemeId(id);
   this.localTheme = normalized;
   this.themePopOpen = false;
+  applyStudioTheme(this, normalized);
   if (this.wrapEl) applyStudioTheme(this.wrapEl, normalized);
+  if (this.docBarEl) applyStudioTheme(this.docBarEl, normalized);
   this.dispatchEvent(new CustomEvent('studio-theme-change', {bubbles: true, composed: true, detail: {theme: normalized}}));
   if (this.isAdmin && this.doc) this.op({type: 'mindmap.settings', theme: normalized});
   this.render();
@@ -200,10 +212,10 @@ export class EmergensMindmap extends ConceptToolElement {
   this.runLifecycleCleanups();
   const signal = this.createLifecycleAbortSignal();
   this.root.innerHTML = buildMindmapShellHtml({mode: this.mode, surface: this.getAttribute('surface'), theme: this.activeThemeId()});
-  this.wrapEl = this.root.querySelector('.mm');
+  this.wrapEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.mm'));
   attachToolStyles(this.root, {
    hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./mindmap.css', import.meta.url).href],
-   hostCss: ':host{background:#070b18;color:#f8fafc}',
+   hostCss: ':host{background:var(--bg,#070b18);color:var(--ink,#f8fafc)}',
    revealEl: this.wrapEl
   });
 
@@ -212,12 +224,13 @@ export class EmergensMindmap extends ConceptToolElement {
   this.wrapEl.addEventListener(
    'keydown',
    e => {
-    if (e.target.closest?.('input, textarea, select') || this.mode === 'card') e.stopPropagation();
+    const tgt = e.target instanceof Element ? e.target : null;
+    if (tgt?.closest?.('input, textarea, select') || this.mode === 'card') e.stopPropagation();
    },
    {signal}
   );
-  this.wmEl = this.root.querySelector('.suite-watermark');
-  this.docBarEl = this.root.querySelector('.suite-docbar');
+  this.wmEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.suite-watermark'));
+  this.docBarEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.suite-docbar'));
   this.barEl = this.root.querySelector('.mm-bar');
   this.docBar = createDocumentBarController({
    mountEl: this.docBarEl,
@@ -240,9 +253,32 @@ export class EmergensMindmap extends ConceptToolElement {
     this.renderModal();
    },
    onAccessChanged: access => {
-    this.docAccess = access;
+    this.docAccess = /** @type {Record<string, unknown> | null} */ (access);
     this.docBar?.sync();
-   }
+   },
+   ...createToolFacilitateHooks({
+    getDoc: () => this.doc,
+    setDocFacilitate: nextFac => {
+     if (this.doc) this.doc = {...this.doc, facilitate: nextFac};
+    },
+    canControl: () => Boolean(this.isAdmin),
+    getContext: () => ({nodeCount: Object.keys(this.doc?.nodes || {}).length}),
+    onLockEditing: locked => {
+     if (this.doc) void this.op({type: 'mindmap.settings', permissions: {editMode: locked ? 'admin' : 'collab'}});
+    },
+    onRevealHidden: show => {
+     if (this.doc) void this.op({type: 'mindmap.settings', permissions: {allowVotes: show}});
+    },
+    onSyncTimer: timer => {
+     if (this.doc)
+      void this.op({type: 'mindmap.settings', timer: timer?.running && timer.endsAt ? {endsAt: timer.endsAt, durationMs: timer.durationMs || 0} : null});
+    },
+    onToast: msg => this.showToast(msg),
+    onAfterChange: () => {
+     if (this.doc) this.render();
+     else this.docBar?.sync();
+    }
+   })
   });
   this.trackCleanup(() => {
    this.docBar?.destroy?.();
@@ -272,7 +308,7 @@ export class EmergensMindmap extends ConceptToolElement {
    onStepMatch: idx => this.focusSearchMatch(idx),
    onClose: () => {
     this.applySearchState();
-    this.canvasEl?.focus();
+    /** @type {HTMLElement | null} */ (this.canvasEl)?.focus();
    }
   });
 
@@ -280,7 +316,8 @@ export class EmergensMindmap extends ConceptToolElement {
   this.addEventListener(
    'concept-command-action',
    e => {
-    if (e.detail?.action === 'open-shortcuts') {
+    const detail = /** @type {CustomEvent<{ action?: string }>} */ (e).detail;
+    if (detail?.action === 'open-shortcuts') {
      e.preventDefault();
      this.openShortcutsModal();
     }
@@ -351,7 +388,7 @@ export class EmergensMindmap extends ConceptToolElement {
 
  showToast(msg) {
   if (!this.wrapEl || !msg) return;
-  let el = this.wrapEl.querySelector('.mm-toast');
+  let el = /** @type {HTMLElement | null} */ (this.wrapEl.querySelector('.mm-toast'));
   if (!el) {
    el = document.createElement('div');
    el.className = 'mm-toast';
@@ -393,14 +430,14 @@ export class EmergensMindmap extends ConceptToolElement {
   collector.setCapability('openQr', () => this.openMindmapQrModal());
   const nodeId = this.selected || null;
   const nodeLabel = nodeId && this.doc.nodes?.[nodeId]?.text ? `Gren: ${this.doc.nodes[nodeId].text}` : 'Hela tankekartan';
-  for (const [id, title, icon, aliases, target, mode] of [
+  for (const [id, title, icon, aliases, target, mode] of /** @type {const} */ ([
    ['mind-send:board-copy', 'Skicka till Board (kopia)', '↗', ['board', 'whiteboard'], 'whiteboard', 'copy'],
    ['mind-send:board-live', 'Länka till Board (live)', '⚡', ['board', 'live'], 'whiteboard', 'live'],
    ['mind-send:notes-copy', 'Skicka till Notes (kopia)', '↗', ['notes'], 'notes', 'copy'],
    ['mind-send:notes-live', 'Länka till Notes (live)', '⚡', ['notes', 'live'], 'notes', 'live'],
    ['mind-send:deck', 'Skicka till Deck', '↗', ['deck', 'slides'], 'deck', 'copy'],
    ['mind-send:pulse', 'Skicka till Pulse', '↗', ['pulse'], 'pulse', 'copy']
-  ]) {
+  ])) {
    collector.addMoveAction({id, title, subtitle: nodeLabel, icon, aliases, run: () => this.sendToTarget(target, mode, nodeId)});
   }
  }
@@ -450,9 +487,10 @@ export class EmergensMindmap extends ConceptToolElement {
   if (!this.root) return;
   const label = `${this.getRoomContextValue().onlineCount} online`;
   for (const chip of this.root.querySelectorAll('.c-chip-online')) {
-   const lbl = chip.querySelector('.c-chip-lbl');
+   const chipEl = /** @type {HTMLElement} */ (chip);
+   const lbl = chipEl.querySelector('.c-chip-lbl');
    if (lbl && lbl.textContent !== label) lbl.textContent = label;
-   if (chip.dataset?.chipPlain !== undefined) chip.dataset.chipPlain = label;
+   if (chipEl.dataset?.chipPlain !== undefined) chipEl.dataset.chipPlain = label;
   }
  }
 
@@ -494,7 +532,7 @@ export class EmergensMindmap extends ConceptToolElement {
  focusSearchMatch(idx) {
   this._searchCursor = idx;
   this.applySearchState();
-  const id = this.canvasEl?.querySelector('[data-search-current="true"]')?.dataset?.mmId;
+  const id = /** @type {HTMLElement | null} */ (this.canvasEl?.querySelector('[data-search-current="true"]'))?.dataset?.mmId;
   if (id) {
    this.selected = id;
    this.selectedIds = new Set([id]);
@@ -512,15 +550,16 @@ export class EmergensMindmap extends ConceptToolElement {
  }
 
  renderBulkBar() {
-  if (!this.bulkEl || !this.doc) return;
+  const bulkEl = /** @type {HTMLElement | null} */ (this.bulkEl);
+  if (!bulkEl || !this.doc) return;
   const ids = [...this.selectedIds].filter(id => this.doc.nodes?.[id]);
   if (ids.length < 2) {
-   this.bulkEl.hidden = true;
-   this.bulkEl.innerHTML = '';
+   bulkEl.hidden = true;
+   bulkEl.innerHTML = '';
    return;
   }
-  this.bulkEl.hidden = false;
-  this.bulkEl.innerHTML = buildMindmapBulkBarHtml(ids, this.canEdit, this.activeThemeId());
+  bulkEl.hidden = false;
+  bulkEl.innerHTML = buildMindmapBulkBarHtml(ids, this.canEdit, this.activeThemeId());
   wireMindmapBulkBar(this, ids);
  }
 
@@ -537,7 +576,7 @@ export class EmergensMindmap extends ConceptToolElement {
  updateSaveUi() {
   this.docBar?.sync();
   if (this.doc) syncIdleFooter(this.footEl, this, 'mindmap', {inlineSlot: true});
-  const btn = this.barEl?.querySelector('[data-mm-act="save"]');
+  const btn = /** @type {HTMLElement | null} */ (this.barEl?.querySelector('[data-mm-act="save"]'));
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
   btn.dataset.saveState = this.saveState || 'saved';
@@ -622,7 +661,7 @@ export class EmergensMindmap extends ConceptToolElement {
    shareUrl: this.getAttribute('share-url') || '',
    code: this.getAttribute('room-code') || ''
   });
-  openShareQrModal(this.modalHostEl || this.root, {
+  openShareQrModal(/** @type {HTMLElement | ShadowRoot} */ (this.modalHostEl || this.root), {
    title: `Dela & QR · ${toolFullName('mindmap')}`,
    joinUrl,
    code,
@@ -632,12 +671,13 @@ export class EmergensMindmap extends ConceptToolElement {
 
  openNodeContextMenu(x, y, nodeId = null) {
   const node = nodeId ? this.doc?.nodes?.[nodeId] : null;
-  openContextMenu(this.root, {
+  openContextMenu(/** @type {HTMLElement | ShadowRoot} */ (this.root), {
    x,
    y,
    title: node ? `Gren: ${node.text}` : 'Hela tankekartan',
    items: [
     {header: `Skicka till ${suiteName()}-flik`},
+    {label: 'Ark (live-träd 1:1)', hint: 'live', onSelect: () => this.openLiveArkProjection()},
     {label: 'Board (kopia)', onSelect: () => this.sendToTarget('whiteboard', 'copy', nodeId)},
     {label: 'Board (live-länk)', hint: 'live', onSelect: () => this.sendToTarget('whiteboard', 'live', nodeId)},
     {label: 'Anteckningar (kopia)', onSelect: () => this.sendToTarget('notes', 'copy', nodeId)},
@@ -675,7 +715,7 @@ export class EmergensMindmap extends ConceptToolElement {
   else ed.innerHTML = this.renderMindmapNodeText(node.text || '');
   span.replaceWith(ed);
   ed.focus();
-  const sel = this.root?.getSelection?.() || globalThis.getSelection?.();
+  const sel = /** @type {ShadowRoot & { getSelection?: () => Selection | null }} */ (this.root)?.getSelection?.() || globalThis.getSelection?.();
   if (sel && ed.isConnected && typeof document?.createRange === 'function') {
    try {
     const range = document.createRange();
@@ -696,9 +736,11 @@ export class EmergensMindmap extends ConceptToolElement {
    this.selectedIds = new Set([id]);
    const next = serializeRichEditable(ed).trim();
    if (save && next && next !== node.text) {
-    void Promise.resolve(this.op({type: 'node.update', id, text: next})).finally(() => this.canvasEl?.focus({preventScroll: true}));
+    void Promise.resolve(this.op({type: 'node.update', id, text: next})).finally(() =>
+     /** @type {HTMLElement | null} */ (this.canvasEl)?.focus({preventScroll: true})
+    );
    } else this.render();
-   this.canvasEl?.focus({preventScroll: true});
+   /** @type {HTMLElement | null} */ (this.canvasEl)?.focus({preventScroll: true});
   };
   ed.addEventListener('keydown', e => {
    e.stopPropagation();
@@ -734,10 +776,18 @@ export class EmergensMindmap extends ConceptToolElement {
   navigateMindmapByArrow(this, key);
  }
 
+ openLiveArkProjection() {
+  return openMindmapLiveArkProjection(this);
+ }
+
  exportToBoard() {
   if (!this.doc) return;
   const items = toLiveBoardItems(this.doc, this.selected !== this.doc.rootId ? this.selected : null, 8);
   this.dispatchEvent(new CustomEvent('tool-export-items', {bubbles: true, composed: true, detail: {source: 'mindmap', title: this.doc.title, items}}));
+ }
+
+ generateContextMap(dsl = '', opts = {}) {
+  return generateMindmapContextMap(this, dsl, opts);
  }
 
  convertToBoard() {
@@ -764,7 +814,7 @@ export class EmergensMindmap extends ConceptToolElement {
  }
 
  updateTimerChip() {
-  const chip = this.barEl?.querySelector('[data-mm-timer]');
+  const chip = /** @type {HTMLElement | null} */ (this.barEl?.querySelector('[data-mm-timer]'));
   if (!chip || !this.doc) return;
   if (!this.doc.timer?.endsAt) {
    chip.hidden = true;
@@ -804,7 +854,9 @@ export class EmergensMindmap extends ConceptToolElement {
   const theme = this.activeThemeId();
   const themeDef = getStudioTheme(theme);
   const themePalette = getThemePaletteHexes(theme);
+  applyStudioTheme(this, theme);
   applyStudioTheme(this.wrapEl, theme);
+  if (this.docBarEl) applyStudioTheme(this.docBarEl, theme);
   this.docBar?.sync();
   if (!this.getAttribute('surface') && this._lastSurfaceTheme !== theme) {
    const sHost = this.root.querySelector('.mm-surface-host');
@@ -873,8 +925,9 @@ export class EmergensMindmap extends ConceptToolElement {
   } else this.applyStageTransform();
 
   this.zoomBarEl.innerHTML = buildMindmapZoomHtml(this.view.scale);
-  this.zoomBarEl.onclick = e => {
-   const z = e.target.closest('[data-mm-z]')?.dataset.mmZ;
+  /** @type {HTMLElement} */ (this.zoomBarEl).onclick = e => {
+   const tgt = e.target instanceof Element ? e.target : null;
+   const z = /** @type {HTMLElement | null} */ (tgt?.closest('[data-mm-z]'))?.dataset.mmZ;
    if (!z) return;
    if (z === 'center') return this.fitStage(layout, true);
    this.view.scale = Math.max(0.25, Math.min(2.2, this.view.scale + Number(z)));
@@ -897,7 +950,7 @@ export class EmergensMindmap extends ConceptToolElement {
  }
 
  renderPalettePopover(themePalette, curNode, themeDef) {
-  const pop = this.palettePopEl;
+  const pop = /** @type {HTMLElement | null} */ (this.palettePopEl);
   if (!pop) return;
   if (!this.palettePopOpen || !this.canEdit) {
    pop.hidden = true;
@@ -919,12 +972,13 @@ export class EmergensMindmap extends ConceptToolElement {
   }
   pop.onclick = e => {
    e.stopPropagation();
-   const color = e.target.closest('[data-mm-color]')?.dataset.mmColor;
+   const tgt = e.target instanceof Element ? e.target : null;
+   const color = /** @type {HTMLElement | null} */ (tgt?.closest('[data-mm-color]'))?.dataset.mmColor;
    if (color && curNode) {
     this.palettePopOpen = false;
     return void this.op({type: 'node.update', id: curNode.id, color, recolorSubtree: this.recolorBranch});
    }
-   if (e.target.closest('[data-mm-branch-color]')) {
+   if (tgt?.closest('[data-mm-branch-color]')) {
     this.recolorBranch = !this.recolorBranch;
     this.renderPalettePopover(themePalette, curNode, themeDef);
    }

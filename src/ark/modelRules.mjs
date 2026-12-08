@@ -6,7 +6,10 @@ import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
 import {buildProposalRecord} from './assertions.mjs';
 import {normalizeFormatRule} from './formatRules.mjs';
 import {parseCellKey, parseRangeRef} from './formulaRanges.mjs';
+import {applyGroupEstimateOp} from './groupEstimate.mjs';
+import {collapseMultiverseToWorld} from './multiverse.mjs';
 import {canEditArk, nextId, safeStr} from './modelState.mjs';
+import {applyLockTarget} from './reverseSolve.mjs';
 import {extractTemplateRulesFromSheet, instantiateRuleTemplate, mergeRuleTemplates, normalizeRuleTemplate} from './ruleTemplates.mjs';
 
 function applySheetItemMetaOp(next, doc, op, actor) {
@@ -41,7 +44,19 @@ function applySheetItemMetaOp(next, doc, op, actor) {
 
 export function applyRuleAndMetaOp(next, doc, op, actor, isAdmin, applyOpFn) {
  if (isItemMetaOpType(op.type)) return applySheetItemMetaOp(next, doc, op, actor);
+ if (op.type.startsWith('groupEstimate:')) {
+  const geRes = applyGroupEstimateOp(next, doc, op, actor, canEditArk(next, actor));
+  if (geRes !== undefined) return geRes;
+ }
  switch (op.type) {
+  case 'multiverse:collapse': {
+   if (!canEditArk(next, actor)) return doc;
+   const res = collapseMultiverseToWorld(next, op.sheetId || next.activeSheetId, op.key, op.branch === 'b' ? 'b' : 'a', actor);
+   if (!res.ok) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   next.sheets[sid] = res.doc.sheets[sid];
+   return next;
+  }
   case 'ark:setTitle': {
    if (!canEditArk(next, actor)) return doc;
    next.title = safeStr(op.title).trim() || 'Concept | Ark';
@@ -215,6 +230,39 @@ export function applyRuleAndMetaOp(next, doc, op, actor, isAdmin, applyOpFn) {
     : Object.values(sheet.namedRanges || {}).find(r => String(r?.name || '').toLowerCase() === safeStr(op.name).trim().toLowerCase())?.id;
    if (!targetId || !sheet.namedRanges?.[targetId]) return doc;
    delete sheet.namedRanges[targetId];
+   return next;
+  }
+
+  case 'target:lock': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = applyLockTarget(next, sid, op, actor);
+   return res.ok ? res.doc : doc;
+  }
+  case 'target:unlock': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const sheet = next.sheets?.[sid];
+   if (!sheet?.lockedTargets || typeof sheet.lockedTargets !== 'object') return doc;
+   const tKey = parseCellKey(op.targetKey)?.key;
+   const matchKey =
+    (tKey && sheet.lockedTargets[tKey] ? tKey : null) ||
+    Object.keys(sheet.lockedTargets).find(k => (op.id && sheet.lockedTargets[k]?.id === op.id) || (tKey && sheet.lockedTargets[k]?.targetKey === tKey));
+   if (!matchKey) return doc;
+   delete sheet.lockedTargets[matchKey];
+   if (Object.keys(sheet.lockedTargets).length === 0) delete sheet.lockedTargets;
+   if (op.restoreByKey && op.restoreInputRaw !== undefined) {
+    const rbKey = parseCellKey(op.restoreByKey)?.key;
+    if (rbKey) {
+     const rawStr = safeStr(op.restoreInputRaw);
+     const prevCell = sheet.cells?.[rbKey];
+     if (rawStr === '' && (!prevCell || Object.keys(prevCell).every(k => k === 'raw' || k === 'updatedBy' || k === 'updatedById'))) {
+      delete sheet.cells[rbKey];
+     } else {
+      sheet.cells[rbKey] = {...(prevCell || {}), raw: rawStr};
+     }
+    }
+   }
    return next;
   }
 

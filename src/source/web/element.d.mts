@@ -1,14 +1,25 @@
-export declare class EmergensSource extends HTMLElement {
-    root: ShadowRoot;
+import { ConceptToolElement } from '../../suite/toolElementBase.mjs';
+export declare class EmergensSource extends ConceptToolElement {
     doc: any;
-    me: any;
+    me: {
+        id: string;
+        name: string;
+        role: string;
+    } | null;
     rt: any;
-    docAccess: any;
+    /** @type {Record<string, unknown> | null} */
+    docAccess: Record<string, unknown> | null;
     docBar: {
         sync: () => void;
         closeMenu: () => void;
         destroy: () => void;
         openPalette: (opts?: {}) => any;
+        openDocumentPicker: (dialogOpts?: {}) => {
+            close: () => void;
+            isClosed: () => boolean;
+            list: import("../../types/suite.mjs").MountedConceptDocumentListHandle;
+            backdrop: any;
+        } | null;
         adapter: {
             toolUrl(id: any, targetTool?: string): string;
             listDocs(): Promise<any>;
@@ -46,9 +57,75 @@ export declare class EmergensSource extends HTMLElement {
             destroy: () => void;
             isOpen: () => boolean;
         };
+        facilitateBar: {
+            getState: () => import("../../types/core.mjs").FacilitateState | null;
+            setState: (next: any, source?: string) => import("../../types/core.mjs").FacilitateState | null;
+            getSummary: () => {
+                active: boolean;
+                locked: boolean;
+                icon: string;
+                label: string;
+                title: string;
+            };
+            isOpen: () => boolean;
+            open: () => boolean;
+            close: () => boolean;
+            toggle: () => boolean;
+            selectRecipe: (recipeId: any, opts?: {}) => import("../../types/core.mjs").FacilitateState | null;
+            startCustomTimer: (durationMs?: number) => import("../../types/core.mjs").FacilitateState | null;
+            toggleTimer: () => import("../../types/core.mjs").FacilitateState | null;
+            resetTimer: (durationMs?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            setPhase: (phaseIdOrIndex: any) => import("../../types/core.mjs").FacilitateState | null;
+            nextPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            prevPhase: () => import("../../types/core.mjs").FacilitateState | null;
+            toggleVisibility: (key: any, forceVal?: undefined) => import("../../types/core.mjs").FacilitateState | null;
+            addRule: (ruleOrText: any) => any;
+            removeRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            toggleRule: (ruleId: any) => import("../../types/core.mjs").FacilitateState | null;
+            tick: (extraContext?: {}, nowOverride?: undefined) => {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState;
+                triggeredRules: string[];
+                actions: (import("../../types/core.mjs").FacilitateAction & {
+                    ruleId: string;
+                })[];
+                skippedActions: {
+                    ruleId: string;
+                    action: import("../../core/facilitate.mjs").FacilitateAction;
+                    reason: string;
+                    capability: string;
+                }[];
+                blockedRules: {
+                    ruleId: string;
+                    reason: string;
+                    depth: number;
+                }[];
+                depthReached: number;
+                changed: boolean;
+            } | {
+                state: import("../../types/core.mjs").FacilitateState | null;
+                changed: boolean;
+                triggeredRules: never[];
+                actions: never[];
+                skippedActions: never[];
+                blockedRules: never[];
+            };
+            sync: () => void;
+            mount(nextMountEl: any, nextPopoverHostEl?: undefined): void;
+            subscribe: (fn: any) => () => boolean;
+            destroy: () => void;
+        } | null;
     } | null;
     docBarEl: HTMLDivElement | null;
     activeViewId: string;
+    curationScope: string;
     activeCategory: string;
     activeKindFilter: string;
     layoutOverride: any;
@@ -56,8 +133,9 @@ export declare class EmergensSource extends HTMLElement {
     addMenuOpen: boolean;
     rulesOpen: boolean;
     inspectedId: any;
+    bindingObjectId: any;
     pendingAttachObjectId: any;
-    modalKind: any;
+    modalKind: string | null;
     draftKind: string;
     exportTab: string;
     selectedIds: Set<any>;
@@ -88,51 +166,36 @@ export declare class EmergensSource extends HTMLElement {
         redo(): Promise<boolean>;
         clear(): void;
     };
-    _connectRescueTimer: number | null;
-    _unbindShortcuts: (() => void) | null;
+    _connectRescueTimer: any;
     _unbindRemoteUndo: any;
     _onKeyDown: (e: any) => void;
     _onDocClick: () => void;
+    localTheme: any;
     shell: HTMLDivElement | undefined;
-    _onCommandCollect: ((e: any) => void) | undefined;
-    _detachTextFormat: (() => void) | null | undefined;
-    _detachMotionGuard: (() => void) | null | undefined;
     constructor();
     static get observedAttributes(): string[];
     get server(): string;
+    get apiBase(): string;
     get roomId(): string;
     get isAdmin(): boolean;
     get canMutate(): boolean;
     activeThemeId(): any;
+    setThemeInstant(id: any): void;
     isStandaloneApp(): boolean;
     connectedCallback(): void;
     disconnectedCallback(): void;
     attributeChangedCallback(name: any, oldVal: any, newVal: any): void;
     isSourceStarred(src: any): boolean;
-    mergeCatalogWithLocal(serverList?: any[]): any[];
-    loadCatalog(): Promise<void>;
     emitSourceUpdated(): void;
-    toggleSourceStar(sourceId: any): Promise<void>;
     openSourceRoom(sourceId: any): void;
     openSourceHub(): void;
-    createLocalSourceDoc({ title, template }?: {
-        template?: string | undefined;
-        title?: string | undefined;
-    }): void;
-    createNewSource({ title, template }?: {
-        template?: string | undefined;
-        title?: string | undefined;
-    }): Promise<void>;
     initLocalDoc(targetRoomId?: string): void;
     connect(): void;
     op(payload: any): Promise<any>;
     saveNow(): Promise<void>;
-    handleCommandCollect(e: any): void;
     undo(): Promise<void>;
     redo(): Promise<void>;
-    authHeaders(extra?: {}): {
-        'X-Requested-With': string;
-    };
+    authHeaders(extra?: {}): Record<string, string>;
     uploadSingleMediaFile(file: any): Promise<{
         blobId: any;
         url: any;
@@ -142,21 +205,12 @@ export declare class EmergensSource extends HTMLElement {
         width: any;
         height: any;
     } | null>;
-    attachFileToObject(objectId: any, file: any): Promise<boolean>;
-    uploadFilesToSource(fileList: any): Promise<void>;
-    syncBrowserDirectory(): Promise<void>;
     sendToTarget(targetTool?: null, items?: any[]): void;
-    renderKindFields(kind: any, obj?: null): string;
-    extractFieldsFromForm(kind: any, fd: any): {};
-    renderKindVisual(o: any, mode: any): string;
-    renderObjectCard(o: any, mode: any): string;
-    renderKpiSummaryBar(items: any): string;
-    renderCanvasContent(items: any, mode: any): string;
-    renderInspector(categories?: any[], allObjects?: any[]): string;
-    renderModal(categories?: any[]): string;
+    renderKindFields(kind: any, obj?: null): any;
+    renderKindVisual(o: any, mode: any): any;
+    renderKpiSummaryBar(items: any): any;
+    renderInspector(categories?: any[], allObjects?: any[]): any;
+    ensureSurfaceHost(surfaceId?: string): Element;
     renderHub(): void;
-    wireHubEvents(): void;
     render(): void;
-    renderBulkDock(allObjects: any): string;
-    wireEvents(visibleItems?: any[]): void;
 }

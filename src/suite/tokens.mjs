@@ -35,7 +35,9 @@ export {
  registerStudioTheme,
  renderThemePickerOptions,
  resolveColorTone,
+ resolveElementThemeMode,
  SUITE_THEMES,
+ syncOverlayThemeMode,
  THEME_PALETTE_SIZE,
  unregisterStudioTheme
 } from './themes.mjs';
@@ -285,6 +287,8 @@ export {
 export {
  collectCommandContext,
  consumePendingPaletteIntent,
+ getTopSuiteOverlay,
+ hasOpenSuiteOverlay,
  isCommandPaletteOpen,
  isEventInsideSuiteModal,
  isSuiteModalOpen,

@@ -2,12 +2,14 @@
 
 import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {matchTextFormatShortcut} from '../../suite/textFormat.mjs';
+import {findNextEmptyRow, findPeerEditingCell} from '../collabGuard.mjs';
 import {canArrowPickFormulaRef} from '../deps.mjs';
 import {cellKey, cycleRefLockAtCursor, parseCellKey} from '../formula.mjs';
 import {canEditArk} from '../model.mjs';
 import {matchSlashCommands} from '../slashCommands.mjs';
 import {renderAutocompletePopup, cycleSmartEqFn, commitSmartEqSuggestion} from './autocompletePopup.mjs';
 import {applyFormulaRefHighlights, stepFormulaArrowPick, updateFormulaAssist} from './formulaAssistController.mjs';
+import {broadcastCursor} from './selectionController.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
 
@@ -19,12 +21,41 @@ export function startInlineEdit(host, key, initialChar = null) {
   return;
  }
  if (!canEditArk(host.doc, host.me)) return;
- const existingRaw = sheet.cells?.[key]?.raw ?? '';
- host.editingKey = key;
+ const existingCell = sheet.cells?.[key];
+ if (existingCell?.redacted) {
+  host.showToast('Skyddad cell — saknar behörighet att ändra');
+  return;
+ }
+ if (existingCell?.liveRef?.readOnly) {
+  host.showToast('Speglad kolumn från öppna arket — ändra i källarket');
+  return;
+ }
+ if (host._fxDirtyKey) commitFxEdit(host);
+ let editKey = key;
+ let targetCell = existingCell;
+ const activePeer = findPeerEditingCell(host.remoteCursors, sheet.id, key);
+ if (activePeer) {
+  const curRaw = targetCell?.raw ?? '';
+  const parsed = parseCellKey(key);
+  if (curRaw === '' && parsed) {
+   const nextRow = findNextEmptyRow(sheet, parsed.row + 1);
+   const nextKey = cellKey(parsed.col, nextRow);
+   editKey = nextKey;
+   targetCell = sheet.cells?.[editKey];
+   host.setSelection(parsed.col, nextRow, false);
+   host.showToast(`${activePeer.name} skriver i ${key} — flyttade dig automatiskt till ${nextKey}`);
+  } else {
+   host.showToast(`${activePeer.name} redigerar också ${key}`);
+  }
+ }
+ const existingRaw = targetCell?.raw ?? '';
+ host.editingKey = editKey;
+ host._editingPrevRaw = existingRaw;
  host.editingDraft = initialChar !== null ? initialChar : existingRaw;
  host._arrowPick = null;
  host._pointingRef = null;
  host._formulaCursorEditMode = initialChar === null && String(existingRaw || '').startsWith('=');
+ broadcastCursor(host, {editing: true, force: true});
  host.render();
  const inp = host.root.querySelector('.a-cell-editor');
  if (inp) {
@@ -34,7 +65,7 @@ export function startInlineEdit(host, key, initialChar = null) {
  }
 }
 
-export function commitInlineEdit(host, keepFocusOnShell = false, moveDir = null) {
+export function commitInlineEdit(host, keepFocusOnShell = false, moveDir = null, {skipRender = false} = {}) {
  if (!host.editingKey) return;
  const sheet = host.activeSheet();
  const key = host.editingKey;
@@ -54,22 +85,31 @@ export function commitInlineEdit(host, keepFocusOnShell = false, moveDir = null)
   nextRaw = trimmed.slice(1);
  }
 
+ const capturedPrevRaw = host._editingPrevRaw;
  host.editingKey = null;
  host.editingDraft = '';
+ host._editingPrevRaw = undefined;
+ broadcastCursor(host, {editing: false, force: true});
 
  const prevCell = sheet?.cells?.[key];
  const prevRaw = prevCell?.raw ?? '';
  if (sheet && nextRaw !== prevRaw) {
   const hadLiveRef = Boolean(prevCell?.liveRef);
-  host.sendOp({
-   type: 'cell:set',
-   sheetId: sheet.id,
-   key,
-   raw: nextRaw,
-   ...(hadLiveRef ? {liveRef: null} : {})
-  });
+  const expectedPrevRaw = capturedPrevRaw !== undefined ? capturedPrevRaw : prevRaw;
+  host.sendOp(
+   {
+    type: 'cell:set',
+    sheetId: sheet.id,
+    key,
+    raw: nextRaw,
+    expectedPrevRaw,
+    autoShiftEmptyRow: expectedPrevRaw === '' && !hadLiveRef,
+    ...(hadLiveRef ? {liveRef: null} : {})
+   },
+   {skipRender}
+  );
   if (hadLiveRef) host.showToast(`Manuell ändring — live-länk bortkopplad för ${key}`);
- } else {
+ } else if (!skipRender) {
   host.render();
  }
 
@@ -84,8 +124,160 @@ export function cancelInlineEdit(host) {
  if (!host.editingKey) return;
  host.editingKey = null;
  host.editingDraft = '';
+ host._editingPrevRaw = undefined;
+ broadcastCursor(host, {editing: false, force: true});
  host.render();
  host.shell?.focus({preventScroll: true});
+}
+
+const INTERACTIVE_FX_COMMIT_SELECTOR =
+ '.a-topbar button, .a-fxbar button, [data-sheet-tab], [data-action="add-sheet"], [data-close-sheet], select, [data-grid-zoom], .a-stat-btn, .a-table-bar button';
+
+export function clearFxDirtyState(host) {
+ host._fxDirtyKey = null;
+ host._fxDraft = null;
+}
+
+export function clearFxPreview(host) {
+ const previewEl = host.shell?.querySelector?.('[data-fx-preview]');
+ if (!previewEl) return;
+ previewEl.hidden = true;
+ previewEl.textContent = '';
+ previewEl.classList?.remove?.('is-err');
+}
+
+export function clearDeferredFxRender(host) {
+ if (host._fxDeferredRenderTimer) {
+  clearTimeout(host._fxDeferredRenderTimer);
+  host._fxDeferredRenderTimer = null;
+ }
+}
+
+function scheduleDeferredFxRender(host) {
+ clearDeferredFxRender(host);
+ const timer = setTimeout(() => {
+  host._fxDeferredRenderTimer = null;
+  if (host.isConnected !== false) host.render?.();
+ }, 0);
+ if (typeof timer === 'object' && timer?.unref) timer.unref();
+ host._fxDeferredRenderTimer = timer;
+}
+
+export function handleShellFxPointerDown(host, target) {
+ const interactive = target?.closest?.(INTERACTIVE_FX_COMMIT_SELECTOR);
+ if (!interactive) return;
+ if (target.closest('[data-action="toggle-fx-expand"]')) {
+  const fxInp = host.shell?.querySelector?.('.a-fx-input');
+  host._fxFocusedBeforeExpand = Boolean(fxInp && (host.root?.activeElement === fxInp || host._fxFocused));
+  host._suppressFxBlurCommit = true;
+  return;
+ }
+ if (host.editingKey) {
+  host._suppressEditorBlurCommit = true;
+  commitInlineEdit(host, false, null, {skipRender: true});
+  host._suppressEditorBlurCommit = false;
+  scheduleDeferredFxRender(host);
+ }
+ if (host._fxDirtyKey) {
+  host._suppressFxBlurCommit = true;
+  commitFxEdit(host, {skipRender: true});
+  host._suppressFxBlurCommit = false;
+  scheduleDeferredFxRender(host);
+ }
+}
+
+function canEditCellInFx(host, sheet, key) {
+ if (!sheet || !key) return false;
+ if (host.isTimeTraveling?.() || host.previewProposalId) return false;
+ if (typeof host.canMutateDoc === 'function' ? !host.canMutateDoc() : !canEditArk(host.doc, host.me)) return false;
+ const cell = sheet.cells?.[key];
+ if (cell?.redacted || cell?.liveRef?.readOnly) return false;
+ return true;
+}
+
+export function syncFxDirtyFromInput(host, val) {
+ if (host.editingKey) return;
+ const sheet = host.activeSheet?.();
+ const key = host._fxDirtyKey || cellKey(host.activeCell.col, host.activeCell.row);
+ if (!canEditCellInFx(host, sheet, key)) {
+  clearFxDirtyState(host);
+  return;
+ }
+ const nextVal = safeStr(val);
+ const committedRaw = safeStr(sheet?.cells?.[key]?.raw);
+ if (nextVal === committedRaw) {
+  clearFxDirtyState(host);
+ } else {
+  host._fxDirtyKey = key;
+  host._fxDraft = nextVal;
+ }
+}
+
+export function commitFxEdit(host, {moveDir = null, keepFocusOnShell = false, fallbackActive = false, skipRender = false} = {}) {
+ const sheet = host.activeSheet?.();
+ const fxInp = host.shell?.querySelector?.('.a-fx-input') || null;
+ const activeKey = cellKey(host.activeCell.col, host.activeCell.row);
+ const key = host._fxDirtyKey || (fallbackActive ? activeKey : null);
+ clearFxPreview(host);
+ if (!sheet || !key) {
+  clearFxDirtyState(host);
+  return false;
+ }
+ const nextRaw =
+  host._fxDirtyKey && (host._fxDirtyKey !== activeKey || !fxInp) ? safeStr(host._fxDraft ?? '') : safeStr(fxInp ? fxInp.value : (host._fxDraft ?? ''));
+ const prevCell = sheet.cells?.[key];
+ if (!canEditCellInFx(host, sheet, key)) {
+  clearFxDirtyState(host);
+  if (host.isTimeTraveling?.()) host.showTimeTravelReadOnlyToast?.();
+  else if (prevCell?.redacted) host.showToast?.('Skyddad cell — saknar behörighet att ändra');
+  else if (prevCell?.liveRef?.readOnly) host.showToast?.('Speglad kolumn från öppna arket — ändra i källarket');
+  if (fxInp) fxInp.value = sheet.cells?.[activeKey]?.raw ?? '';
+  if (keepFocusOnShell) host.shell?.focus?.({preventScroll: true});
+  return false;
+ }
+
+ clearFxDirtyState(host);
+ const prevRaw = prevCell?.raw ?? '';
+ let committed = false;
+ if (nextRaw !== prevRaw) {
+  const hadLiveRef = Boolean(prevCell?.liveRef);
+  committed = Boolean(
+   host.sendOp(
+    {
+     type: 'cell:set',
+     sheetId: sheet.id,
+     key,
+     raw: nextRaw,
+     ...(hadLiveRef ? {liveRef: null} : {})
+    },
+    {skipRender}
+   )
+  );
+  if (committed && hadLiveRef) host.showToast?.(`Manuell ändring — live-länk bortkopplad för ${key}`);
+ }
+
+ if (moveDir) {
+  const nextStep =
+   typeof host.stepFromActiveCell === 'function'
+    ? host.stepFromActiveCell(moveDir.dx || 0, moveDir.dy || 0)
+    : {col: host.activeCell.col + (moveDir.dx || 0), row: host.activeCell.row + (moveDir.dy || 0)};
+  host.setSelection(nextStep.col, nextStep.row, false);
+ }
+ if (keepFocusOnShell) host.shell?.focus?.({preventScroll: true});
+ return committed;
+}
+
+export function cancelFxEdit(host) {
+ const sheet = host.activeSheet?.();
+ const fxInp = host.shell?.querySelector?.('.a-fx-input') || null;
+ const cancelKey = host._fxDirtyKey || cellKey(host.activeCell.col, host.activeCell.row);
+ clearFormulaState(host);
+ renderAutocompletePopup(host, null);
+ applyFormulaRefHighlights(host, '');
+ clearFxPreview(host);
+ clearFxDirtyState(host);
+ if (fxInp) fxInp.value = sheet?.cells?.[cancelKey]?.raw ?? '';
+ host.shell?.focus?.({preventScroll: true});
 }
 
 function getRefHeaders(host) {
@@ -167,6 +359,7 @@ function handleSharedFormulaInputKeydown(host, inputEl, target, e) {
    host.smartEqState = null;
    renderAutocompletePopup(host, null);
    if (target === 'cell') cancelInlineEdit(host);
+   else cancelFxEdit(host);
    return true;
   }
  }
@@ -176,6 +369,7 @@ function handleSharedFormulaInputKeydown(host, inputEl, target, e) {
   if (res.value !== inputEl.value) {
    inputEl.value = res.value;
    if (target === 'cell') host.editingDraft = res.value;
+   else if (target === 'fx') syncFxDirtyFromInput(host, res.value);
    inputEl.setSelectionRange?.(res.cursorStart, res.cursorEnd);
    updateFormulaAssist(host, inputEl, target);
   }
@@ -233,17 +427,64 @@ export function wireFxAndCellEditorEvents(host, s, sheet) {
    updateFormulaAssist(host, fxInp, 'fx');
   });
   fxInp.addEventListener('input', e => {
+   const sheetNow = host.activeSheet?.();
+   const activeKey = cellKey(host.activeCell.col, host.activeCell.row);
+   const targetKey = host._fxDirtyKey || activeKey;
+   if (!canEditCellInFx(host, sheetNow, targetKey)) {
+    clearFxDirtyState(host);
+    fxInp.value = sheetNow?.cells?.[activeKey]?.raw ?? '';
+    if (host.isTimeTraveling?.()) host.showTimeTravelReadOnlyToast?.();
+    else if (sheetNow?.cells?.[targetKey]?.redacted) host.showToast?.('Skyddad cell — saknar behörighet att ändra');
+    else if (sheetNow?.cells?.[targetKey]?.liveRef?.readOnly) host.showToast?.('Speglad kolumn från öppna arket — ändra i källarket');
+    return;
+   }
+   syncFxDirtyFromInput(host, fxInp.value);
    host._pointingRef = null;
    host._arrowPick = null;
    if (e.inputType && e.inputType.startsWith('delete')) host._formulaCursorEditMode = true;
    else if (String(fxInp.value || '') === '=') host._formulaCursorEditMode = false;
    updateFormulaAssist(host, fxInp, 'fx');
   });
-  fxInp.addEventListener('blur', () => {
+  fxInp.addEventListener('blur', e => {
    host._fxFocused = false;
-   host.syncCalcAutoRevealDom();
-   setTimeout(() => {
-    if (!host.isDraggingPointRef && host.root.activeElement !== fxInp) {
+   host.syncCalcAutoRevealDom?.();
+   const pickerOpen = Boolean(host.root?.querySelector?.('.suite-ref-popover'));
+   const related = e?.relatedTarget;
+   const deferForControl = Boolean(related?.closest?.(INTERACTIVE_FX_COMMIT_SELECTOR) && !related?.closest?.('[data-action="toggle-fx-expand"]'));
+   if (host._fxDirtyKey && !host.isDraggingPointRef && !host._suppressFxBlurCommit && !pickerOpen) {
+    clearFormulaState(host);
+    host._heldArrowKeys?.clear?.();
+    renderAutocompletePopup(host, null);
+    applyFormulaRefHighlights(host, '');
+    clearFxPreview(host);
+    if (commitFxEdit(host, {skipRender: deferForControl}) && deferForControl) {
+     scheduleDeferredFxRender(host);
+    }
+   } else if (!host._fxDirtyKey && !host.editingKey && !host.isDraggingPointRef && !host._suppressFxBlurCommit && !pickerOpen) {
+    const curSheet = host.activeSheet?.();
+    const curKey = cellKey(host.activeCell.col, host.activeCell.row);
+    fxInp.value = curSheet?.cells?.[curKey]?.raw ?? '';
+    clearFxPreview(host);
+   } else if (pickerOpen && host._fxDirtyKey && !host._suppressFxBlurCommit) {
+    const followTimer = setTimeout(() => {
+     const curFx = host.shell?.querySelector?.('.a-fx-input');
+     const stillInFx = Boolean(curFx && host.root?.activeElement === curFx);
+     const stillPickerOpen = Boolean(host.root?.querySelector?.('.suite-ref-popover'));
+     if (host._fxDirtyKey && !stillInFx && !stillPickerOpen && !host.isDraggingPointRef && !host._suppressFxBlurCommit) {
+      clearFormulaState(host);
+      host._heldArrowKeys?.clear?.();
+      renderAutocompletePopup(host, null);
+      applyFormulaRefHighlights(host, '');
+      clearFxPreview(host);
+      commitFxEdit(host);
+     }
+    }, 150);
+    if (typeof followTimer === 'object' && followTimer?.unref) followTimer.unref();
+   }
+   const timer = setTimeout(() => {
+    const curFx = host.shell?.querySelector?.('.a-fx-input');
+    const stillInFx = Boolean(curFx && host.root?.activeElement === curFx);
+    if (!host.isDraggingPointRef && !stillInFx) {
      host._arrowPick = null;
      if (host.acState?.target === 'fx') {
       host.acState = null;
@@ -252,6 +493,7 @@ export function wireFxAndCellEditorEvents(host, s, sheet) {
      if (!host.editingKey) applyFormulaRefHighlights(host, '');
     }
    }, 140);
+   if (typeof timer === 'object' && timer?.unref) timer.unref();
   });
   fxInp.addEventListener('keydown', e => {
    if (handleSharedFormulaInputKeydown(host, fxInp, 'fx', e)) return;
@@ -261,16 +503,30 @@ export function wireFxAndCellEditorEvents(host, s, sheet) {
      const start = fxInp.selectionStart ?? fxInp.value.length;
      const end = fxInp.selectionEnd ?? fxInp.value.length;
      const nextVal = `${fxInp.value.slice(0, start)}\n${fxInp.value.slice(end)}`;
+     syncFxDirtyFromInput(host, nextVal);
      host.fxExpanded = true;
+     host._suppressFxBlurCommit = true;
      host.render();
-     requestAnimationFrame(() => {
-      const nextFx = host.shell?.querySelector('.a-fx-input');
+     const restore = () => {
+      const nextFx = host.shell?.querySelector?.('.a-fx-input');
       if (nextFx) {
        nextFx.value = nextVal;
        nextFx.focus?.({preventScroll: true});
        nextFx.setSelectionRange?.(start + 1, start + 1);
       }
-     });
+     };
+     restore();
+     host._suppressFxBlurCommit = false;
+     if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+       const nextFx = host.shell?.querySelector?.('.a-fx-input');
+       if (nextFx && host.root?.activeElement !== nextFx) {
+        host._suppressFxBlurCommit = true;
+        restore();
+        host._suppressFxBlurCommit = false;
+       }
+      });
+     }
     }
     return;
    }
@@ -283,28 +539,20 @@ export function wireFxAndCellEditorEvents(host, s, sheet) {
     clearFormulaState(host);
     renderAutocompletePopup(host, null);
     applyFormulaRefHighlights(host, '');
-    if (sheet) {
-     const k = cellKey(host.activeCell.col, host.activeCell.row);
-     const prevCell = sheet.cells?.[k];
-     const hadLiveRef = Boolean(prevCell?.liveRef && fxInp.value !== (prevCell?.raw ?? ''));
-     host.sendOp({
-      type: 'cell:set',
-      sheetId: sheet.id,
-      key: k,
-      raw: fxInp.value,
-      ...(hadLiveRef ? {liveRef: null} : {})
-     });
-     if (hadLiveRef) host.showToast(`Manuell ändring — live-länk bortkopplad för ${k}`);
-     host.setSelection(host.activeCell.col + moveDir.dx, host.activeCell.row + moveDir.dy, false);
-    }
-    host.shell?.focus({preventScroll: true});
-   } else if (e.key === 'Escape') {
+    commitFxEdit(host, {moveDir, keepFocusOnShell: true, fallbackActive: true});
+   } else if (e.key === 'Tab') {
     e.preventDefault();
     clearFormulaState(host);
     renderAutocompletePopup(host, null);
     applyFormulaRefHighlights(host, '');
-    fxInp.value = sheet?.cells?.[cellKey(host.activeCell.col, host.activeCell.row)]?.raw ?? '';
-    host.shell?.focus({preventScroll: true});
+    commitFxEdit(host, {
+     moveDir: {dx: e.shiftKey ? -1 : 1, dy: 0},
+     keepFocusOnShell: true,
+     fallbackActive: true
+    });
+   } else if (e.key === 'Escape') {
+    e.preventDefault();
+    cancelFxEdit(host);
    }
   });
  }

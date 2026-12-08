@@ -15,38 +15,38 @@ export declare const SOURCE_MANIFEST: {
         error: any;
         state?: undefined;
     } | {
-        error?: undefined;
         ok: boolean;
         state: any;
+        error?: undefined;
     };
     dryRunBatch: (doc: any, opsList?: any[], actor?: {
         id: string;
         name: string;
         role: string;
     }) => {
-        state?: undefined;
         ok: boolean;
         error: string;
         failedIndex: number;
         failedOp?: undefined;
-        count?: undefined;
         maxRisk?: undefined;
-    } | {
         state?: undefined;
+        count?: undefined;
+    } | {
         ok: boolean;
         error: any;
         failedIndex: number;
         failedOp: any;
-        count?: undefined;
         maxRisk?: undefined;
+        state?: undefined;
+        count?: undefined;
     } | {
-        error?: undefined;
         failedIndex?: undefined;
         failedOp?: undefined;
         ok: boolean;
         count: number;
         maxRisk: string;
         state: any;
+        error?: undefined;
     };
     summarize: (doc: any, opts?: {}) => {
         tool: any;

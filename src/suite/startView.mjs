@@ -4,8 +4,12 @@
 // komponerbar statistik-/ekonomi-grid samt roll-presets (Chef, Konsult, HR).
 
 import {findNodeByExternalBinding} from '../core/node.mjs';
+import {executeQueryDsl} from '../core/queryDsl.mjs';
 import {evaluateAccess} from '../core/security.mjs';
+import {buildWorkspaceIndex} from '../core/workspaceIndex.mjs';
 import {projectCalendarForPrincipal} from '../source/connectors/calendarConnector.mjs';
+import {openConceptHubModal} from './conceptHubView.mjs';
+import {openDemoGalleryModal} from './demoGalleryModal.mjs';
 import {partitionInboxActions} from './myInbox.mjs';
 import {escHtml} from './tokens.mjs';
 
@@ -60,7 +64,15 @@ export function buildTodayCalendarStrip(
  calendarCache,
  graph,
  viewerPrincipalId,
- {dayIso = null, now = Date.now(), isSharedOfficeCalendar = false, sharedAllowedPrincipalIds = [], directory = null, labelRegistry = null} = {}
+ {
+  dayIso = null,
+  now = Date.now(),
+  isSharedOfficeCalendar = false,
+  sharedAllowedPrincipalIds = [],
+  directory = null,
+  labelRegistry = null,
+  audienceView = false
+ } = {}
 ) {
  if (!calendarCache) {
   return {blocked: false, dayIso: null, events: [], visibleCount: 0, stale: false, syncRecommended: false};
@@ -71,6 +83,7 @@ export function buildTodayCalendarStrip(
   to: range.to,
   isSharedOfficeCalendar,
   sharedAllowedPrincipalIds,
+  audienceView,
   now
  });
  if (proj.blocked) {
@@ -105,18 +118,63 @@ export function buildTodayCalendarStrip(
  };
 }
 
-function matchesQuery(obj, needle) {
- if (!needle) return true;
- const hay = [
-  obj?.title,
-  obj?.appType,
-  ...(Array.isArray(obj?.tags) ? obj.tags : []),
-  ...(Array.isArray(obj?.collectionIds) ? obj.collectionIds : []),
-  JSON.stringify(obj?.properties || {})
- ]
-  .join(' ')
-  .toLowerCase();
- return hay.includes(needle);
+function filterNodesWithDsl(list, queryStr, {viewerPrincipalId = '', audienceView = false, now = Date.now()} = {}) {
+ const q = String(queryStr || '').trim();
+ if (!q) return {items: list, dslResult: null};
+ const wrapped = list.map(n => ({
+  id: n.id,
+  kind: n.kind,
+  itemType: n.itemType || n.appType || n.kind,
+  appType: n.appType,
+  title: n.title || '',
+  summary: n.summary || '',
+  text: n.text || '',
+  tags: Array.isArray(n.tags) ? n.tags : [],
+  collectionIds: Array.isArray(n.collectionIds) ? n.collectionIds : [],
+  participants: Array.isArray(n.participants) ? n.participants : [],
+  ownerPrincipalId: n.ownerPrincipalId || n.provenance?.createdBy || '',
+  visibilityPartition: n.visibilityPartition || (n.properties?.visibility === 'private' ? 'private' : 'office'),
+  status: n.status || (n.archived ? 'arkiverad' : 'gällande'),
+  unbound: Boolean(n.unbound ?? n.properties?.unbound),
+  occurredAt: n.occurredAt || n.provenance?.updatedAt || n.updatedAt || null,
+  weight: Number(n.weight ?? n.properties?.weight) || 0,
+  _orig: n,
+  _haystack: [
+   n.title,
+   n.appType,
+   ...(Array.isArray(n.tags) ? n.tags : []),
+   ...(Array.isArray(n.collectionIds) ? n.collectionIds : []),
+   JSON.stringify(n.properties || {})
+  ]
+   .join(' ')
+   .toLowerCase()
+ }));
+ const dslResult = executeQueryDsl(wrapped, q, {viewerPrincipalId, audienceView, now});
+ return {items: dslResult.items.map(it => it._orig), dslResult};
+}
+
+function filterActionsWithDsl(list, queryStr, {viewerPrincipalId = '', audienceView = false, now = Date.now()} = {}) {
+ const q = String(queryStr || '').trim();
+ if (!q) return list;
+ const wrapped = list.map(a => ({
+  id: a.id,
+  kind: 'action',
+  itemType: 'krav',
+  title: a.title || '',
+  summary: a.description || '',
+  text: a.description || '',
+  tags: Array.isArray(a.tags) ? a.tags : [],
+  collectionIds: Array.isArray(a.collectionIds) ? a.collectionIds : [],
+  participants: Array.isArray(a.assignees) ? a.assignees : [],
+  ownerPrincipalId: a.ownerPrincipalId || '',
+  visibilityPartition: a.visibilityPartition || 'office',
+  status: a.status === 'done' ? 'klar' : a.status === 'blocked' ? 'blockerad' : 'öppen',
+  dueAt: a.dueAt || null,
+  occurredAt: a.dueAt || a.updatedAt || a.createdAt || null,
+  weight: Number(a.weight) || 1,
+  _orig: a
+ }));
+ return executeQueryDsl(wrapped, q, {viewerPrincipalId, audienceView, now}).items.map(it => it._orig);
 }
 
 function sortNodes(list, sortBy) {
@@ -151,6 +209,8 @@ export function buildStartViewModel({
  preset = 'konsult',
  customWidgets = null,
  nodes = [],
+ sourceDocs = [],
+ legacyRecords = [],
  actions = [],
  unlockedActionIds = [],
  calendarCache = null,
@@ -161,31 +221,36 @@ export function buildStartViewModel({
  sharingOverview = null,
  directory = null,
  labelRegistry = null,
+ audienceView = false,
  now = Date.now()
 } = {}) {
  const presetKey = ROLE_PRESETS[preset] ? preset : 'konsult';
  const presetSpec = ROLE_PRESETS[presetKey];
  const chipSet = new Set(Array.isArray(activeChips) ? activeChips : []);
- const needle = String(query || '')
-  .trim()
-  .toLowerCase();
+ const rawQuery = String(query || '').trim();
 
- const visibleNodes = (Array.isArray(nodes) ? nodes : []).filter(n => n && !n.redacted && !n.archived);
+ const baseNodes =
+  Array.isArray(nodes) && nodes.length > 0
+   ? nodes
+   : graph || sourceDocs.length > 0 || legacyRecords.length > 0
+     ? buildWorkspaceIndex({graph, sourceDocs, legacyRecords, viewerPrincipalId, directory, labelRegistry, audienceView, now}).items
+     : [];
+ const visibleNodes = baseNodes.filter(n => n && !n.redacted && !n.archived && !(audienceView && n.visibilityPartition === 'private'));
+ const nodeDsl = filterNodesWithDsl(visibleNodes, rawQuery, {viewerPrincipalId, audienceView, now});
  const pinned = sortNodes(
-  visibleNodes.filter(n => n.pinned && (!needle || matchesQuery(n, needle))),
+  nodeDsl.items.filter(n => n.pinned),
   sortBy
  );
 
  const sharedIds = new Set((Array.isArray(sharingOverview?.items) ? sharingOverview.items : []).map(it => it.nodeId));
  const filteredNodes = sortNodes(
-  visibleNodes.filter(n => {
-   if (!matchesQuery(n, needle)) return false;
+  nodeDsl.items.filter(n => {
    if (chipSet.has('shared')) {
     const hasRules = Array.isArray(n.security?.rules) && n.security.rules.length > 1;
     if (!sharedIds.has(n.id) && !hasRules) return false;
    }
    if (chipSet.has('my_contributions') && viewerPrincipalId) {
-    const isMine = n.provenance?.createdBy === viewerPrincipalId || n.provenance?.updatedBy === viewerPrincipalId;
+    const isMine = n.provenance?.createdBy === viewerPrincipalId || n.provenance?.updatedBy === viewerPrincipalId || n.ownerPrincipalId === viewerPrincipalId;
     if (!isMine) return false;
    }
    return true;
@@ -193,15 +258,12 @@ export function buildStartViewModel({
   sortBy
  );
 
- const rawFilteredActions = (Array.isArray(actions) ? actions : []).filter(a => {
-  if (!a) return false;
-  if (
-   needle &&
-   !String(a.title || '')
-    .toLowerCase()
-    .includes(needle)
-  )
-   return false;
+ const dslFilteredActions = filterActionsWithDsl(Array.isArray(actions) ? actions.filter(Boolean) : [], rawQuery, {
+  viewerPrincipalId,
+  audienceView,
+  now
+ });
+ const rawFilteredActions = dslFilteredActions.filter(a => {
   if (chipSet.has('my_contributions') && viewerPrincipalId) {
    const isAssignee = Array.isArray(a.assignees) && a.assignees.includes(viewerPrincipalId);
    if (!isAssignee && a.ownerPrincipalId !== viewerPrincipalId) return false;
@@ -222,7 +284,7 @@ export function buildStartViewModel({
  if (modeChips.length > 0) visibleActionModes = modeChips;
 
  const todayOutlook = calendarCache
-  ? buildTodayCalendarStrip(calendarCache, graph, viewerPrincipalId, {dayIso, directory, labelRegistry, now})
+  ? buildTodayCalendarStrip(calendarCache, graph, viewerPrincipalId, {dayIso, directory, labelRegistry, audienceView, now})
   : {blocked: false, dayIso: null, events: [], visibleCount: 0, stale: false, syncRecommended: false};
 
  const gridModules = Array.isArray(customWidgets) && customWidgets.length > 0 ? [...customWidgets] : [...presetSpec.widgets];
@@ -245,7 +307,8 @@ export function buildStartViewModel({
   visibleActionModes,
   todayOutlook,
   statsCards: visibleStatsCards,
-  sharingItems: Array.isArray(sharingOverview?.items) ? sharingOverview.items : []
+  sharingItems: Array.isArray(sharingOverview?.items) ? sharingOverview.items : [],
+  dslResult: nodeDsl.dslResult
  };
 }
 
@@ -318,7 +381,7 @@ export function renderStartViewMarkup(vm) {
  <div class="sv-hero">
   <div class="sv-search-wrap" role="search">
    <input type="search" class="sv-search-input" data-sv-search autofocus value="${escHtml(vm.query)}" placeholder="Sök koncept, möten, lappar eller !@actions…" aria-label="Sök i Concept" />
-   <div class="sv-presets" role="group" aria-label="Rollanpassade vyer">${presetsHtml}</div>
+   <div class="sv-presets" role="group" aria-label="Rollanpassade vyer">${presetsHtml}<button type="button" class="sv-preset-btn" data-sv-action="open-concept-hub" title="Öppna översikt i vardagssvenska">🧭 Översikt</button><button type="button" class="sv-preset-btn" data-sv-action="open-messages" title="Öppna Concept | Messages">✉️ Meddelanden</button><button type="button" class="sv-preset-btn sv-demo-btn" data-sv-action="open-demo-gallery" title="Öppna isolerat Demo-galleri">✨ Demo-galleri</button></div>
   </div>
   <div class="sv-chips" role="group" aria-label="Snabbfilter">${chipsHtml}</div>
  </div>
@@ -346,6 +409,7 @@ export function createStartViewController(options = {}) {
   dayIso: options.dayIso || null,
   statsCards: options.statsCards || [],
   sharingOverview: options.sharingOverview || null,
+  audienceView: Boolean(options.audienceView),
   now: options.now || Date.now()
  };
 
@@ -404,6 +468,14 @@ export function createStartViewController(options = {}) {
     options.onOpenConcept?.(btn.getAttribute('data-node-id'));
    } else if (act === 'complete-action') {
     options.onCompleteAction?.(btn.getAttribute('data-action-id'));
+   } else if (act === 'open-demo-gallery') {
+    if (typeof options.onOpenDemoGallery === 'function') options.onOpenDemoGallery();
+    else openDemoGalleryModal(mountEl?.ownerDocument?.body || mountEl, {themeSourceEl: mountEl});
+   } else if (act === 'open-concept-hub') {
+    if (typeof options.onOpenConceptHub === 'function') options.onOpenConceptHub();
+    else openConceptHubModal(mountEl?.ownerDocument?.body || mountEl, {viewerPrincipalId: options.viewerPrincipalId, themeSourceEl: mountEl});
+   } else if (act === 'open-messages') {
+    options.onOpenMessages?.();
    }
   });
   notify();

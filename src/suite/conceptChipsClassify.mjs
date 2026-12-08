@@ -1,6 +1,6 @@
 // Klassificering av Concept-tokens (@person, /link, /data, /sum, /img, klockor och live-widgets).
 
-import {evaluateSyncMathOrBuiltin, getLiveClockCadence, resolveBuiltinConst} from '../protocol/graph.mjs';
+import {evaluateSyncMathOrBuiltin, getLiveClockCadence, parseGraphRefToken, resolveBuiltinConst} from '../protocol/graph.mjs';
 import {
  STATUS_STATES,
  computeCountdownDisplay,
@@ -16,17 +16,20 @@ import {
  parseQrToken,
  parseStatusToken,
  parseTimerToken,
- renderQrWidgetSvg
+ renderQrWidgetSvg,
+ classifyWorkflowWidgetChip,
+ scanConceptTokens
 } from './liveWidgets.mjs';
 import {
- CHIP_TOKEN_RE,
  CLOCK_DESC_BY_KEY,
+ buildEntraBracketChip,
+ buildMustachePersonChip,
+ classifyDataOrLivingToken,
  findPersonEntry,
- formatPersonViewDisplay,
- parseEntraBracketToken,
  readWidgetState,
  resolveContextObject,
  safeUrl,
+ setPersonChipAvatar,
  setPersonChipViewMode
 } from './conceptChipsTokens.mjs';
 
@@ -44,7 +47,8 @@ import {
  *  getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null,
  *  getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null,
  *  widgetScope?: string,
- *  now?: number
+ *  now?: number,
+ *  preserveContextTokens?: boolean
  * }} [opts]
  * @returns {ConceptChip | null}
  */
@@ -59,13 +63,14 @@ export function classifyTokenToChip(
   getRoomTimer = null,
   getRoomContext = null,
   widgetScope = '',
-  now = Date.now()
+  now = Date.now(),
+  preserveContextTokens = false
  } = {}
 ) {
  const raw = String(rawToken || '');
 
  // 0. Kompakt [@namn]-kortform
- const shortMention = raw.match(/^\[@([A-Za-zÅÄÖåäö_][A-Za-z0-9ÅÄÖåäö_.-]*)\]$/);
+ const shortMention = raw.match(/^\[@([A-Za-z\u00C0-\u024F_][A-Za-z0-9\u00C0-\u024F_.-]*)\]$/);
  if (shortMention) {
   const handle = shortMention[1];
   const entry = findPersonEntry(catalog, {handle});
@@ -81,35 +86,12 @@ export function classifyTokenToChip(
   };
  }
 
- // 1. [[ref:entra:id|@label|view=...]] eller .prop
- const parsedEntra = parseEntraBracketToken(raw);
- if (parsedEntra) {
-  const {id, labelPart, viewMode, prop} = parsedEntra;
-  const entry = findPersonEntry(catalog, {id});
-  const resolved = graphResolved?.get?.(raw) || (resolveToken ? resolveToken(raw) : '');
-  const baseHandle = labelPart ? (labelPart.startsWith('@') ? labelPart : `@${labelPart}`) : `@${entry?.handle || id}`;
-  const fullName = String(entry?.displayName || baseHandle.replace(/^@+/, ''));
-  let display;
-  if (prop) {
-   display = resolved && resolved !== raw ? resolved : `${baseHandle}.${prop}`;
-  } else if (viewMode !== 'handle') {
-   display = formatPersonViewDisplay(viewMode, {baseHandle, fullName, entry});
-  } else {
-   display = resolved && resolved !== raw ? resolved : baseHandle;
-  }
-  const compact = !prop && viewMode === 'avatar';
-  return {
-   kind: 'person',
-   raw,
-   id,
-   prop,
-   view: viewMode,
-   compact,
-   display,
-   plain: prop ? display : fullName,
-   meta: entry
-  };
- }
+ // 1. [[ref:entra:id|@label|view=...]] eller {{@namn}}
+ const entraChip = buildEntraBracketChip(raw, {resolveToken, graphResolved, catalog});
+ if (entraChip) return entraChip;
+
+ const mustachePerson = buildMustachePersonChip(raw, catalog);
+ if (mustachePerson) return mustachePerson;
 
  // 2. [[link:tool:roomId|title]]
  const linkBr = raw.match(/^\[\[link:([^:\]]+):([^|\]]+)(?:\|([^\]]*))?\]\]$/i);
@@ -256,6 +238,16 @@ export function classifyTokenToChip(
   };
  }
 
+ // 4d. [[ref:msg:id|@msg.label]] eller [[ref:msg:id|@msg.label|snapshot=...]]
+ const parsedMsg = /^\[\[ref:msg:/i.test(raw) ? parseGraphRefToken(raw) : null;
+ if (parsedMsg?.kind === 'msg') {
+  const {msgId, label, frozenQuote} = parsedMsg;
+  const entry = (catalog?.messages || []).find(m => m && (m.msgId === msgId || m.id === msgId)) || null;
+  const direct = graphResolved?.get?.(raw) || (resolveToken ? resolveToken(raw) : '');
+  const display = frozenQuote || (direct && direct !== raw ? direct : '') || entry?.subject || label || msgId;
+  return {kind: 'msg', raw, id: msgId, display, plain: display, meta: {msgId, frozen: Boolean(frozenQuote), ...(entry || {})}};
+ }
+
  // 4c. Inline interaktiv tärning: {{dice}}, {{tärning}}, {{d20}}, {{2d6}}
  const diceInfo = parseDiceToken(raw, {scopeId: widgetScope});
  if (diceInfo) {
@@ -281,39 +273,8 @@ export function classifyTokenToChip(
   };
  }
 
- // 5. [[ref:ark:...]] eller {{...}} formel/uttryck
- if (raw.startsWith('[[ref:ark:') || (raw.startsWith('{{') && raw.endsWith('}}'))) {
-  const isMustache = raw.startsWith('{{') && raw.endsWith('}}');
-  const inner = isMustache ? raw.slice(2, -2).trim() : '';
-  if (isMustache && /^(?:today(?:\.|$)|meeting\.|office\.|period\.|daysUntil:|slide\.)/i.test(inner)) {
-   return null;
-  }
-  const cached = graphResolved?.get?.(raw);
-  const resolved = cached || (resolveToken ? resolveToken(raw) : '');
-  let display = resolved && resolved !== raw ? resolved : '';
-  if (!display && inner) {
-   const syncRes = evaluateSyncMathOrBuiltin(inner, {catalog, constants: catalog?.constants});
-   if (syncRes?.matched && syncRes.display !== undefined && syncRes.display !== '') {
-    display = String(syncRes.display);
-   }
-  }
-  if (isMustache && !display) {
-   return null;
-  }
-  if (!display) display = inner || raw;
-  const liveClock = inner ? getLiveClockCadence(raw) || getLiveClockCadence(inner) : null;
-  return {
-   kind: 'data',
-   raw,
-   ...(liveClock ? {liveClock, liveKey: inner} : {}),
-   display,
-   plain: display,
-   meta: {expr: raw, value: display}
-  };
- }
-
- // 5b. Live inline-widgets: [[timer:...]], @timer, [[status:...]], [[poll:...]], [[countdown:...]], [[pick:...]], @online, [[progress:...]], [[qr:...]]
- const timerInfo = parseTimerToken(raw, now);
+ // 4d. 12 universella arbetsflödeswidgets + mustache timer/countdown
+ const timerInfo = parseTimerToken(raw, now, {scopeId: widgetScope});
  if (timerInfo) {
   const wState = readWidgetState(timerInfo.id, {getWidgetState, getRoomTimer, getRoomContext, now, isTimer: true});
   const disp = computeTimerStateDisplay(wState, timerInfo.specInfo, now);
@@ -331,6 +292,34 @@ export function classifyTokenToChip(
    meta: {state: wState, specInfo: timerInfo.specInfo, isRoomTimer: timerInfo.isRoomTimer}
   };
  }
+
+ const cdInfo = parseCountdownToken(raw, now, {scopeId: widgetScope});
+ if (cdInfo) {
+  const wState = readWidgetState(cdInfo.id, {getWidgetState, getRoomContext, now});
+  const mergedCd = wState && typeof wState === 'object' ? {...cdInfo, ...wState, label: wState.label || cdInfo.label} : cdInfo;
+  const disp = computeCountdownDisplay(mergedCd, now);
+  return {
+   kind: 'countdown',
+   raw,
+   id: cdInfo.id,
+   spec: cdInfo.spec,
+   liveCountdown: cdInfo.id,
+   done: disp.done,
+   display: disp.text,
+   plain: disp.text,
+   meta: {cdInfo, disp, state: wState}
+  };
+ }
+
+ const wfChip = raw.startsWith('{{') && raw.endsWith('}}') ? classifyWorkflowWidgetChip(raw, {getWidgetState, getRoomContext, widgetScope, now}) : null;
+ if (wfChip) return wfChip;
+
+ // 5. [[ref:ark:...]] eller {{...}} formel/uttryck
+ if (raw.startsWith('[[ref:ark:') || (raw.startsWith('{{') && raw.endsWith('}}'))) {
+  return classifyDataOrLivingToken(raw, {resolveToken, graphResolved, catalog, preserveContextTokens});
+ }
+
+ // 5b. Live inline-widgets: [[status:...]], [[poll:...]], [[pick:...]], @online, [[progress:...]], [[qr:...]]
 
  const statusInfo = parseStatusToken(raw);
  if (statusInfo) {
@@ -366,24 +355,6 @@ export function classifyTokenToChip(
    display,
    plain: display,
    meta: {state: wState, pollData}
-  };
- }
-
- const cdInfo = parseCountdownToken(raw, now);
- if (cdInfo) {
-  const wState = readWidgetState(cdInfo.id, {getWidgetState, getRoomContext, now});
-  const mergedCd = wState && typeof wState === 'object' ? {...cdInfo, ...wState, label: wState.label || cdInfo.label} : cdInfo;
-  const disp = computeCountdownDisplay(mergedCd, now);
-  return {
-   kind: 'countdown',
-   raw,
-   id: cdInfo.id,
-   spec: cdInfo.spec,
-   liveCountdown: cdInfo.id,
-   done: disp.done,
-   display: disp.text,
-   plain: disp.text,
-   meta: {cdInfo, disp, state: wState}
   };
  }
 
@@ -455,7 +426,7 @@ export function classifyTokenToChip(
   const entry = findPersonEntry(catalog, {handle: rootHandle});
   if (!entry && !allowUnmatchedMention) return null;
   const cached = graphResolved?.get?.(raw);
-  const resolved = cached || (resolveToken ? resolveToken(raw) : '');
+  const resolved = cached || (typeof resolveToken === 'function' ? resolveToken(raw) : '');
   const display = resolved && resolved !== raw ? resolved : raw;
   return {
    kind: 'person',
@@ -472,26 +443,33 @@ export function classifyTokenToChip(
  return null;
 }
 
+function mapPersonTokensInText(rawText, mapper, catalog = null) {
+ const str = String(rawText ?? '');
+ if (!str) return '';
+ const tokens = scanConceptTokens(str);
+ if (!tokens.length) return str;
+ let [out, last] = ['', 0];
+ for (const tok of tokens) {
+  if (tok.start > last) out += str.slice(last, tok.start);
+  const chip = classifyTokenToChip(tok.raw, {catalog});
+  out += chip?.kind === 'person' ? mapper(tok.raw) : tok.raw;
+  last = tok.end;
+ }
+ return last < str.length ? out + str.slice(last) : out;
+}
+
 /** Returnerar true om texten innehåller minst ett person-chip. */
 export function textHasPersonChips(rawText, {catalog = null} = {}) {
  const str = String(rawText ?? '');
- if (!str) return false;
- const re = new RegExp(CHIP_TOKEN_RE.source, 'gi');
- for (const m of str.matchAll(re)) {
-  const chip = classifyTokenToChip(m[0], {catalog});
-  if (chip?.kind === 'person') return true;
- }
- return false;
+ return Boolean(str && scanConceptTokens(str).some(tok => classifyTokenToChip(tok.raw, {catalog})?.kind === 'person'));
+}
+
+/** Skriver om alla person-tokens i en text så att initialer visas eller döljs. */
+export function rewritePersonAvatarInText(rawText, hideAvatar = true, {catalog = null} = {}) {
+ return mapPersonTokensInText(rawText, tok => setPersonChipAvatar(tok, hideAvatar, {catalog}), catalog);
 }
 
 /** Skriver om alla person-tokens i en text till ett gemensamt visningsläge. */
 export function rewritePersonViewsInText(rawText, viewMode = 'handle', {catalog = null} = {}) {
- const str = String(rawText ?? '');
- if (!str) return '';
- const re = new RegExp(CHIP_TOKEN_RE.source, 'gi');
- return str.replace(re, full => {
-  const chip = classifyTokenToChip(full, {catalog});
-  if (chip?.kind !== 'person') return full;
-  return setPersonChipViewMode(full, viewMode, {catalog});
- });
+ return mapPersonTokensInText(rawText, tok => setPersonChipViewMode(tok, viewMode, {catalog}), catalog);
 }

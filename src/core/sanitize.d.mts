@@ -25,6 +25,15 @@ export declare function sanitizeImageUrl(raw: unknown, { maxDataUrlLength, maxLe
     maxLength?: number;
 }): string;
 /**
+ * Saniterar media- och fil-URL:er (`https://`, `http://`, relativ `/...` utan `//`, samt trygga media-data-URI:er).
+ * @param {unknown} raw
+ * @param {{ maxDataUrlLength?: number, maxLength?: number }} [opts]
+ */
+export declare function sanitizeMediaUrl(raw: unknown, { maxDataUrlLength, maxLength }?: {
+    maxDataUrlLength?: number;
+    maxLength?: number;
+}): string;
+/**
  * Validerar CSS-färgvärden (hex, rgb/rgba/hsl/hsla, CSS-variabel eller säkert färgord).
  * Returnerar `fallback` om ogiltiga/injektionsbenägna tecken upptäcks.
  * @param {unknown} raw

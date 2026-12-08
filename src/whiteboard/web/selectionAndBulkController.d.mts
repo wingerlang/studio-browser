@@ -1,26 +1,6 @@
 export declare function showBoardStackPeek(el: any, stack: any, clientX: any, clientY: any): void;
 export declare function hideBoardStackPeek(el: any): void;
-export declare function buildBoardNoteCloneOp(el: any, note: any, dx?: number, dy?: number): {
-    type: string;
-    id: string;
-    kind: any;
-    shape: any;
-    title: string;
-    text: string;
-    color: any;
-    pinned: boolean;
-    tabId: any;
-    x: number;
-    y: number;
-    w: any;
-    h: any;
-    cardStyle: any;
-    font?: any;
-    tags?: any[] | undefined;
-    collapsed?: boolean | undefined;
-    anonymous?: boolean | undefined;
-    liveRef?: any;
-};
+export declare function buildBoardNoteCloneOp(el: any, note: any, dx?: number, dy?: number): Record<string, unknown>;
 export declare function commitBoardBatchOps(el: any, ops: any, label: any): Promise<boolean>;
 export declare function duplicateSelectedBoardNotes(el: any): Promise<boolean>;
 export declare function bulkDeleteSelectedBoardNotes(el: any): Promise<void>;

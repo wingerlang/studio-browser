@@ -80,9 +80,16 @@ export declare function buildHoverCardParts(info: ConceptChip, { raw, plain, chi
     onOpenView?: ((payload: Record<string, unknown>) => unknown) | null;
     now?: number;
 }): {
+    headerBadge: any;
+    titleText: any;
+    metaLines: never[];
+    primaryBtn: string;
+    viewsHtml: string;
+} | {
     headerBadge: string;
     titleText: string;
     metaLines: string[];
     primaryBtn: string;
     viewsHtml: string;
+    liveHeaderHtml: string;
 };

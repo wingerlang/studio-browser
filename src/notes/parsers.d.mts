@@ -38,11 +38,11 @@ export declare function textToBlocks(text: any): {
     kind: string;
     text: string;
 }[] | ({
+    level?: undefined;
     id: string;
     kind: string;
     imageUrl: string;
     text: string;
-    level?: undefined;
 } | {
     imageUrl?: undefined;
     id: string;

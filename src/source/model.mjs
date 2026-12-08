@@ -2,12 +2,56 @@
 // kurering (inbox -> approved -> public-approved), deterministiska regler och vyer.
 // Ren ESM utan Node-beroenden så både server och webbläsare kan importera samma regler.
 
+import {getFacilitateVisibility} from '../core/facilitate.mjs';
+import {ITEM_META_OP_TYPES, applyMetaOpToEntity, projectItemMeta, pruneItemMeta} from '../core/itemMeta.mjs';
 import {sanitizeImageUrl, sanitizeUrl} from '../core/sanitize.mjs';
+import {
+ acceptSourceRuleSuggestion,
+ applySourceRules,
+ isPrivateSourceObject,
+ makeSourceRule,
+ normalizeRuleTags,
+ partitionPrivateSourceObjects,
+ rehydratePrivateSourceObjects,
+ revertSourceRuleOnObject,
+ saveSourceObjectPartitioned,
+ wrapSourceObjectAsCoreNode
+} from './signalRules.mjs';
 
-export const SOURCE_OBJECT_KINDS = ['photo', 'card', 'event', 'kpi', 'person', 'note', 'file', 'org-node'];
+import {SOURCE_VIEW_MODES, defaultViews, filterAndSortSourceObjects, makeConnectorConfig, makeSourceView, seedSourceTemplate} from './views.mjs';
+
+export {
+ SOURCE_VIEW_MODES,
+ acceptSourceRuleSuggestion,
+ applySourceRules,
+ makeSourceRule,
+ makeSourceView,
+ partitionPrivateSourceObjects,
+ rehydratePrivateSourceObjects,
+ revertSourceRuleOnObject,
+ saveSourceObjectPartitioned,
+ wrapSourceObjectAsCoreNode
+};
+
+export const SOURCE_OBJECT_KINDS = [
+ 'photo',
+ 'card',
+ 'event',
+ 'kpi',
+ 'person',
+ 'note',
+ 'file',
+ 'org-node',
+ 'mail',
+ 'decision',
+ 'chat',
+ 'broadcast',
+ 'mention',
+ 'comment'
+];
 export const SOURCE_STATUSES = ['inbox', 'approved', 'archived', 'hidden'];
 export const SOURCE_VISIBILITIES = ['private', 'org', 'public-approved'];
-export const SOURCE_VIEW_MODES = ['cards', 'gallery', 'table', 'tree'];
+export const SOURCE_VISIBILITY_PARTITIONS = ['private', 'office', 'shared'];
 
 const clampStr = (s, max = 240) =>
  String(s ?? '')
@@ -21,22 +65,19 @@ const clampBody = (s, max = 4000) =>
   .trim()
   .slice(0, max);
 
-const isId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty']);
+const isId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && !RESERVED_KEYS.has(id);
 const fail = error => ({ok: false, error});
 
-function normalizeTags(raw) {
- if (!Array.isArray(raw)) return [];
- const out = [];
- const seen = new Set();
- for (const t of raw) {
-  const clean = clampStr(t, 40).toLowerCase();
-  if (!clean || seen.has(clean)) continue;
-  seen.add(clean);
-  out.push(clean);
-  if (out.length >= 24) break;
- }
- return out;
+function canMutateSourceObject(obj, actor) {
+ if (!canMutateSource(actor)) return false;
+ if (!isPrivateSourceObject(obj)) return true;
+ const actorId = String(actor?.principalId || actor?.id || '').trim();
+ if (obj.ownerPrincipalId) return Boolean(actorId && actorId === obj.ownerPrincipalId);
+ return actor?.role === 'admin';
 }
+
+const normalizeTags = normalizeRuleTags;
 
 function normalizeFields(raw) {
  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -92,6 +133,15 @@ export function makeSourceObject(raw = {}, fallbackId = `obj_${Date.now().toStri
  const kind = SOURCE_OBJECT_KINDS.includes(raw.kind) ? raw.kind : raw.media?.length ? 'photo' : 'card';
  const status = SOURCE_STATUSES.includes(raw.status) ? raw.status : 'inbox';
  const visibility = SOURCE_VISIBILITIES.includes(raw.visibility) ? raw.visibility : 'org';
+ const defaultPartition = visibility === 'private' ? 'private' : 'office';
+ const visibilityPartition = SOURCE_VISIBILITY_PARTITIONS.includes(raw.visibilityPartition) ? raw.visibilityPartition : defaultPartition;
+ const ownerPrincipalId = typeof raw.ownerPrincipalId === 'string' && raw.ownerPrincipalId.trim() ? clampStr(raw.ownerPrincipalId, 120) : null;
+ const occurredAtNum = Number(raw.occurredAt);
+ const occurredAt = Number.isFinite(occurredAtNum) && occurredAtNum > 0 ? occurredAtNum : null;
+ const boundConceptId = isId(raw.boundConceptId) ? raw.boundConceptId : null;
+ const meta = pruneItemMeta(raw.meta);
+ const appliedIds = Array.isArray(raw.appliedByRuleIds) ? raw.appliedByRuleIds.filter(Boolean).map(String) : [];
+ const appliedByRuleId = typeof raw.appliedByRuleId === 'string' && raw.appliedByRuleId ? raw.appliedByRuleId : appliedIds[appliedIds.length - 1] || null;
  return {
   id: isId(raw.id) ? raw.id : fallbackId,
   kind,
@@ -105,144 +155,27 @@ export function makeSourceObject(raw = {}, fallbackId = `obj_${Date.now().toStri
   parentId: isId(raw.parentId) ? raw.parentId : null,
   status,
   visibility,
+  visibilityPartition,
+  ownerPrincipalId,
+  occurredAt,
+  boundConceptId,
   starred: Boolean(raw.starred),
   manualCurated: Boolean(raw.manualCurated),
   sourceRef: normalizeSourceRef(raw.sourceRef),
   createdAt: Number(raw.createdAt) || now,
   updatedAt: Number(raw.updatedAt) || now,
-  createdBy: clampStr(raw.createdBy, 80) || 'system'
+  createdBy: clampStr(raw.createdBy, 80) || 'system',
+  ...(appliedByRuleId ? {appliedByRuleId} : {}),
+  ...(appliedIds.length ? {appliedByRuleIds: appliedIds} : {}),
+  ...(raw.ruleSnapshots && typeof raw.ruleSnapshots === 'object' ? {ruleSnapshots: raw.ruleSnapshots} : {}),
+  ...(Array.isArray(raw.ruleSuggestions) && raw.ruleSuggestions.length ? {ruleSuggestions: raw.ruleSuggestions} : {}),
+  ...(Array.isArray(raw.dismissedRuleIds) && raw.dismissedRuleIds.length ? {dismissedRuleIds: raw.dismissedRuleIds} : {}),
+  ...(meta ? {meta} : {})
  };
-}
-
-export function makeSourceRule(raw = {}, fallbackId = `rule_${Date.now().toString(36)}`) {
- const m = raw.match && typeof raw.match === 'object' ? raw.match : {};
- const set = raw.set && typeof raw.set === 'object' ? raw.set : {};
- return {
-  id: isId(raw.id) ? raw.id : fallbackId,
-  name: clampStr(raw.name, 100) || 'Ny regel',
-  enabled: raw.enabled !== false,
-  match: {
-   kind: SOURCE_OBJECT_KINDS.includes(m.kind) ? m.kind : '',
-   titleContains: clampStr(m.titleContains, 80).toLowerCase(),
-   tag: clampStr(m.tag, 40).toLowerCase(),
-   senderContains: clampStr(m.senderContains, 80).toLowerCase(),
-   folderContains: clampStr(m.folderContains, 80).toLowerCase(),
-   fieldKey: clampStr(m.fieldKey, 48),
-   fieldContains: clampStr(m.fieldContains, 80).toLowerCase()
-  },
-  set: {
-   category: set.category ? clampStr(set.category, 60) : '',
-   addTags: normalizeTags(set.addTags || []),
-   status: SOURCE_STATUSES.includes(set.status) ? set.status : '',
-   visibility: SOURCE_VISIBILITIES.includes(set.visibility) ? set.visibility : ''
-  }
- };
-}
-
-export function makeSourceView(raw = {}, fallbackId = `view_${Date.now().toString(36)}`) {
- const f = raw.filter && typeof raw.filter === 'object' ? raw.filter : {};
- return {
-  id: isId(raw.id) ? raw.id : fallbackId,
-  name: clampStr(raw.name, 80) || 'Ny vy',
-  layout: SOURCE_VIEW_MODES.includes(raw.layout) ? raw.layout : 'cards',
-  sort: ['newest', 'oldest', 'title'].includes(raw.sort) ? raw.sort : 'newest',
-  limit: Math.max(1, Math.min(200, Math.round(Number(raw.limit) || 40))),
-  filter: {
-   status: Array.isArray(f.status) ? f.status.filter(s => SOURCE_STATUSES.includes(s)) : [],
-   visibility: Array.isArray(f.visibility) ? f.visibility.filter(v => SOURCE_VISIBILITIES.includes(v)) : [],
-   category: clampStr(f.category, 60),
-   kind: Array.isArray(f.kind) ? f.kind.filter(k => SOURCE_OBJECT_KINDS.includes(k)) : [],
-   tags: normalizeTags(f.tags || []),
-   search: clampStr(f.search, 80),
-   starred: Boolean(f.starred)
-  }
- };
-}
-
-function makeConnectorConfig(raw = {}, fallbackId = `conn_${Date.now().toString(36)}`) {
- return {
-  id: isId(raw.id) ? raw.id : fallbackId,
-  kind: ['folder', 'webhook', 'email', 'graph', 'manual'].includes(raw.kind) ? raw.kind : 'webhook',
-  label: clampStr(raw.label, 80) || 'Anslutning',
-  path: clampStr(raw.path, 260),
-  category: clampStr(raw.category, 60),
-  enabled: raw.enabled !== false,
-  lastSyncedAt: Number(raw.lastSyncedAt) || null
- };
-}
-
-function defaultViews() {
- return [
-  makeSourceView({id: 'v_all', name: 'Alla objekt', layout: 'cards'}),
-  makeSourceView({id: 'v_starred', name: '★ Stjärnmärkta', layout: 'cards', filter: {starred: true}}),
-  makeSourceView({
-   id: 'v_approved',
-   name: 'Godkända',
-   layout: 'gallery',
-   filter: {status: ['approved']}
-  }),
-  makeSourceView({
-   id: 'v_public',
-   name: 'Publikt godkända',
-   layout: 'gallery',
-   filter: {status: ['approved'], visibility: ['public-approved']}
-  })
- ];
 }
 
 export function createSourceState({id = 'r_1', title = 'Concept | Source', template = 'blank', starred = false, createdAt = Date.now()} = {}) {
- const objects = {};
- const rules = [];
- if (template === 'aw_gallery') {
-  rules.push(
-   makeSourceRule({
-    id: 'rule_aw',
-    name: 'AW-bilder → Foto & Galleri',
-    match: {kind: 'photo'},
-    set: {category: 'AW & Event', addTags: ['aw']}
-   })
-  );
- } else if (template === 'org_directory') {
-  const rootId = 'obj_org_root';
-  objects[rootId] = makeSourceObject(
-   {
-    id: rootId,
-    kind: 'org-node',
-    title: 'Ledning & Kontor',
-    category: 'Org',
-    status: 'approved',
-    visibility: 'org',
-    fields: {type: 'HQ'}
-   },
-   rootId,
-   createdAt
-  );
-  objects.obj_org_1 = makeSourceObject(
-   {
-    id: 'obj_org_1',
-    kind: 'person',
-    parentId: rootId,
-    title: 'Exempelmedarbetare',
-    summary: 'Kontorschef · Kristianstad',
-    category: 'Org',
-    status: 'approved',
-    visibility: 'org',
-    fields: {office: 'Kristianstad', role: 'Kontorschef'}
-   },
-   'obj_org_1',
-   createdAt
-  );
- } else if (template === 'events_feed') {
-  rules.push(
-   makeSourceRule({
-    id: 'rule_evt',
-    name: 'Event-tagg → Event',
-    match: {tag: 'event'},
-    set: {category: 'Event', status: 'approved'}
-   })
-  );
- }
-
+ const {objects, rules} = seedSourceTemplate(template, createdAt, makeSourceObject);
  return {
   kind: 'source',
   id,
@@ -260,71 +193,53 @@ export function createSourceState({id = 'r_1', title = 'Concept | Source', templ
  };
 }
 
-function ruleMatches(rule, obj) {
- if (!rule?.enabled) return false;
- const m = rule.match || {};
- if (m.kind && obj.kind !== m.kind) return false;
- if (m.titleContains) {
-  const hay = `${obj.title || ''} ${obj.summary || ''}`.toLowerCase();
-  if (!hay.includes(m.titleContains)) return false;
- }
- if (m.tag && !(obj.tags || []).includes(m.tag)) return false;
- if (m.senderContains) {
-  const sender = String(obj.fields?.sender || obj.fields?.from || obj.fields?.email || '').toLowerCase();
-  if (!sender.includes(m.senderContains)) return false;
- }
- if (m.folderContains) {
-  const ext = `${obj.sourceRef?.externalId || ''} ${obj.fields?.folder || ''}`.toLowerCase();
-  if (!ext.includes(m.folderContains)) return false;
- }
- if (m.fieldKey) {
-  const val = String(obj.fields?.[m.fieldKey] ?? '').toLowerCase();
-  if (!val || (m.fieldContains && !val.includes(m.fieldContains))) return false;
- }
- return true;
-}
-
-/** Applicerar deterministiska kategoriserings- och auto-godkännanderegler på ett objekt. */
-export function applySourceRules(obj, rules = [], {force = false} = {}) {
- let next = obj;
- for (const rule of rules) {
-  if (!ruleMatches(rule, next)) continue;
-  const set = rule.set || {};
-  const tags = set.addTags?.length ? normalizeTags([...(next.tags || []), ...set.addTags]) : next.tags;
-  const category = set.category && (!next.category || force) ? set.category : next.category;
-  const status = set.status && (!next.manualCurated || force) ? set.status : next.status;
-  const visibility = set.visibility && (!next.manualCurated || force) ? set.visibility : next.visibility;
-  next = {...next, tags, category, status, visibility};
- }
- return next;
-}
-
-function findObjectBySourceRef(objects, sourceRef) {
- if (!sourceRef?.externalId) return null;
- const cid = sourceRef.connectorId || 'manual';
+function findObjectBySourceRef(objects, sourceRef, raw) {
+ if (!sourceRef?.externalId && !raw?.fields?.iCalUId && !raw?.fields?.idempotencyKey) return null;
+ const cid = sourceRef?.connectorId || 'manual';
+ const rawPriv = isPrivateSourceObject(raw);
  for (const obj of Object.values(objects || {})) {
-  if (obj.sourceRef?.externalId === sourceRef.externalId && (obj.sourceRef?.connectorId || 'manual') === cid) {
-   return obj;
-  }
+  const objPriv = isPrivateSourceObject(obj);
+  if (objPriv !== rawPriv) continue;
+  if (objPriv && obj.ownerPrincipalId && obj.ownerPrincipalId !== raw?.ownerPrincipalId) continue;
+  if (raw?.fields?.idempotencyKey && obj.fields?.idempotencyKey === raw.fields.idempotencyKey) return obj;
+  if (sourceRef?.externalId && obj.sourceRef?.externalId === sourceRef.externalId && (obj.sourceRef?.connectorId || 'manual') === cid) return obj;
+  if (raw?.fields?.iCalUId && (obj.fields?.iCalUId === raw.fields.iCalUId || obj.sourceRef?.externalId === raw.fields.iCalUId)) return obj;
  }
  return null;
 }
 
 function upsertOneObject(state, raw, actor, at) {
- const existingById = raw.id && state.objects[raw.id] ? state.objects[raw.id] : null;
+ const rawId = isId(raw.id) && Object.hasOwn(state.objects || {}, raw.id) ? raw.id : null;
+ const existingById = rawId ? state.objects[rawId] : null;
  const normRef = normalizeSourceRef(raw.sourceRef);
- const existing = existingById || findObjectBySourceRef(state.objects, normRef);
+ const existing = existingById || findObjectBySourceRef(state.objects, normRef, raw);
+ if (existing && !canMutateSourceObject(existing, actor)) return fail('Objektet finns inte.');
+ const actorId = String(actor?.principalId || actor?.id || '').trim();
+ const isPrivRole = actor?.role === 'admin' || actor?.role === 'editor';
  const objId = existing?.id || (isId(raw.id) ? raw.id : `obj_${(state.seq || 0) + 1}_${Math.random().toString(36).slice(2, 7)}`);
-
- // Bevara manuell kurering (status/visibility/category/tags) vid omsynk om den inte explicit skrivs över
  const preserveManual = Boolean(existing?.manualCurated && raw.forceStatus !== true);
+ let effectiveVisibility = preserveManual ? existing.visibility : (raw.visibility ?? existing?.visibility ?? 'org');
+ if (existing && existing.visibility !== 'public-approved' && effectiveVisibility === 'public-approved' && !isPrivRole) {
+  effectiveVisibility = existing.visibility;
+ }
+ const effectivePartition = existing ? existing.visibilityPartition : (raw.visibilityPartition ?? (effectiveVisibility === 'private' ? 'private' : 'office'));
+ if (effectivePartition === 'private') effectiveVisibility = 'private';
+ const ownerPrincipalId = existing
+  ? existing.ownerPrincipalId
+  : raw.visibilityPartition === 'private'
+    ? actor?.role === 'admin'
+     ? (raw.ownerPrincipalId ?? (actorId || null))
+     : actorId || null
+    : (raw.ownerPrincipalId ?? (effectivePartition === 'private' && actor?.role !== 'admin' ? actorId || null : null));
  const merged = makeSourceObject(
   {
    ...existing,
    ...raw,
    id: objId,
    status: preserveManual ? existing.status : (raw.status ?? existing?.status ?? 'inbox'),
-   visibility: preserveManual ? existing.visibility : (raw.visibility ?? existing?.visibility ?? 'org'),
+   visibility: effectiveVisibility,
+   visibilityPartition: effectivePartition,
+   ownerPrincipalId,
    category: raw.category !== undefined ? raw.category : (existing?.category ?? ''),
    tags: raw.tags !== undefined ? raw.tags : (existing?.tags ?? []),
    fields: raw.fields !== undefined ? {...(existing?.fields || {}), ...raw.fields} : existing?.fields || {},
@@ -338,69 +253,89 @@ function upsertOneObject(state, raw, actor, at) {
   objId,
   at
  );
-
- return applySourceRules(merged, state.rules || []);
+ return {ok: true, obj: applySourceRules(merged, state.rules || [], {now: at})};
 }
 
 export function isGuestSourceActor(actor) {
  if (!actor) return true;
- if (actor.role === 'guest' || actor.isGuest === true) return true;
- if (actor.via === 'name') return true;
- return String(actor.id || '').startsWith('g:');
+ if (actor.role === 'guest' || actor.isGuest === true || actor.kind === 'external_guest' || actor.via === 'name') return true;
+ const id = String(actor.id || '');
+ return id.startsWith('g:') || id.startsWith('guest:') || id.startsWith('external_guest:');
+}
+
+function projectSourceObjectMeta(obj, viewerId, {showVotes = true, anonymous = false} = {}) {
+ if (!obj?.meta) return obj;
+ const projected = projectItemMeta(obj.meta, viewerId, {
+  itemAuthorId: obj.ownerPrincipalId || obj.createdBy || null,
+  anonymous,
+  showVotes
+ });
+ if (JSON.stringify(projected ?? null) === JSON.stringify(obj.meta ?? null)) return obj;
+ const next = {...obj};
+ if (projected) next.meta = projected;
+ else delete next.meta;
+ return next;
 }
 
 /**
- * Strikt säkerhetsprojektion: anonyma QR-gäster ser ALDRIG opublicerade (inbox/archived/private)
- * eller intern-markerade (visibility === 'org') objekt — endast status === 'approved' && visibility === 'public-approved'.
+ * Strikt säkerhetsprojektion:
+ * - Anonyma QR-gäster ser ALDRIG opublicerade, org-interna eller `private`-partitionerade objekt.
+ * - I `audienceView: true` döljs alltid all `visibilityPartition === 'private'`-data (0 bytes).
+ * - För autentiserade aktörer filtreras andras `private`-partitionerade objekt med satt `ownerPrincipalId` bort.
+ * - `itemMeta` projiceras via `projectItemMeta` med `showVotes`-skydd och kommentarsynlighet.
  */
-export function projectSourceState(state, actor) {
- if (!isGuestSourceActor(actor)) return state;
- const filtered = {};
- for (const [id, obj] of Object.entries(state.objects || {})) {
-  if (obj.status === 'approved' && obj.visibility === 'public-approved') {
-   filtered[id] = obj;
+export function projectSourceState(state, actor, opts = {}) {
+ const audienceView = Boolean(opts?.audienceView);
+ const facVis = state?.facilitate && state.facilitate.enabled !== false ? getFacilitateVisibility(state.facilitate) : null;
+ const showVotes = opts?.showVotes !== undefined ? Boolean(opts.showVotes) : facVis ? facVis.showVotes : true;
+ const anonymous = Boolean(opts?.anonymous || facVis?.anonymous);
+ const viewerId = String(actor?.principalId || actor?.id || '').trim();
+
+ if (isGuestSourceActor(actor)) {
+  const filtered = {};
+  for (const [id, obj] of Object.entries(state.objects || {})) {
+   if (obj.status === 'approved' && obj.visibility === 'public-approved' && obj.visibilityPartition !== 'private') {
+    filtered[id] = projectSourceObjectMeta(obj, viewerId, {showVotes, anonymous});
+   }
   }
+  return {
+   ...state,
+   objects: filtered,
+   connectors: []
+  };
  }
+
+ const filtered = {};
+ let changed = false;
+ for (const [id, obj] of Object.entries(state.objects || {})) {
+  const isPrivatePartition = obj.visibilityPartition === 'private' || obj.visibility === 'private';
+  if (audienceView && isPrivatePartition) {
+   changed = true;
+   continue;
+  }
+  if (isPrivatePartition && (obj.ownerPrincipalId ? !viewerId || obj.ownerPrincipalId !== viewerId : actor?.role !== 'admin')) {
+   changed = true;
+   continue;
+  }
+  const projObj = projectSourceObjectMeta(obj, viewerId, {showVotes, anonymous});
+  if (projObj !== obj) changed = true;
+  filtered[id] = projObj;
+ }
+ if (!changed) return state;
  return {
   ...state,
-  objects: filtered,
-  connectors: []
+  objects: filtered
  };
 }
 
 /** Utvärdera en namngiven vy (eller ad-hoc filter) mot ett Source-dokument med valfri aktörsprojektion. */
-export function evaluateSourceView(state, viewIdOrFilter = 'v_all', {actor = null, limit = null} = {}) {
- const projected = actor ? projectSourceState(state, actor) : state;
- const views = Array.isArray(projected.views) ? projected.views : defaultViews();
- const view =
-  typeof viewIdOrFilter === 'string'
-   ? views.find(v => v.id === viewIdOrFilter) || makeSourceView({id: viewIdOrFilter, name: 'Alla objekt'})
-   : makeSourceView(viewIdOrFilter || {});
- const f = view.filter || {};
- const q = String(f.search || '').toLowerCase();
-
- let items = Object.values(projected.objects || {}).filter(obj => {
-  if (f.status?.length && !f.status.includes(obj.status)) return false;
-  if (f.visibility?.length && !f.visibility.includes(obj.visibility)) return false;
-  if (f.category && obj.category !== f.category) return false;
-  if (f.kind?.length && !f.kind.includes(obj.kind)) return false;
-  if (f.tags?.length && !f.tags.every(t => (obj.tags || []).includes(t))) return false;
-  if (f.starred && !obj.starred) return false;
-  if (q) {
-   const hay = `${obj.title} ${obj.summary} ${obj.body} ${obj.category} ${(obj.tags || []).join(' ')}`.toLowerCase();
-   if (!hay.includes(q)) return false;
-  }
-  return true;
- });
-
- if (view.sort === 'oldest') items.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
- else if (view.sort === 'title') items.sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'sv'));
- else items.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-
- const total = items.length;
- const cap = Math.max(1, Math.min(200, Number(limit) || view.limit || 40));
- items = items.slice(0, cap);
- return {view, items, total};
+export function evaluateSourceView(
+ state,
+ viewIdOrFilter = 'v_all',
+ {actor = null, limit = null, audienceView = false, showVotes = undefined, anonymous = undefined} = {}
+) {
+ const projected = actor ? projectSourceState(state, actor, {audienceView, showVotes, anonymous}) : state;
+ return filterAndSortSourceObjects(projected, viewIdOrFilter, limit);
 }
 
 function canMutateSource(actor) {
@@ -426,7 +361,9 @@ export const SOURCE_OPS = {
  'source.upsert'(state, op, actor, at) {
   if (!canMutateSource(actor)) return fail('Behörighet saknas.');
   const raw = op.object ? {...op.object, ...(op.id && !op.object.id ? {id: op.id} : {})} : op;
-  const nextObj = upsertOneObject(state, raw, actor, at);
+  const res = upsertOneObject(state, raw, actor, at);
+  if (!res.ok) return res;
+  const nextObj = res.obj;
   return {
    ok: true,
    state: {...state, objects: {...state.objects, [nextObj.id]: nextObj}},
@@ -442,7 +379,9 @@ export const SOURCE_OPS = {
   const ids = [];
   let cursorState = state;
   for (const raw of list) {
-   const nextObj = upsertOneObject(cursorState, raw, actor, at);
+   const res = upsertOneObject(cursorState, raw, actor, at);
+   if (!res.ok) return res;
+   const nextObj = res.obj;
    objects[nextObj.id] = nextObj;
    cursorState = {...cursorState, objects};
    ids.push(nextObj.id);
@@ -457,9 +396,18 @@ export const SOURCE_OPS = {
  'source.update'(state, op, actor, at) {
   if (!canMutateSource(actor)) return fail('Behörighet saknas.');
   const id = op.id;
-  const existing = state.objects?.[id];
-  if (!existing) return fail('Objektet finns inte.');
+  if (!isId(id) || !Object.hasOwn(state.objects || {}, id)) return fail('Objektet finns inte.');
+  const existing = state.objects[id];
+  if (!canMutateSourceObject(existing, actor)) return fail('Objektet finns inte.');
   const p = op.patch && typeof op.patch === 'object' ? op.patch : op;
+  const isPrivRole = actor?.role === 'admin' || actor?.role === 'editor';
+  if (p.visibility === 'public-approved' && !isPrivRole) return fail('Endast administratör eller redigerare får publicera publikt.');
+  if ((p.visibilityPartition !== undefined || p.ownerPrincipalId !== undefined) && actor?.role !== 'admin') {
+   return fail('Endast administratör får ändra säkerhetspartition eller ägare.');
+  }
+  if (isPrivateSourceObject(existing) && p.visibility === 'public-approved') {
+   return fail('Privata objekt kan inte publiceras publikt direkt.');
+  }
   const statusChanged = p.status !== undefined && p.status !== existing.status;
   const visChanged = p.visibility !== undefined && p.visibility !== existing.visibility;
   const updated = makeSourceObject(
@@ -475,7 +423,12 @@ export const SOURCE_OPS = {
     ...(p.parentId !== undefined ? {parentId: p.parentId} : {}),
     ...(p.status !== undefined ? {status: p.status} : {}),
     ...(p.visibility !== undefined ? {visibility: p.visibility} : {}),
+    ...(p.visibilityPartition !== undefined ? {visibilityPartition: p.visibilityPartition} : {}),
+    ...(p.ownerPrincipalId !== undefined ? {ownerPrincipalId: p.ownerPrincipalId} : {}),
+    ...(p.occurredAt !== undefined ? {occurredAt: p.occurredAt} : {}),
+    ...(p.boundConceptId !== undefined ? {boundConceptId: p.boundConceptId} : {}),
     ...(p.starred !== undefined ? {starred: Boolean(p.starred)} : {}),
+    ...(p.meta !== undefined ? {meta: p.meta} : {}),
     manualCurated: existing.manualCurated || statusChanged || visChanged,
     updatedAt: at
    },
@@ -496,10 +449,15 @@ export const SOURCE_OPS = {
   const objects = {...(state.objects || {})};
   const nextStatus = SOURCE_STATUSES.includes(op.status) ? op.status : 'approved';
   const nextVis = SOURCE_VISIBILITIES.includes(op.visibility) ? op.visibility : null;
+  if (nextVis === 'public-approved' && actor?.role !== 'admin' && actor?.role !== 'editor') {
+   return fail('Endast administratör eller redigerare får publicera publikt.');
+  }
   let changed = 0;
   for (const id of ids) {
+   if (!isId(id) || !Object.hasOwn(objects, id)) continue;
    const cur = objects[id];
-   if (!cur) continue;
+   if (!canMutateSourceObject(cur, actor)) continue;
+   if (nextVis === 'public-approved' && isPrivateSourceObject(cur)) continue;
    objects[id] = {
     ...cur,
     status: nextStatus,
@@ -524,10 +482,10 @@ export const SOURCE_OPS = {
   const objects = {...(state.objects || {})};
   let removed = 0;
   for (const id of ids) {
-   if (objects[id]) {
-    delete objects[id];
-    removed += 1;
-   }
+   if (!isId(id) || !Object.hasOwn(objects, id)) continue;
+   if (!canMutateSourceObject(objects[id], actor)) continue;
+   delete objects[id];
+   removed += 1;
   }
   if (!removed) return fail('Objektet finns inte.');
   return {
@@ -540,6 +498,9 @@ export const SOURCE_OPS = {
  'rule.upsert'(state, op, actor) {
   if (!canMutateSource(actor)) return fail('Behörighet saknas.');
   const rule = makeSourceRule(op.rule || op, op.id || `rule_${(state.seq || 0) + 1}`);
+  if (rule.set?.visibility === 'public-approved' && actor?.role !== 'admin' && actor?.role !== 'editor') {
+   return fail('Endast administratör eller redigerare får skapa regler som publicerar publikt.');
+  }
   const prev = Array.isArray(state.rules) ? state.rules : [];
   const exists = prev.some(r => r.id === rule.id);
   const rules = exists ? prev.map(r => (r.id === rule.id ? rule : r)) : [...prev, rule];
@@ -562,18 +523,64 @@ export const SOURCE_OPS = {
   return {ok: true, state: {...state, rules}, touched: {rules: true}};
  },
 
- 'rule.runAll'(state, _op, actor) {
+ 'rule.runAll'(state, op, actor, at) {
   if (!canMutateSource(actor)) return fail('Behörighet saknas.');
   const rules = Array.isArray(state.rules) ? state.rules : [];
   const objects = {};
   for (const [id, obj] of Object.entries(state.objects || {})) {
-   objects[id] = applySourceRules(obj, rules);
+   objects[id] = canMutateSourceObject(obj, actor)
+    ? applySourceRules(obj, rules, {force: Boolean(op?.force), applySuggestions: Boolean(op?.applySuggestions), now: at})
+    : obj;
   }
-  return {
-   ok: true,
-   state: {...state, objects},
-   touched: {objects: Object.keys(objects)}
-  };
+  return {ok: true, state: {...state, objects}, touched: {objects: Object.keys(objects)}};
+ },
+
+ 'rule:accept'(state, op, actor, at) {
+  if (!canMutateSource(actor)) return fail('Behörighet saknas.');
+  const ruleId = String(op.ruleId || '').trim();
+  if (!ruleId) return fail('Ange ruleId.');
+  const targetId = op.objectId || op.id || null;
+  const objects = {...(state.objects || {})};
+  const changed = [];
+  for (const [id, obj] of Object.entries(objects)) {
+   if (targetId && id !== targetId) continue;
+   if (!canMutateSourceObject(obj, actor)) continue;
+   const accepted = acceptSourceRuleSuggestion(obj, ruleId, {force: Boolean(op.force), now: at});
+   if (accepted) {
+    objects[id] = accepted;
+    changed.push(id);
+   }
+  }
+  if (!changed.length) return fail('Inget regelförslag hittades att godkänna.');
+  return {ok: true, state: {...state, objects}, touched: {objects: changed}};
+ },
+
+ 'rule.accept'(state, op, actor, at) {
+  return SOURCE_OPS['rule:accept'](state, op, actor, at);
+ },
+
+ 'rule:revert'(state, op, actor) {
+  if (!canMutateSource(actor)) return fail('Behörighet saknas.');
+  const ruleId = String(op.ruleId || '').trim();
+  if (!ruleId) return fail('Ange ruleId.');
+  const targetId = op.objectId || op.id || null;
+  const objects = {...(state.objects || {})};
+  const changed = [];
+  for (const [id, obj] of Object.entries(objects)) {
+   if (targetId && id !== targetId) continue;
+   if (!canMutateSourceObject(obj, actor)) continue;
+   const res = revertSourceRuleOnObject(obj, ruleId);
+   if (res.changed) {
+    objects[id] = res.obj;
+    changed.push(id);
+   }
+  }
+  const rules = op.disableRule ? (state.rules || []).map(r => (r.id === ruleId ? {...r, enabled: false} : r)) : state.rules;
+  return {ok: true, state: {...state, objects, rules}, touched: {objects: changed}};
+ },
+
+ 'rule.revert'(state, op, actor) {
+  return SOURCE_OPS['rule:revert'](state, op, actor);
  },
 
  'view.upsert'(state, op, actor) {
@@ -628,6 +635,29 @@ export const SOURCE_OPS = {
   };
  }
 };
+
+function handleSourceMetaOp(state, op, actor, at) {
+ if (!canMutateSource(actor)) return fail('Behörighet saknas.');
+ const objId = op.id || op.objectId || op.targetId;
+ const obj = state.objects?.[objId];
+ if (!obj) return fail('Objektet finns inte.');
+ const actorId = String(actor?.principalId || actor?.id || '').trim();
+ const isPrivate = obj.visibilityPartition === 'private' || obj.visibility === 'private';
+ if (isPrivate && obj.ownerPrincipalId && obj.ownerPrincipalId !== actorId && actor?.role !== 'admin') {
+  return fail('Behörighet saknas för privat objekt.');
+ }
+ const res = applyMetaOpToEntity(obj, op, actor, at);
+ if (!res.changed) return {ok: true, state, touched: {}};
+ return {
+  ok: true,
+  state: {...state, objects: {...state.objects, [obj.id]: res.entity}},
+  touched: {objects: [obj.id]}
+ };
+}
+
+for (const metaOpType of ITEM_META_OP_TYPES) {
+ SOURCE_OPS[metaOpType] = handleSourceMetaOp;
+}
 
 export function applySourceOp(state, op, actor, at = Date.now()) {
  const fn = SOURCE_OPS[op?.type];

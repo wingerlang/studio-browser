@@ -120,6 +120,7 @@ export declare function analyzeSheetDeadCode(doc: Record<string, any>, sheetId: 
  * @param {Record<string, any>} [opts]
  */
 export declare function analyzeSheetXray(doc: Record<string, any>, sheetId: string, lens?: 'lineage' | 'provenance' | 'sensitivity' | 'deadcode' | string, opts?: Record<string, any>): {
+    sensitivity?: undefined;
     lens: string;
     provenance: {
         cells: {};
@@ -138,7 +139,6 @@ export declare function analyzeSheetXray(doc: Record<string, any>, sheetId: stri
             tooltip: string;
         }[];
     };
-    sensitivity?: undefined;
     deadcode?: undefined;
     lineage?: undefined;
 } | {
@@ -174,8 +174,8 @@ export declare function analyzeSheetXray(doc: Record<string, any>, sheetId: stri
     deadcode?: undefined;
     lineage?: undefined;
 } | {
-    provenance?: undefined;
     sensitivity?: undefined;
+    provenance?: undefined;
     lens: string;
     deadcode: {
         cells: {};
@@ -191,8 +191,8 @@ export declare function analyzeSheetXray(doc: Record<string, any>, sheetId: stri
     };
     lineage?: undefined;
 } | {
-    provenance?: undefined;
     sensitivity?: undefined;
+    provenance?: undefined;
     deadcode?: undefined;
     lens: string;
     lineage: {

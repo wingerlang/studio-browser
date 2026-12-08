@@ -234,6 +234,35 @@ function resolveStrategyResult(id, items, uniqueItems, numFormat, canCombineForm
 }
 
 /**
+ * Krymper ett markerat cellområde till den minsta rektangeln som omsluter alla icke-tomma celler.
+ * Returnerar `null` om inga eller färre än två icke-tomma celler finns, eller om inget tomt yttre område finns att skära bort.
+ * @param {any} sheet
+ * @param {{c1: number, r1: number, c2: number, r2: number}} bounds
+ * @returns {{c1: number, r1: number, c2: number, r2: number} | null}
+ */
+export function computePopulatedMergeBounds(sheet, bounds) {
+ if (!bounds) return null;
+ let minC = Infinity;
+ let maxC = -1;
+ let minR = Infinity;
+ let maxR = -1;
+ for (let r = bounds.r1; r <= bounds.r2; r++) {
+  for (let c = bounds.c1; c <= bounds.c2; c++) {
+   const raw = safeStr(sheet?.cells?.[cellKey(c, r)]?.raw);
+   if (raw === '') continue;
+   if (c < minC) minC = c;
+   if (c > maxC) maxC = c;
+   if (r < minR) minR = r;
+   if (r > maxR) maxR = r;
+  }
+ }
+ if (maxR < minR || maxC < minC) return null;
+ if (minC === maxC && minR === maxR) return null;
+ const hasOuterEmpty = minC > bounds.c1 || maxC < bounds.c2 || minR > bounds.r1 || maxR < bounds.r2;
+ return hasOuterEmpty ? {c1: minC, r1: minR, c2: maxC, r2: maxR} : null;
+}
+
+/**
  * Analyserar ett markerat område inför sammanslagning: avgör datatyp/kontext,
  * tar fram den smartaste rekommendationen och bygger valbara alternativ med förhandsvisning.
  * @param {any} sheet

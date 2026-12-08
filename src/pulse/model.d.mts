@@ -1,5 +1,10 @@
-export declare function createPulseState({ id, title, prompt, kind, options, createdAt }?: {
+import { buildPulseCheckinWidgetTokens, computePulseCheckinSummary, emitPulseAttendanceToStore } from './checkin.mjs';
+export { buildPulseCheckinWidgetTokens, computePulseCheckinSummary, emitPulseAttendanceToStore };
+export declare function createPulseState({ id, title, prompt, kind, options, checkin, eventId, boundConceptId, createdAt }?: {
+    boundConceptId?: string | undefined;
+    checkin?: boolean | undefined;
     createdAt?: number | undefined;
+    eventId?: string | undefined;
     id?: string | undefined;
     kind?: string | undefined;
     options?: never[] | undefined;
@@ -261,7 +266,7 @@ export declare function applyPulseOp(state: any, op: any, actor?: {
     name: string;
     role: string;
 }, at?: number): any;
-export declare function projectPulseState(state: any): any;
+export declare function projectPulseState(state: any, viewerId?: string, opts?: {}): any;
 export declare function patchForPulse(state: any, touched: any): {
     seq: any;
     full: any;

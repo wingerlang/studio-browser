@@ -1,7 +1,12 @@
 // Modaler och Master-panel-händelser för Concept | Deck (0 .innerHTML).
 
 import {attachRefPicker} from '../../suite/refPicker.mjs';
+import {DECK_CHART_PRESETS, formatChartItemsText, parseChartItemsText} from '../animatedCharts.mjs';
+import {buildInteractivePptxOps} from '../pptxImportPlanner.mjs';
 import {deckToHtml, deckToMarkdown} from '../report.mjs';
+import {wireMasterDrawerEvents} from './eventsMasterDrawer.mjs';
+import {pushDeckSnapshotUndo} from './slideActionsController.mjs';
+import {renderSmartSlideGridHtml} from './renderSmartSlideModal.mjs';
 
 function wireEditModal(el, slide) {
  let selectedColor = slide.accent;
@@ -28,6 +33,18 @@ function wireEditModal(el, slide) {
   btn.addEventListener('click', () => {
    const idx = Number(btn.dataset.modalKpiDel);
    el.op({type: 'slide.update', slideId: slide.id, patch: {kpis: (Array.isArray(slide.kpis) ? slide.kpis : []).filter((_, i) => i !== idx)}});
+  })
+ );
+ el.shell.querySelectorAll('[data-chart-preset]').forEach(btn =>
+  btn.addEventListener('click', () => {
+   const preset = DECK_CHART_PRESETS[btn.dataset.chartPreset];
+   if (!preset) return;
+   const typeEl = el.shell.querySelector('[data-ed="chartType"]');
+   const unitEl = el.shell.querySelector('[data-ed="chartUnit"]');
+   const itemsEl = el.shell.querySelector('[data-ed="chartItems"]');
+   if (typeEl) typeEl.value = preset.type;
+   if (unitEl) unitEl.value = preset.unit || '';
+   if (itemsEl) itemsEl.value = formatChartItemsText(preset.items);
   })
  );
  el.shell.querySelector('[data-ed-save]')?.addEventListener('click', () => {
@@ -100,6 +117,16 @@ function wireEditModal(el, slide) {
    for (const k of [...el.sourceViewCache.keys()]) {
     if (k.startsWith(`${patch.sourceBinding.sourceId}:`)) el.sourceViewCache.delete(k);
    }
+  }
+  const chartItemsRaw = val('chartItems');
+  if (chartItemsRaw !== undefined || val('chartType') !== undefined) {
+   const parsedItems = parseChartItemsText(chartItemsRaw || '');
+   patch.chart = {
+    ...(slide.chart || {}),
+    type: val('chartType') || slide.chart?.type || 'bar',
+    unit: (val('chartUnit') ?? slide.chart?.unit ?? '').trim(),
+    items: parsedItems.length ? parsedItems : slide.chart?.items || DECK_CHART_PRESETS.growth.items
+   };
   }
   el.modalKind = null;
   el.op({type: 'slide.update', slideId: slide.id, patch});
@@ -201,86 +228,7 @@ function wireFacilitateAndMasterModal(el, slide) {
   });
  }
 
- if (el.modalKind === 'master') {
-  const val = k => el.shell.querySelector(`[data-m="${k}"]`)?.value ?? '';
-  const updateTarget = (target, patch) =>
-   target === 'slideNumber' ? el.op({type: 'deck.master', slideNumber: patch}) : el.op({type: 'deck.master', zones: {[target]: patch}});
-  const getTargetCfg = target => (target === 'slideNumber' ? el.master.slideNumber : el.master.zones[target] || {});
-  el.shell.querySelectorAll('[data-m-tab]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    el.masterTab = btn.dataset.mTab;
-    el.render();
-   })
-  );
-  el.shell
-   .querySelectorAll('[data-m-sn-mode]')
-   .forEach(btn => btn.addEventListener('click', () => void el.op({type: 'deck.master', slideNumber: {mode: btn.dataset.mSnMode}})));
-  el.shell.querySelectorAll('[data-m-sn-pos]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    const curMode = el.master.slideNumber.mode;
-    void el.op({type: 'deck.master', slideNumber: {position: btn.dataset.mSnPos, ...(curMode === 'off' ? {mode: 'number'} : {})}});
-   })
-  );
-  el.shell.querySelectorAll('[data-m-align]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    const [target, align] = btn.dataset.mAlign.split(':');
-    void updateTarget(target, {align});
-   })
-  );
-  el.shell.querySelectorAll('[data-m-orient]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    const [target, orientation] = btn.dataset.mOrient.split(':');
-    void updateTarget(target, {orientation, rotation: 0});
-   })
-  );
-  el.shell.querySelectorAll('[data-m-rot-delta]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    const [target, d] = btn.dataset.mRotDelta.split(':');
-    let next = (Number(getTargetCfg(target).rotation) || 0) + Number(d);
-    if (next > 180) next -= 360;
-    if (next < -180) next += 360;
-    void updateTarget(target, {rotation: next});
-   })
-  );
-  el.shell.querySelectorAll('[data-m-rot-set]').forEach(btn =>
-   btn.addEventListener('click', () => {
-    const [target, angle] = btn.dataset.mRotSet.split(':');
-    void updateTarget(target, {rotation: Number(angle), orientation: 'horizontal'});
-   })
-  );
-  el.shell.querySelectorAll('[data-m-nudge]').forEach(btn =>
-   btn.addEventListener('click', e => {
-    const [target, dxRaw, dyRaw] = btn.dataset.mNudge.split(':');
-    const mult = e.shiftKey ? 3 : 1;
-    const cur = getTargetCfg(target);
-    void updateTarget(target, {offsetX: (Number(cur.offsetX) || 0) + Number(dxRaw) * mult, offsetY: (Number(cur.offsetY) || 0) + Number(dyRaw) * mult});
-   })
-  );
-  el.shell
-   .querySelectorAll('[data-m-reset-pos]')
-   .forEach(btn =>
-    btn.addEventListener('click', () => void updateTarget(btn.dataset.mResetPos, {offsetX: 0, offsetY: 0, rotation: 0, orientation: 'horizontal'}))
-   );
-  el.shell
-   .querySelector('[data-m-footer-title]')
-   ?.addEventListener('change', e => void el.op({type: 'deck.master', showDeckTitleInFooter: Boolean(e.target.checked)}));
-  const liveTextInp = el.shell.querySelector('[data-m-live-text]');
-  if (liveTextInp) {
-   attachRefPicker(liveTextInp, el.buildDeckInlinePickerOptions(slide));
-   const zoneKey = liveTextInp.dataset.mLiveText;
-   liveTextInp.addEventListener('change', e => void el.op({type: 'deck.master', [zoneKey]: e.target.value}));
-   liveTextInp.addEventListener('blur', e => {
-    if (e.target.value !== el.master[zoneKey]) void el.op({type: 'deck.master', [zoneKey]: e.target.value});
-   });
-  }
-  el.shell.querySelector('[data-m="font"]')?.addEventListener('change', e => void el.op({type: 'deck.master', font: e.target.value}));
-  el.shell
-   .querySelector('[data-m-reset-slide]')
-   ?.addEventListener('click', () => slide && void el.op({type: 'slide.update', slideId: slide.id, patch: {stageSize: null}}));
-  el.shell
-   .querySelector('[data-m-apply-size]')
-   ?.addEventListener('click', () => void el.op({type: 'deck.master', stageSize: {w: Number(val('stageW')) || 960, h: Number(val('stageH')) || 540}}));
- }
+ wireMasterDrawerEvents(el, slide);
 }
 
 export function wireDeckModalEvents(el, slide) {
@@ -291,6 +239,20 @@ export function wireDeckModalEvents(el, slide) {
   el.modalKind = null;
   el.render();
  });
+ const modalBg = el.shell.querySelector('.deck-modal-bg');
+ if (modalBg) {
+  let pointerDownOnBg = null;
+  modalBg.addEventListener('pointerdown', e => {
+   pointerDownOnBg = e.target === modalBg;
+  });
+  modalBg.addEventListener('click', e => {
+   if (e.target === modalBg && pointerDownOnBg !== false) {
+    el.modalKind = null;
+    el.render();
+   }
+   pointerDownOnBg = null;
+  });
+ }
 
  if (el.modalKind === 'edit' && slide) wireEditModal(el, slide);
  if (el.modalKind === 'context') {
@@ -330,19 +292,147 @@ export function wireDeckModalEvents(el, slide) {
  if (el.modalKind === 'upcoming' && slide) wireUpcomingModal(el, slide);
  if (el.modalKind === 'slash') {
   const searchEl = el.shell.querySelector('[data-slash-search]');
+  const gridEl = el.shell.querySelector('[data-smart-grid]');
+  const bindCards = () => {
+   el.shell
+    .querySelectorAll('[data-slash-add]')
+    .forEach(btn => btn.addEventListener('click', () => void el.addSmartSlidePreset(btn.dataset.slashAdd, slide?.id)));
+  };
+  const refreshGrid = () => {
+   if (!gridEl) {
+    el.render();
+    return;
+   }
+   el._setNodeHtml(gridEl, renderSmartSlideGridHtml(el.slashQuery, el.slashCategory || 'all'));
+   bindCards();
+  };
   searchEl?.focus();
   searchEl?.addEventListener('input', e => {
    el.slashQuery = e.target.value;
-   el.render();
-   const nextInp = el.shell.querySelector('[data-slash-search]');
-   if (nextInp) {
-    nextInp.focus();
-    nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+   refreshGrid();
+  });
+  searchEl?.addEventListener('keydown', e => {
+   if (e.key === 'Enter') {
+    const firstCard = el.shell.querySelector('[data-slash-add]');
+    if (firstCard?.dataset?.slashAdd) {
+     e.preventDefault();
+     void el.addSmartSlidePreset(firstCard.dataset.slashAdd, slide?.id);
+    }
    }
   });
-  el.shell
-   .querySelectorAll('[data-slash-add]')
-   .forEach(btn => btn.addEventListener('click', () => void el.addSmartSlidePreset(btn.dataset.slashAdd, slide?.id)));
+  el.shell.querySelectorAll('[data-smart-cat]').forEach(btn =>
+   btn.addEventListener('click', () => {
+    el.slashCategory = btn.dataset.smartCat || 'all';
+    el.shell.querySelectorAll('[data-smart-cat]').forEach(other => {
+     const on = (other.dataset.smartCat || 'all') === el.slashCategory;
+     other.classList.toggle('primary', on);
+     other.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    refreshGrid();
+   })
+  );
+  bindCards();
+ }
+ if (el.modalKind === 'pptx-import' && el.pptxDraft) {
+  const draft = el.pptxDraft;
+  el.shell.querySelectorAll('[data-pptx-mode]').forEach(btn =>
+   btn.addEventListener('click', () => {
+    draft.mode = btn.dataset.pptxMode;
+    el.render();
+   })
+  );
+  el.shell.querySelectorAll('[data-pptx-fidelity]').forEach(btn =>
+   btn.addEventListener('click', () => {
+    draft.fidelity = btn.dataset.pptxFidelity === 'deck-theme' ? 'deck-theme' : 'preserve';
+    el.render();
+   })
+  );
+  el.shell.querySelectorAll('[data-pptx-all]').forEach(btn =>
+   btn.addEventListener('click', () => {
+    const on = btn.dataset.pptxAll === '1';
+    for (const s of draft.slides) s.selected = on;
+    el.render();
+   })
+  );
+  el.shell.querySelectorAll('[data-pptx-slide-check]').forEach(chk =>
+   chk.addEventListener('change', () => {
+    const idx = Number(chk.dataset.pptxSlideCheck);
+    if (draft.slides[idx]) draft.slides[idx].selected = chk.checked;
+    el.render();
+   })
+  );
+  el.shell.querySelectorAll('[data-pptx-focus]').forEach(btn =>
+   btn.addEventListener('click', () => {
+    draft.focusIndex = Number(btn.dataset.pptxFocus) || 0;
+    el.render();
+   })
+  );
+  const focusSlide = draft.slides[draft.focusIndex || 0];
+  if (focusSlide) {
+   el.shell.querySelectorAll('[data-pptx-part]').forEach(chk =>
+    chk.addEventListener('change', () => {
+     const part = chk.dataset.pptxPart;
+     if (part === 'title') focusSlide.includeTitle = chk.checked;
+     else if (part === 'subtitle') focusSlide.includeSubtitle = chk.checked;
+     else if (part === 'notes') focusSlide.includeNotes = chk.checked;
+     else if (part === 'bg') focusSlide.includeBackground = chk.checked;
+     el.render();
+    })
+   );
+   el.shell.querySelectorAll('[data-pptx-block]').forEach(chk =>
+    chk.addEventListener('change', () => {
+     const blkIdx = Number(chk.dataset.pptxBlock);
+     if (focusSlide.selectedBlocks) focusSlide.selectedBlocks[blkIdx] = chk.checked;
+     el.render();
+    })
+   );
+   el.shell.querySelectorAll('[data-pptx-bullet]').forEach(chk =>
+    chk.addEventListener('change', () => {
+     const bIdx = Number(chk.dataset.pptxBullet);
+     focusSlide.selectedBullets[bIdx] = chk.checked;
+     el.render();
+    })
+   );
+   el.shell.querySelectorAll('[data-pptx-img]').forEach(chk =>
+    chk.addEventListener('change', () => {
+     const imgIdx = Number(chk.dataset.pptxImg);
+     focusSlide.selectedImages[imgIdx] = chk.checked;
+     el.render();
+    })
+   );
+  }
+  el.shell.querySelector('[data-pptx-commit]')?.addEventListener('click', async () => {
+   const beforeSnap = el.makeSnapshot();
+   const existingIds = (el.doc?.slides || []).map(s => s.id);
+   const {ops, warnings} = buildInteractivePptxOps(draft, {
+    afterId: slide?.id || null,
+    existingSlideIds: existingIds,
+    activeSlide: slide || null,
+    maxTotalSlides: 60
+   });
+   if (!ops.length) {
+    el.showToast(warnings[0] || 'Inget valt att importera.');
+    return;
+   }
+   el.modalKind = null;
+   el.pptxDraft = null;
+   let applied = 0;
+   for (const op of ops) {
+    const res = await el.op(op, {skipHistory: true});
+    if (res && res.ok === false) {
+     if (res.error) el.showToast(res.error);
+     break;
+    }
+    applied += 1;
+   }
+   if (applied > 0) {
+    pushDeckSnapshotUndo(el, 'PowerPoint-import', beforeSnap);
+    const warnTxt = warnings.length ? ` (${warnings[0]})` : '';
+    el.showToast(`Importerade från ${draft.fileName} ✓${warnTxt}`);
+   } else {
+    el.render();
+   }
+  });
  }
  if (el.modalKind === 'qa') {
   el.shell.querySelector('[data-qa-form]')?.addEventListener('submit', e => {

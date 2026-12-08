@@ -23,46 +23,13 @@ export declare function reportToMarkdown(report: any): string;
 export declare function reportToHtml(report: any): string;
 export declare function reportToCsv(report: any): string;
 /** Adaptive Card för Teams (inkommande webhook / Workflows). */
-export declare function reportToAdaptiveCard(report: any, { boardUrl }?: {}): {
+export declare function reportToAdaptiveCard(report: any, { boardUrl }?: {
+    boardUrl?: string | undefined;
+}): {
     type: string;
     attachments: {
         contentType: string;
-        content: {
-            $schema: string;
-            type: string;
-            version: string;
-            body: ({
-                type: string;
-                size: string;
-                weight: string;
-                text: any;
-                wrap: boolean;
-                isSubtle?: undefined;
-                spacing?: undefined;
-                facts?: undefined;
-            } | {
-                size?: undefined;
-                weight?: undefined;
-                type: string;
-                isSubtle: boolean;
-                spacing: string;
-                text: string;
-                wrap: boolean;
-                facts?: undefined;
-            } | {
-                size?: undefined;
-                weight?: undefined;
-                isSubtle?: undefined;
-                spacing?: undefined;
-                text?: undefined;
-                wrap?: undefined;
-                type: string;
-                facts: {
-                    title: string;
-                    value: string;
-                }[];
-            })[];
-        };
+        content: Record<string, unknown>;
     }[];
 };
 export declare const REPORT_FORMATS: {

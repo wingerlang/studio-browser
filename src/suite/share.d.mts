@@ -29,12 +29,20 @@ export declare function renderUnifiedQrCardHtml({ joinUrl, code, label, hostHint
 }): string;
 /**
  * Öppnar en enhetlig, alltid kvadratisk och temaanpassad QR-modal med länk, rumskod och helskärmsvisning.
+ * @param {HTMLElement | ShadowRoot | null} container
+ * @param {{ title?: string, joinUrl?: string, code?: string, extraHtml?: string, extraText?: string, themeSourceEl?: Node | Element | ShadowRoot | null, onPresent?: (info: { joinUrl: string, code: string, title: string }) => void, onCopied?: (kind: 'url' | 'code', value: string) => void }} [opts]
  */
-export declare function openShareQrModal(container: any, { title, joinUrl, code, extraHtml, onPresent, onCopied }?: {
-    code?: string | undefined;
-    extraHtml?: string | undefined;
-    joinUrl?: string | undefined;
-    onCopied?: undefined;
-    onPresent?: undefined;
-    title?: string | undefined;
+export declare function openShareQrModal(container: HTMLElement | ShadowRoot | null, { title, joinUrl, code, extraHtml, themeSourceEl, onPresent, onCopied }?: {
+    title?: string;
+    joinUrl?: string;
+    code?: string;
+    extraHtml?: string;
+    extraText?: string;
+    themeSourceEl?: Node | Element | ShadowRoot | null;
+    onPresent?: (info: {
+        joinUrl: string;
+        code: string;
+        title: string;
+    }) => void;
+    onCopied?: (kind: 'url' | 'code', value: string) => void;
 }): () => void;

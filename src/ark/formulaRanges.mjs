@@ -1,6 +1,6 @@
 // Cellnycklar, kolumnetiketter, felkoder och intervallparsning för Concept | Ark.
 
-export const ARK_ERRORS = Object.freeze(['#DIV/0!', '#CYCLE!', '#NAME?', '#VALUE!', '#REF!', '#N/A', '#AUTH!', '#ERR!']);
+export const ARK_ERRORS = Object.freeze(['#DIV/0!', '#CYCLE!', '#NAME?', '#VALUE!', '#REF!', '#N/A', '#AUTH!', '#ÅTKOMST!', '#ERR!']);
 
 export class ArkFormulaError extends Error {
  constructor(code) {

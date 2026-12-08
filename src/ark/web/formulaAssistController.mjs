@@ -15,9 +15,18 @@ import {matchSlashArgAutocomplete, matchSlashCommands} from '../slashCommands.mj
 import {analyzeSheetUnits} from '../units.mjs';
 import {renderAutocompletePopup, renderSmartEqPopup} from './autocompletePopup.mjs';
 
+function isCellOccupied(sheet, key) {
+ return String(sheet?.cells?.[key]?.raw ?? '').trim() !== '';
+}
+
 export function detectAutoSumRange(host, sheet, evalCells) {
  const {c1, c2, r1, r2} = host.selectionBounds();
- if (c1 !== c2 || r1 !== r2) return resolveSmartRangeForQuickCalc(sheet, evalCells, {c1, c2, r1, r2});
+ const withOccupancy = res => ({
+  ...res,
+  belowOccupied: Boolean(res?.belowKey && isCellOccupied(sheet, res.belowKey)),
+  rightOccupied: Boolean(res?.rightKey && isCellOccupied(sheet, res.rightKey))
+ });
+ if (c1 !== c2 || r1 !== r2) return withOccupancy(resolveSmartRangeForQuickCalc(sheet, evalCells, {c1, c2, r1, r2}));
  const hasNum = (c, r) => {
   const rec = evalCells?.[cellKey(c, r)];
   return Boolean(
@@ -30,7 +39,7 @@ export function detectAutoSumRange(host, sheet, evalCells) {
  let upStart = r1;
  while (upStart - 1 >= minRow && hasNum(c1, upStart - 1)) upStart--;
  if (upStart < r1) {
-  return {
+  return withOccupancy({
    c1,
    c2: c1,
    r1: upStart,
@@ -39,12 +48,12 @@ export function detectAutoSumRange(host, sheet, evalCells) {
    belowKey: cellKey(c1, r1),
    rightKey: cellKey(c1 + 1, upStart),
    numCount: r1 - upStart
-  };
+  });
  }
  let leftStart = c1;
  while (leftStart - 1 >= 0 && hasNum(leftStart - 1, r1)) leftStart--;
  if (leftStart < c1) {
-  return {
+  return withOccupancy({
    c1: leftStart,
    c2: c1 - 1,
    r1,
@@ -53,9 +62,48 @@ export function detectAutoSumRange(host, sheet, evalCells) {
    belowKey: cellKey(leftStart, r1 + 1),
    rightKey: cellKey(c1, r1),
    numCount: c1 - leftStart
-  };
+  });
  }
- return resolveSmartRangeForQuickCalc(sheet, evalCells, {c1, c2, r1, r2});
+ const activeKey = cellKey(c1, r1);
+ if (!isCellOccupied(sheet, activeKey)) {
+  const maxRow = Math.max(sheet.rowCount || 200, r1 + 20);
+  let downEnd = r1;
+  while (downEnd + 1 < maxRow && hasNum(c1, downEnd + 1)) downEnd++;
+  if (downEnd > r1) {
+   const startK = cellKey(c1, r1 + 1);
+   const endK = cellKey(c1, downEnd);
+   return withOccupancy({
+    c1,
+    c2: c1,
+    r1: r1 + 1,
+    r2: downEnd,
+    rangeRef: startK === endK ? startK : `${startK}:${endK}`,
+    hereKey: activeKey,
+    belowKey: cellKey(c1, downEnd + 1),
+    rightKey: cellKey(c1 + 1, r1 + 1),
+    numCount: downEnd - r1
+   });
+  }
+  const maxCol = Math.max(sheet.colCount || 26, c1 + 12);
+  let rightEnd = c1;
+  while (rightEnd + 1 < maxCol && hasNum(rightEnd + 1, r1)) rightEnd++;
+  if (rightEnd > c1) {
+   const startK = cellKey(c1 + 1, r1);
+   const endK = cellKey(rightEnd, r1);
+   return withOccupancy({
+    c1: c1 + 1,
+    c2: rightEnd,
+    r1,
+    r2: r1,
+    rangeRef: startK === endK ? startK : `${startK}:${endK}`,
+    hereKey: activeKey,
+    belowKey: cellKey(c1 + 1, r1 + 1),
+    rightKey: cellKey(rightEnd + 1, r1),
+    numCount: rightEnd - c1
+   });
+  }
+ }
+ return withOccupancy(resolveSmartRangeForQuickCalc(sheet, evalCells, {c1, c2, r1, r2}));
 }
 
 export function openQuickCalc(host, fnName = 'SUMMA') {
@@ -69,12 +117,21 @@ export function openQuickCalc(host, fnName = 'SUMMA') {
  host.render();
 }
 
-export function placeFormulaAtCell(host, targetKey, formula, {bold = false} = {}) {
+export function placeFormulaAtCell(host, targetKey, formula, {bold = false, shiftDirection = null} = {}) {
  const sheet = host.activeSheet();
  const parsed = parseCellKey(targetKey);
  if (!sheet || !parsed || !canEditArk(host.doc, host.me)) return;
  host.quickCalcPop = null;
  host.pendingPlacement = null;
+ const occupied = isCellOccupied(sheet, parsed.key);
+ let shiftedNote = '';
+ if (occupied && shiftDirection === 'row') {
+  host.sendOp({type: 'row:insert', sheetId: sheet.id, atRow: parsed.row});
+  shiftedNote = 'Infogade rad och placerade ';
+ } else if (occupied && shiftDirection === 'col') {
+  host.sendOp({type: 'col:insert', sheetId: sheet.id, atCol: parsed.col});
+  shiftedNote = 'Infogade kolumn och placerade ';
+ }
  host.sendOp({
   type: 'cell:set',
   sheetId: sheet.id,
@@ -83,7 +140,7 @@ export function placeFormulaAtCell(host, targetKey, formula, {bold = false} = {}
   ...(bold ? {bold: true} : {})
  });
  host.setSelection(parsed.col, parsed.row, false);
- host.showToast(`Placerade ${formula} i ${parsed.key}`);
+ host.showToast(shiftedNote ? `${shiftedNote}${formula} i ${parsed.key}` : `Placerade ${formula} i ${parsed.key}`);
  host.shell?.focus({preventScroll: true});
 }
 
@@ -137,6 +194,8 @@ export function insertOrUpdateFormulaRef(host, col, row, isDragExtend = false) {
   host.editingDraft = inp.value;
   const fxInp = host.shell?.querySelector('.a-fx-input');
   if (fxInp && host.root.activeElement !== fxInp) fxInp.value = inp.value;
+ } else if (inp.classList.contains('a-fx-input')) {
+  host.syncFxDirtyFromInput?.(inp.value);
  }
  updateFormulaAssist(host, inp, inp.classList.contains('a-cell-editor') ? 'cell' : 'fx');
  return true;
@@ -222,6 +281,8 @@ export function stepFormulaArrowPick(host, inputEl, target, dx, dy, shiftKey = f
   host.editingDraft = inputEl.value;
   const fxInp = host.shell?.querySelector('.a-fx-input');
   if (fxInp && host.root.activeElement !== fxInp) fxInp.value = inputEl.value;
+ } else if (target === 'fx') {
+  host.syncFxDirtyFromInput?.(inputEl.value);
  }
  updateFormulaAssist(host, inputEl, target);
  ensureCellVisibleInGrid(host, cellKey(host._arrowPick.focusCol, host._arrowPick.focusRow));
@@ -261,7 +322,7 @@ export function updateFormulaAssist(host, inputEl, target = 'fx') {
   if (previewEl) {
    previewEl.hidden = !slashArg.previewSummary;
    previewEl.classList.remove('is-err');
-   previewEl.textContent = slashArg.previewSummary ? `⚡ ${slashArg.previewSummary}` : '';
+   previewEl.textContent = slashArg.previewSummary ? `${slashArg.previewSummary}` : '';
   }
   applyFormulaRefHighlights(host, '');
   const sameQuery = host.acState?.mode === 'slash-arg' && host.acState?.rawVal === val;
@@ -306,7 +367,7 @@ export function updateFormulaAssist(host, inputEl, target = 'fx') {
   if (previewEl) {
    previewEl.hidden = !parsedProb;
    previewEl.classList.remove('is-err');
-   previewEl.textContent = parsedProb ? `📊 ${describeProbSpec(parsedProb)}` : '';
+   previewEl.textContent = parsedProb ? `${describeProbSpec(parsedProb)}` : '';
   }
   applyFormulaRefHighlights(host, '');
   const sameProb = host.acState?.mode === 'prob' && host.acState?.rawVal === val;
@@ -363,7 +424,7 @@ export function updateFormulaAssist(host, inputEl, target = 'fx') {
   } else if (probSpec) {
    previewEl.hidden = false;
    previewEl.classList.remove('is-err');
-   previewEl.textContent = `📊 ${describeProbSpec(probSpec)}`;
+   previewEl.textContent = `${describeProbSpec(probSpec)}`;
   } else {
    previewEl.hidden = true;
    previewEl.textContent = '';

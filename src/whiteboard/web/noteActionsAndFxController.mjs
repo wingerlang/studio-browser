@@ -79,7 +79,7 @@ export function runBoardNoteAction(el, act, id, btn) {
    return openComments(el, id);
   case 'react':
   case 'color':
-   return el.popover(act, id, btn);
+   return el.openNotePopover(act, id, btn);
   case 'react-pick':
    el.closePopover();
    triggerBoardFx(el, 'burst', {id, emoji: btn.dataset.v, count: 6});
@@ -118,20 +118,24 @@ export function triggerBoardFx(el, kind, data = null, {persist = true} = {}) {
  if (persist && el.rt?.op) void el.op({type: 'fx.trigger', id: fxId, kind, data}, {skipHistory: true});
 }
 
+/**
+ * @param {import('./element.mjs').EmergensWhiteboard} el
+ * @param {{ x?: number, y?: number, w?: number | null, h?: number | null, kind?: string, shape?: string, text?: string, title?: string, headers?: string[], rows?: string[][], checklist?: Array<{ id?: string, text?: string, done?: boolean }>, color?: string | null, pinned?: boolean, screenPin?: unknown, sectionId?: string | null, edit?: boolean }} [opts]
+ */
 export async function createBoardNote(
  el,
  {
-  x,
-  y,
+  x = undefined,
+  y = undefined,
   w: customW = null,
   h: customH = null,
   kind = 'note',
   shape = 'rect',
   text = '',
   title = '',
-  headers,
-  rows,
-  checklist,
+  headers = undefined,
+  rows = undefined,
+  checklist = undefined,
   color = null,
   pinned = false,
   screenPin = null,
@@ -220,6 +224,7 @@ export async function createBoardNote(
      : inheritSecColor
        ? targetSec.color
        : el.myColor());
+ /** @type {Record<string, unknown>} */
  const opPayload = {
   type: 'note.create',
   id,
@@ -249,12 +254,12 @@ export async function createBoardNote(
  } else if (r?.ok && kind === 'checklist') {
   el.render();
   el.select(id);
-  const firstId = opPayload.items[0]?.id;
-  if (firstId) el.root.querySelector(`[data-bchk-text="${id}"][data-item-id="${firstId}"]`)?.focus({preventScroll: true});
+  const firstId = chkItems?.[0]?.id;
+  if (firstId) /** @type {HTMLElement | null} */ (el.root.querySelector(`[data-bchk-text="${id}"][data-item-id="${firstId}"]`))?.focus({preventScroll: true});
  } else if (r?.ok && kind === 'table') {
   el.render();
   el.select(id);
-  el.root.querySelector(`[data-btbl-cell="${id}"][data-row="0"][data-col="0"]`)?.focus({preventScroll: true});
+  /** @type {HTMLElement | null} */ (el.root.querySelector(`[data-btbl-cell="${id}"][data-row="0"][data-col="0"]`))?.focus({preventScroll: true});
  } else if (r?.ok) {
   el.render();
   el.select(id);

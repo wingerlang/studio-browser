@@ -386,3 +386,55 @@ export function embedLensCardAsRefNode(graph, {targetFacetId, cardNodeId, title 
   {actorId, now}
  );
 }
+
+export const CALENDAR_DENSITY_MODES = Object.freeze(['airy', 'compact']);
+export const CALENDAR_DENSITY_STORAGE_KEY = 'c3.concept.calendarDensity';
+
+/**
+ * Normaliserar kalenderns densitetsläge (`'airy'` eller `'compact'`, default `'airy'`).
+ * @param {unknown} raw
+ * @returns {'airy' | 'compact'}
+ */
+export function normalizeCalendarDensity(raw) {
+ return raw === 'compact' ? 'compact' : 'airy';
+}
+
+/**
+ * Returnerar layout- och täthetstokens för Kalender & Möteslins på widescreen-skärmar (T-1936).
+ * @param {unknown} density
+ * @returns {{
+ *  mode: 'airy' | 'compact',
+ *  maxWidthPx: number,
+ *  cellMinHeightPx: number,
+ *  weekDayMinHeightPx: number,
+ *  gridGapClass: string,
+ *  cardPaddingClass: string,
+ *  maxVisibleEventsPerDay: number,
+ *  showDescriptions: boolean
+ * }}
+ */
+export function computeCalendarDensityTokens(density = 'airy') {
+ const mode = normalizeCalendarDensity(density);
+ if (mode === 'compact') {
+  return {
+   mode: 'compact',
+   maxWidthPx: 1680,
+   cellMinHeightPx: 88,
+   weekDayMinHeightPx: 112,
+   gridGapClass: 'gap-2',
+   cardPaddingClass: 'px-2.5 py-2',
+   maxVisibleEventsPerDay: 5,
+   showDescriptions: false
+  };
+ }
+ return {
+  mode: 'airy',
+  maxWidthPx: 1680,
+  cellMinHeightPx: 122,
+  weekDayMinHeightPx: 160,
+  gridGapClass: 'gap-3',
+  cardPaddingClass: 'px-3.5 py-3',
+  maxVisibleEventsPerDay: 4,
+  showDescriptions: true
+ };
+}

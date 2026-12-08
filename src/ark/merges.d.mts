@@ -36,3 +36,54 @@ export declare function resolveCellMergeRangeFromOp(op: any, sheetName?: string)
     c2: number;
     r2: number;
 } | null;
+/**
+ * Hittar giltiga intilliggande grannceller för Smart Merge när exakt en cell är markerad (T-1931).
+ * @param {Record<string, any> | null | undefined} sheet
+ * @param {{c1: number, c2: number, r1: number, r2: number} | null | undefined} bounds
+ */
+export declare function computeMergeableNeighbors(sheet: Record<string, any> | null | undefined, bounds: {
+    c1: number;
+    c2: number;
+    r1: number;
+    r2: number;
+} | null | undefined): {
+    dir: string;
+    col: number;
+    row: number;
+    key: string;
+    c1: number;
+    c2: number;
+    r1: number;
+    r2: number;
+}[];
+/**
+ * Beräknar kontextuella urvalsförmågor så verktygsfält & sidfot döljer/inaktiverar omöjliga val (T-1931).
+ * @param {Record<string, any> | null | undefined} sheet
+ * @param {{c1: number, c2: number, r1: number, r2: number} | null | undefined} bounds
+ * @param {number} [extraCount]
+ * @param {boolean} [canEdit]
+ */
+export declare function computeArkSelectionCapabilities(sheet: Record<string, any> | null | undefined, bounds: {
+    c1: number;
+    c2: number;
+    r1: number;
+    r2: number;
+} | null | undefined, extraCount?: number, canEdit?: boolean): {
+    hasExistingMerge: boolean;
+    canMerge: boolean;
+    canUnmerge: boolean;
+    needsNeighborPicker: boolean;
+    neighbors: {
+        dir: string;
+        col: number;
+        row: number;
+        key: string;
+        c1: number;
+        c2: number;
+        r1: number;
+        r2: number;
+    }[];
+    canNameRange: boolean;
+    canSort: boolean;
+    canPatternFill: boolean;
+};

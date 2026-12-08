@@ -4,6 +4,7 @@ import {convertBracketTokensToReadable} from '../../suite/conceptChips.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {colIndexToLabel} from '../formula.mjs';
 import {analyzeMergeSelection} from '../mergeStrategies.mjs';
+import {parseMultiverseSpec} from '../multiverse.mjs';
 import {findTableAtCell, parseTableBounds} from '../tables.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -36,6 +37,7 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
  const evalRec = evalCells[key];
  const isFormula = Boolean(sheet?.cells?.[key]?.raw?.startsWith('='));
  const canSim = !isFormula && typeof evalRec?.numeric === 'number';
+ const mvSpec = !isMultiCell && !isFormula ? parseMultiverseSpec(sheet?.cells?.[key]?.raw) : null;
  const selHasMerge = host.selectionHasMerge(sheet);
  const cellHistCount = Array.isArray(sheet?.cellHistory?.[key]) ? sheet.cellHistory[key].length : 0;
 
@@ -53,10 +55,10 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
        }
       ]
     : []),
-   ...(!isMultiCell
+   ...(!isMultiCell && cellHistCount > 0
     ? [
        {
-        label: cellHistCount > 0 ? `🕒 Cellhistorik (${cellHistCount})…` : '🕒 Cellhistorik…',
+        label: `Cellhistorik (${cellHistCount})…`,
         onSelect: () => host.openCellHistoryModal(key)
        }
       ]
@@ -64,7 +66,7 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    ...(isMultiCell
     ? [
        {
-        label: '✨ Strukturera markering',
+        label: 'Strukturera markering',
         hint: '/strukturera',
         onSelect: () => host.runSemanticOrganize()
        }
@@ -142,13 +144,13 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
        }
       ]),
    {
-    label: '📈 Skapa diagram av urval',
+    label: 'Skapa diagram av urval',
     onSelect: () => host.createChartFromSelection()
    },
    ...(host.selectedKeys().some(k => String(sheet?.cells?.[k]?.raw || '').startsWith('='))
     ? [
        {
-        label: '❄ Frys till värden (ta bort =formler)',
+        label: 'Frys till värden (ta bort =formler)',
         onSelect: () => host.freezeSelectionToValues()
        }
       ]
@@ -169,7 +171,12 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    ...(!isMultiCell && isFormula
     ? [
        {
-        label: '🎯 Målsök… (räkna baklänges)',
+        label: sheet?.lockedTargets?.[key] ? 'Hantera låst mål…' : 'Lås svaret & böj verkligheten…',
+        hint: 'Alt+L',
+        onSelect: () => host.openCellLockPopover?.(key)
+       },
+       {
+        label: 'Målsök… (räkna baklänges)',
         onSelect: () => host.startGoalSeek(key)
        }
       ]
@@ -177,13 +184,33 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    ...(!isMultiCell && canSim
     ? [
        {
-        label: '🎚 Vad händer om… (Live-reglage)',
+        label: 'Vad händer om… (Live-reglage)',
         onSelect: () => host.startWhatIfSlider(key)
        }
       ]
     : []),
+   ...(!isMultiCell && !isFormula
+    ? [
+       {
+        label: 'Gruppgissning… (Monte Carlo)',
+        onSelect: () => host.openGroupEstimatePopover(key)
+       }
+      ]
+    : []),
+   ...(mvSpec
+    ? [
+       {
+        label: `Välj Värld A (${mvSpec.a.raw})`,
+        onSelect: () => host.collapseMultiverseCell(key, 'a')
+       },
+       {
+        label: `Välj Värld B (${mvSpec.b.raw})`,
+        onSelect: () => host.collapseMultiverseCell(key, 'b')
+       }
+      ]
+    : []),
    {
-    label: sheet?.cells?.[key]?.kpi ? 'Ta bort KPI-markering' : 'Markera som KPI ★',
+    label: sheet?.cells?.[key]?.kpi ? 'Ta bort KPI-markering' : 'Markera som KPI',
     onSelect: () => host.toggleKpiActiveCell()
    },
    {
@@ -243,7 +270,7 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    },
    {divider: true},
    {
-    label: '⚡ Länka markering till Notes (live)',
+    label: 'Länka markering till Notes (live)',
     hint: 'live',
     onSelect: () => host.sendSelectionTo('notes', 'live')
    },
@@ -258,11 +285,11 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    ...(sheet?.cells?.[key]?.liveRef
     ? [
        {
-        label: '⚡ Öppna live-källa',
+        label: 'Öppna live-källa',
         onSelect: () => host.openLiveSourceForCell(key)
        },
        {
-        label: '🔓 Koppla loss live-länk (gör statisk)',
+        label: 'Koppla loss live-länk (gör statisk)',
         onSelect: () => host.unlinkLiveCell(key)
        },
        {divider: true}
@@ -280,7 +307,7 @@ export function openCellContextMenu(host, sheet, evalCells, col, row, key, e) {
    },
    ...pasteMenuItems,
    {
-    label: '📋 Urklippshistorik…',
+    label: 'Urklippshistorik…',
     hint: 'Ctrl+Alt+V',
     onSelect: () => host.openClipboardHistory()
    },

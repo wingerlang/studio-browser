@@ -1,6 +1,17 @@
 // Datamodell för Live-puls (Mentimeter-läge): ordmoln, omröstning, skala och mobil + storskärm.
 
+import {getFacilitateVisibility} from '../core/facilitate.mjs';
+import {ITEM_META_OP_TYPES, applyMetaOpToEntity, projectItemMeta, pruneItemMeta} from '../core/itemMeta.mjs';
 import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
+import {
+ PULSE_CHECKIN_OPS,
+ buildPulseCheckinWidgetTokens,
+ computePulseCheckinSummary,
+ emitPulseAttendanceToStore,
+ projectPulseCheckinFields
+} from './checkin.mjs';
+
+export {buildPulseCheckinWidgetTokens, computePulseCheckinSummary, emitPulseAttendanceToStore};
 
 const clampText = (s, max = 140) =>
  String(s ?? '')
@@ -16,12 +27,16 @@ export function createPulseState({
  prompt = 'Vad är viktigast just nu?',
  kind = 'wordcloud',
  options = [],
+ checkin = false,
+ eventId = '',
+ boundConceptId = '',
  createdAt = Date.now()
 } = {}) {
+ const validKind = ['wordcloud', 'choice', 'scale', 'checkin'].includes(kind) ? kind : 'wordcloud';
  const q1 = {
   id: 'q_1',
-  kind: ['wordcloud', 'choice', 'scale'].includes(kind) ? kind : 'wordcloud',
-  prompt: clampText(prompt, 140) || 'Vad är viktigast just nu?',
+  kind: validKind,
+  prompt: clampText(prompt, 140) || (validKind === 'checkin' ? 'Checka in och betygsätt' : 'Vad är viktigast just nu?'),
   options: Array.isArray(options)
    ? options
       .slice(0, 12)
@@ -31,7 +46,7 @@ export function createPulseState({
   min: 1,
   max: 5
  };
- return {
+ const state = {
   kind: 'pulse',
   id,
   title: clampText(title, 120) || 'Live-puls',
@@ -47,6 +62,20 @@ export function createPulseState({
   questions: {q_1: q1},
   responses: []
  };
+ if (validKind === 'checkin' || checkin || eventId || boundConceptId) {
+  state.checkinConfig = {
+   enabled: true,
+   title: state.title,
+   eventId: clampText(eventId, 120),
+   boundConceptId: clampText(boundConceptId, 80),
+   visibilityPartition: 'office',
+   min: 1,
+   max: 5
+  };
+  state.checkins = {};
+  state.ratings = {};
+ }
+ return state;
 }
 
 function isEchoResponse(r) {
@@ -75,7 +104,7 @@ export const PULSE_OPS = {
  'question.add'(state, op, actor) {
   if (actor.role !== 'admin') return fail('Bara facilitatorn kan lägga till frågor.');
   const id = isId(op.id) && !state.questions[op.id] ? op.id : `q_${Object.keys(state.questions).length + 1}`;
-  const kind = ['wordcloud', 'choice', 'scale'].includes(op.kind) ? op.kind : 'wordcloud';
+  const kind = ['wordcloud', 'choice', 'scale', 'checkin'].includes(op.kind) ? op.kind : 'wordcloud';
   const prompt = clampText(op.prompt, 140) || 'Ny fråga';
   const options = Array.isArray(op.options)
    ? op.options
@@ -379,6 +408,100 @@ export const PULSE_OPS = {
 };
 
 PULSE_OPS['word.vote'] = PULSE_OPS['word.echo'];
+Object.assign(PULSE_OPS, PULSE_CHECKIN_OPS);
+
+function applyPulseMetaResult(entity, op, actor, at) {
+ const res = applyMetaOpToEntity(entity, op, actor, at);
+ return res;
+}
+
+function handlePulseMetaOp(state, op, actor, at) {
+ if (state.closedAt && actor?.role !== 'admin') return fail('Pulsen är avslutad.');
+ if (actor?.role === 'viewer') return fail('Läsbehörighet kan inte ändra metadata.');
+ const rawTid = String(op.targetId ?? '');
+ const isAdmin = actor?.role === 'admin';
+ const actorId = String(actor?.id ?? '');
+
+ if (op.word !== undefined || op.wordKey !== undefined || rawTid.startsWith('word:')) {
+  const rawWord = op.word ?? op.wordKey ?? rawTid.slice(5);
+  const key = clampText(rawWord, 48).toLowerCase();
+  if (!key) return fail('Saknar ord för metadata.');
+  if (op.type === 'meta:setIcon' && !isAdmin) return fail('Bara facilitatorn kan ändra ikon på ord.');
+  const prevMeta = state.wordMeta?.[key];
+  const res = applyPulseMetaResult(prevMeta ? {meta: prevMeta} : {}, op, actor, at);
+  if (!res.changed) return {ok: true, state, touched: {}};
+  const nextWordMeta = {...(state.wordMeta ?? {})};
+  const pruned = pruneItemMeta(res.entity.meta);
+  if (pruned) nextWordMeta[key] = pruned;
+  else delete nextWordMeta[key];
+  const nextState = {...state};
+  if (Object.keys(nextWordMeta).length > 0) nextState.wordMeta = nextWordMeta;
+  else delete nextState.wordMeta;
+  return {ok: true, state: nextState, touched: {wordMeta: true}};
+ }
+
+ if (op.responseId || rawTid.startsWith('response:')) {
+  const respId = op.responseId || rawTid.slice(9);
+  const idx = (state.responses ?? []).findIndex(r => r.id === respId);
+  if (idx < 0) return fail('Svaret finns inte.');
+  const cur = state.responses[idx];
+  if (op.type === 'meta:setIcon' && !isAdmin && cur.userId !== actorId) return fail('Behörighet saknas för att ändra ikon.');
+  const res = applyPulseMetaResult(cur, op, actor, at);
+  if (!res.changed) return {ok: true, state, touched: {}};
+  const responses = [...state.responses];
+  responses[idx] = res.entity;
+  return {ok: true, state: {...state, responses}, touched: {responses: true}};
+ }
+
+ if (op.annotationId || rawTid.startsWith('annotation:')) {
+  const annId = op.annotationId || rawTid.slice(11);
+  const cur = (state.annotations ?? {})[annId];
+  if (!cur) return fail('Anteckningen finns inte.');
+  if (op.type === 'meta:setIcon' && !isAdmin && cur.authorId !== actorId) return fail('Behörighet saknas för att ändra ikon.');
+  const res = applyPulseMetaResult(cur, op, actor, at);
+  if (!res.changed) return {ok: true, state, touched: {}};
+  return {ok: true, state: {...state, annotations: {...(state.annotations ?? {}), [annId]: res.entity}}, touched: {annotations: true}};
+ }
+
+ const rawId = op.questionId || (rawTid.startsWith('question:') ? rawTid.slice(9) : op.id || rawTid || '');
+ if (rawId) {
+  if (state.questions?.[rawId]) {
+   if (op.type === 'meta:setIcon' && !isAdmin) return fail('Bara facilitatorn kan ändra ikon på fråga.');
+   const res = applyPulseMetaResult(state.questions[rawId], op, actor, at);
+   if (!res.changed) return {ok: true, state, touched: {}};
+   return {ok: true, state: {...state, questions: {...state.questions, [rawId]: res.entity}}, touched: {questions: [rawId]}};
+  }
+  if (state.annotations?.[rawId]) {
+   const cur = state.annotations[rawId];
+   if (op.type === 'meta:setIcon' && !isAdmin && cur.authorId !== actorId) return fail('Behörighet saknas för att ändra ikon.');
+   const res = applyPulseMetaResult(cur, op, actor, at);
+   if (!res.changed) return {ok: true, state, touched: {}};
+   return {ok: true, state: {...state, annotations: {...state.annotations, [rawId]: res.entity}}, touched: {annotations: true}};
+  }
+  const rIdx = (state.responses ?? []).findIndex(r => r.id === rawId);
+  if (rIdx >= 0) {
+   const cur = state.responses[rIdx];
+   if (op.type === 'meta:setIcon' && !isAdmin && cur.userId !== actorId) return fail('Behörighet saknas för att ändra ikon.');
+   const res = applyPulseMetaResult(cur, op, actor, at);
+   if (!res.changed) return {ok: true, state, touched: {}};
+   const responses = [...state.responses];
+   responses[rIdx] = res.entity;
+   return {ok: true, state: {...state, responses}, touched: {responses: true}};
+  }
+  return fail('Objektet finns inte.');
+ }
+
+ const activeQ = state.questions?.[state.activeQuestionId];
+ if (!activeQ) return fail('Ingen aktiv fråga.');
+ if (op.type === 'meta:setIcon' && !isAdmin) return fail('Bara facilitatorn kan ändra ikon på fråga.');
+ const res = applyPulseMetaResult(activeQ, op, actor, at);
+ if (!res.changed) return {ok: true, state, touched: {}};
+ return {ok: true, state: {...state, questions: {...state.questions, [activeQ.id]: res.entity}}, touched: {questions: [activeQ.id]}};
+}
+
+for (const metaOpType of ITEM_META_OP_TYPES) {
+ PULSE_OPS[metaOpType] = handlePulseMetaOp;
+}
 
 export function applyPulseOp(state, op, actor = {id: 'sys', name: 'Facilitator', role: 'admin'}, at = Date.now()) {
  if (!op || typeof op.type !== 'string') return fail('Saknar operation.');
@@ -389,8 +512,81 @@ export function applyPulseOp(state, op, actor = {id: 'sys', name: 'Facilitator',
  return {ok: true, state: {...res.state, seq: state.seq + 1}, touched: res.touched ?? {}};
 }
 
-export function projectPulseState(state) {
- return state;
+function projectEntityMetaField(entity, viewerId, {itemAuthorId = null, anonymous = false, showVotes = true} = {}) {
+ if (!entity || !entity.meta) return entity;
+ const projected = projectItemMeta(entity.meta, viewerId, {itemAuthorId, anonymous, showVotes});
+ const next = {...entity};
+ if (projected) next.meta = projected;
+ else delete next.meta;
+ return next;
+}
+
+export function projectPulseState(state, viewerId = '', opts = {}) {
+ if (!state || typeof state !== 'object') return state;
+ const facVis = state.facilitate && state.facilitate.enabled !== false ? getFacilitateVisibility(state.facilitate) : null;
+ const showVotes = opts?.showVotes !== undefined ? Boolean(opts.showVotes) : facVis ? facVis.showVotes : true;
+ const anonymous = Boolean(opts?.anonymous || facVis?.anonymous);
+ const vid = String(viewerId || '').trim();
+ const hasMetaInQuestions = Object.values(state.questions || {}).some(q => Boolean(q?.meta));
+ const hasMetaInResponses = (state.responses || []).some(r => Boolean(r?.meta));
+ const hasMetaInAnnotations = Object.values(state.annotations || {}).some(a => Boolean(a?.meta));
+ const hasWordMeta = Boolean(state.wordMeta && Object.keys(state.wordMeta).length > 0);
+ const hasCheckinData = Boolean(state.checkins || state.ratings);
+ if (showVotes && !anonymous && !hasMetaInQuestions && !hasMetaInResponses && !hasMetaInAnnotations && !hasWordMeta) {
+  return state;
+ }
+
+ const next = {...state};
+ if (hasCheckinData && (anonymous || !showVotes)) {
+  Object.assign(next, projectPulseCheckinFields(state, vid, {anonymous, showVotes}));
+ }
+ if (hasMetaInQuestions) {
+  const questions = {};
+  for (const [id, q] of Object.entries(state.questions || {})) {
+   questions[id] = projectEntityMetaField(q, vid, {anonymous, showVotes});
+  }
+  next.questions = questions;
+ }
+ if (hasMetaInResponses) {
+  next.responses = (state.responses || []).map(r => projectEntityMetaField(r, vid, {itemAuthorId: r?.userId || null, anonymous, showVotes}));
+ }
+ if (hasMetaInAnnotations && state.annotations) {
+  const annotations = {};
+  for (const [id, ann] of Object.entries(state.annotations)) {
+   annotations[id] = projectEntityMetaField(ann, vid, {itemAuthorId: ann?.authorId || null, anonymous, showVotes});
+  }
+  next.annotations = annotations;
+ }
+ if (hasWordMeta && state.wordMeta) {
+  const wordMeta = {};
+  for (const [key, m] of Object.entries(state.wordMeta)) {
+   const proj = projectItemMeta(m, vid, {anonymous, showVotes});
+   if (proj) wordMeta[key] = proj;
+  }
+  if (Object.keys(wordMeta).length > 0) next.wordMeta = wordMeta;
+  else delete next.wordMeta;
+ }
+ if (!showVotes) {
+  if (state.wordVotes && typeof state.wordVotes === 'object') {
+   const maskedWordVotes = {};
+   for (const [qId, qMap] of Object.entries(state.wordVotes)) {
+    const nextQ = {};
+    for (const [wKey, uMap] of Object.entries(qMap || {})) {
+     if (vid && uMap && uMap[vid] !== undefined) nextQ[wKey] = {[vid]: uMap[vid]};
+    }
+    if (Object.keys(nextQ).length > 0) maskedWordVotes[qId] = nextQ;
+   }
+   next.wordVotes = maskedWordVotes;
+  }
+  if (state.duelVotes && typeof state.duelVotes === 'object') {
+   const maskedDuel = {};
+   for (const [qId, uMap] of Object.entries(state.duelVotes)) {
+    if (vid && uMap && uMap[vid] !== undefined) maskedDuel[qId] = {[vid]: uMap[vid]};
+   }
+   next.duelVotes = maskedDuel;
+  }
+ }
+ return next;
 }
 
 export function patchForPulse(state, touched) {
@@ -408,7 +604,14 @@ export function patchForPulse(state, touched) {
  if (touched.duelVotes) patch.duelVotes = state.duelVotes;
  if (touched.wordColors) patch.wordColors = state.wordColors;
  if (touched.wordPositions) patch.wordPositions = state.wordPositions;
+ if (touched.wordMeta) patch.wordMeta = state.wordMeta;
  if (touched.annotations) patch.annotations = state.annotations;
+ if (touched.checkins) {
+  if ('checkinConfig' in state) patch.checkinConfig = state.checkinConfig;
+  if ('checkins' in state) patch.checkins = state.checkins;
+  if ('ratings' in state) patch.ratings = state.ratings;
+  if ('people' in state) patch.people = state.people;
+ }
  if (touched.meta) {
   patch.activeQuestionId = state.activeQuestionId;
   patch.resultsVisible = state.resultsVisible;
@@ -438,7 +641,15 @@ export function applyPulsePatch(state, patch) {
  if (patch.duelVotes) next.duelVotes = patch.duelVotes;
  if (patch.wordColors) next.wordColors = patch.wordColors;
  if (patch.wordPositions) next.wordPositions = patch.wordPositions;
+ if ('wordMeta' in patch) {
+  if (patch.wordMeta) next.wordMeta = patch.wordMeta;
+  else delete next.wordMeta;
+ }
  if (patch.annotations) next.annotations = patch.annotations;
+ if ('checkinConfig' in patch) next.checkinConfig = patch.checkinConfig;
+ if ('checkins' in patch) next.checkins = patch.checkins;
+ if ('ratings' in patch) next.ratings = patch.ratings;
+ if ('people' in patch) next.people = patch.people;
  if ('activeQuestionId' in patch) next.activeQuestionId = patch.activeQuestionId;
  if ('resultsVisible' in patch) next.resultsVisible = patch.resultsVisible;
  if ('answerPreview' in patch) next.answerPreview = patch.answerPreview;
@@ -506,6 +717,10 @@ export function topPulseItems(state, limit = 5) {
    .sort((a, b) => b.count - a.count)
    .slice(0, limit)
    .map(c => ({kind: 'note', text: `${c.label}: ${c.count} (${c.pct}%)`, color: '#bbf7d0'}));
+ }
+ if (q.kind === 'checkin') {
+  const sum = computePulseCheckinSummary(state);
+  return [{kind: 'note', text: `${sum.checkinDisplay} · ${sum.ratingDisplay}`, color: '#bbf7d0'}];
  }
  const st = computeScaleStats(state.responses, q.id, q.min, q.max);
  return [{kind: 'note', text: `${q.prompt}: snitt ${st.avg}/${q.max} (${st.count} svar)`, color: '#fde68a'}];

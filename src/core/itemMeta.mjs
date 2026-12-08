@@ -366,18 +366,23 @@ export function stripItemMetaForRedacted(_meta) {
 }
 
 /**
- * Projicerar `ItemMeta` för en mottagare med stöd för tyst runda, kommentarsynlighet och anonymisering.
+ * Projicerar `ItemMeta` för en mottagare med stöd för tyst runda, kommentarsynlighet, dold röstning och anonymisering.
  * @param {ItemMeta | null | undefined} meta
  * @param {string} viewerId
- * @param {{ itemAuthorId?: string | null, hidden?: boolean, anonymous?: boolean }} [opts]
+ * @param {{ itemAuthorId?: string | null, hidden?: boolean, anonymous?: boolean, showVotes?: boolean }} [opts]
  * @returns {ItemMeta | undefined}
  */
-export function projectItemMeta(meta, viewerId, {itemAuthorId = null, hidden = false, anonymous = false} = {}) {
+export function projectItemMeta(meta, viewerId, {itemAuthorId = null, hidden = false, anonymous = false, showVotes = true} = {}) {
  if (hidden && itemAuthorId !== viewerId) return stripItemMetaForRedacted(meta);
  const norm = normalizeItemMeta(meta);
  if (Object.keys(norm).length === 0) return undefined;
  /** @type {ItemMeta} */
  const out = {...norm};
+ if (showVotes === false && out.votes) {
+  const ownVote = viewerId && out.votes[viewerId] !== undefined ? out.votes[viewerId] : undefined;
+  if (ownVote !== undefined) out.votes = {[viewerId]: ownVote};
+  else delete out.votes;
+ }
  if (out.comments?.length) {
   const visible = out.comments
    .filter(c => !c.visibility || c.visibility === 'all' || c.by === viewerId || (c.visibility === 'author' && itemAuthorId === viewerId))

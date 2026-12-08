@@ -76,6 +76,8 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             handle: string;
             displayName: string;
             office: string;
+            mail: string;
+            jobTitle: string;
             visibility: string;
             label: string;
             insertText: string;
@@ -85,6 +87,8 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             handle?: undefined;
             displayName?: undefined;
             office?: undefined;
+            mail?: undefined;
+            jobTitle?: undefined;
             kind: string;
             id: string;
             visibility: string;
@@ -94,6 +98,7 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             detail: string;
         })[];
         streams: ({
+            unit?: undefined;
             value?: undefined;
             kind: string;
             id: string;
@@ -111,7 +116,6 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             formulaToken: string;
             countSnippet: string;
             detail: string;
-            unit?: undefined;
             labelText?: undefined;
         } | {
             isTable?: undefined;
@@ -154,6 +158,7 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
             formulaToken: string;
             detail: string;
         })[];
+        messages: any[];
         links: any[];
         media: {
             kind: string;
@@ -180,12 +185,50 @@ export declare function createLocalGraphProvider({ users, rooms, constants, stre
     };
     evalExpr(expr: any, { queryDocs }?: {
         queryDocs?: never[] | undefined;
-    }): any;
+    }): {
+        display?: undefined;
+        error?: undefined;
+        blocked?: undefined;
+        value?: undefined;
+        matched: boolean;
+        ok: boolean;
+        rawResult?: undefined;
+    } | {
+        error?: undefined;
+        blocked?: undefined;
+        matched: boolean;
+        ok: boolean;
+        rawResult: any;
+        value: any;
+        display: string;
+    } | {
+        value?: undefined;
+        rawResult?: undefined;
+        matched: boolean;
+        ok: boolean;
+        blocked: boolean;
+        error: any;
+        display: string;
+    } | {
+        blocked?: undefined;
+        value?: undefined;
+        rawResult?: undefined;
+        matched: boolean;
+        ok: boolean;
+        error: any;
+        display: any;
+    };
     resolveText(text: any, { queryDocs }?: {
         queryDocs?: never[] | undefined;
     }): {
         text: string;
-        refs: any[];
+        refs: {
+            raw: string;
+            display: any;
+            value: any;
+            blocked: boolean;
+            error: any;
+        }[];
     };
 };
 /** Skapar en färdig mockad Graph-provider med svenska exempelpersoner, kontor och konstanter. */
@@ -241,6 +284,8 @@ export declare function createMockGraphProvider(overrides?: {}): {
             handle: string;
             displayName: string;
             office: string;
+            mail: string;
+            jobTitle: string;
             visibility: string;
             label: string;
             insertText: string;
@@ -250,6 +295,8 @@ export declare function createMockGraphProvider(overrides?: {}): {
             handle?: undefined;
             displayName?: undefined;
             office?: undefined;
+            mail?: undefined;
+            jobTitle?: undefined;
             kind: string;
             id: string;
             visibility: string;
@@ -259,6 +306,7 @@ export declare function createMockGraphProvider(overrides?: {}): {
             detail: string;
         })[];
         streams: ({
+            unit?: undefined;
             value?: undefined;
             kind: string;
             id: string;
@@ -276,7 +324,6 @@ export declare function createMockGraphProvider(overrides?: {}): {
             formulaToken: string;
             countSnippet: string;
             detail: string;
-            unit?: undefined;
             labelText?: undefined;
         } | {
             isTable?: undefined;
@@ -319,6 +366,7 @@ export declare function createMockGraphProvider(overrides?: {}): {
             formulaToken: string;
             detail: string;
         })[];
+        messages: any[];
         links: any[];
         media: {
             kind: string;
@@ -345,12 +393,50 @@ export declare function createMockGraphProvider(overrides?: {}): {
     };
     evalExpr(expr: any, { queryDocs }?: {
         queryDocs?: never[] | undefined;
-    }): any;
+    }): {
+        display?: undefined;
+        error?: undefined;
+        blocked?: undefined;
+        value?: undefined;
+        matched: boolean;
+        ok: boolean;
+        rawResult?: undefined;
+    } | {
+        error?: undefined;
+        blocked?: undefined;
+        matched: boolean;
+        ok: boolean;
+        rawResult: any;
+        value: any;
+        display: string;
+    } | {
+        value?: undefined;
+        rawResult?: undefined;
+        matched: boolean;
+        ok: boolean;
+        blocked: boolean;
+        error: any;
+        display: string;
+    } | {
+        blocked?: undefined;
+        value?: undefined;
+        rawResult?: undefined;
+        matched: boolean;
+        ok: boolean;
+        error: any;
+        display: any;
+    };
     resolveText(text: any, { queryDocs }?: {
         queryDocs?: never[] | undefined;
     }): {
         text: string;
-        refs: any[];
+        refs: {
+            raw: string;
+            display: any;
+            value: any;
+            blocked: boolean;
+            error: any;
+        }[];
     };
 };
 /** Returnerar isolerade Consid | Sample-poster (aldrig blandade med kontorets äkta @konst.*). */
@@ -378,6 +464,7 @@ export declare function fetchGraphCatalog({ server, getHeaders, queryDocs, force
     ranges: any[];
     entra: any;
     streams: any;
+    messages: any;
     links: any[];
     media: any;
     samples: any;

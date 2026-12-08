@@ -1,7 +1,7 @@
 // Vy, zoom, tema, skärmnålar och följ-läge för Concept | Board (0 .innerHTML).
 
 import {applyStudioTheme, normalizeStudioThemeId, renderThemeBackdrop} from '../../suite/tokens.mjs';
-import {STORE} from './boardConstants.mjs';
+import {isEmbeddedBoardHost, STORE} from './boardConstants.mjs';
 import {toast} from './fx.mjs';
 import {collectParticipants} from './participantsDrawer.mjs';
 
@@ -41,6 +41,7 @@ export function setBoardTheme(el, pref) {
  el.renderTopbar();
  el.renderTabs();
  el.renderDock();
+ if (el.isConnected && el.doc?.notes) el.queueRender?.();
 }
 
 export function applyBoardTheme(el, {force = false} = {}) {
@@ -49,7 +50,8 @@ export function applyBoardTheme(el, {force = false} = {}) {
  el._appliedThemeId = resolved;
  applyStudioTheme(el, resolved);
  if (el.boardEl) applyStudioTheme(el.boardEl, resolved);
- if (!el.hasAttribute('embed') && globalThis.document?.documentElement) applyStudioTheme(document.documentElement, resolved);
+ if (el.docBarEl) applyStudioTheme(el.docBarEl, resolved);
+ if (!isEmbeddedBoardHost(el) && globalThis.document?.documentElement) applyStudioTheme(document.documentElement, resolved);
  const backdrop = el.$?.('.theme-backdrop');
  if (backdrop) el._setNodeHtml(backdrop, renderThemeBackdrop(resolved));
  const snow = el.$?.('.snow-layer');

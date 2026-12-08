@@ -1,5 +1,7 @@
 // Webbkomponent <emergens-notes>: Concept | Notes (Google Keep-snabbkort + OneNote-anteckningsbok + Live Datakällor)
 
+import {isFacilitateEditingLocked} from '../../core/facilitate.mjs';
+import {evaluateLayerRule} from '../../core/layerSecurity.mjs';
 import {createCrdtText} from '../../realtime/textCrdt.mjs';
 import {bindConceptChipInteractions, convertTokenToPlainText, serializeRichEditable} from '../../suite/conceptChips.mjs';
 import {clearActiveClipboardTool, markActiveClipboardTool} from '../../suite/clipboardHistory.mjs';
@@ -8,6 +10,7 @@ import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {createToolFacilitateHooks} from '../../suite/docBarFacilitate.mjs';
 import {syncIdleFooter} from '../../suite/docStats.mjs';
 import {attachPointerMotionGuard} from '../../suite/hoverIntent.mjs';
 import {bindItemMetaBarDelegation} from '../../suite/itemMetaBar.mjs';
@@ -18,6 +21,7 @@ import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {openShortcutsModal} from '../../suite/shortcutsModal.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
 import {attachUniversalTextFormatShortcuts} from '../../suite/textFormat.mjs';
+import {bridgeAddonsToCommandPalette} from '../../suite/toolAddonHost.mjs';
 import {
  applyStudioTheme,
  bindHistoryShortcuts,
@@ -34,7 +38,9 @@ import {
  toolFullName
 } from '../../suite/tokens.mjs';
 import {ConceptToolElement, defineCustomElementOnce} from '../../suite/toolElementBase.mjs';
+import {mountEmbeddedToolSurface} from '../../suite/workspaceEmbedBridge.mjs';
 import {applyNotesOp, canEditNotes} from '../model.mjs';
+import {registerNotesAddons} from './notesAddons.mjs';
 import {
  copyNotesObject,
  handleNotesCommandCollect,
@@ -64,6 +70,7 @@ import {
 import {applyNotesSearchState, bindNotesBulkWrap, buildNotesBulkBarHtml, getNotesSearchPeople, handleNotesKeyDown} from './keyboardController.mjs';
 import {renderNotesBlockHtml} from './renderBlocks.mjs';
 import {renderNotesShellHtml} from './renderViews.mjs';
+import {attachLivingProseController} from './livingProse.mjs';
 import {createKeyedThrottle} from './sync.mjs';
 import {connectNotesRealtime, revertNotesListBlockToParagraph, sendNotesOp} from './syncController.mjs';
 
@@ -88,7 +95,9 @@ export class EmergensNotes extends ConceptToolElement {
   this.slashBlockId = null;
   this.dragBlockId = null;
   this.pendingTransfer = null;
+  /** @type {'saved' | 'dirty' | 'saving'} */
   this.saveState = 'saved';
+  /** @type {Record<string, unknown> | null} */
   this.docAccess = null;
   this.docBar = null;
   this.docBarEl = null;
@@ -110,9 +119,11 @@ export class EmergensNotes extends ConceptToolElement {
   this._liveTicker = null;
   this._detachQuickPicker = null;
   this._detachReviewToolbar = null;
+  this._livingProse = attachLivingProseController(this);
   this.quickImages = [];
   this._lastCopyRecord = null;
   this._liveUpdatedBlockIds = new Set();
+  this._embedSurfaceHandles = [];
   this._livePulseTimer = null;
   this._lastAutoConverted = null;
   this._suppressedAutoListBlocks = new Set();
@@ -150,7 +161,7 @@ export class EmergensNotes extends ConceptToolElement {
    this.root.append(this.docBarEl, this.shell);
    attachToolStyles(this.root, {
     hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./notes.css', import.meta.url).href],
-    hostCss: ':host{min-height:520px;background:#0b1020;color:#f8fafc}',
+    hostCss: ':host{min-height:520px;background:var(--bg,#0b1020);color:var(--ink,#f8fafc)}',
     revealEl: this.shell
    });
    this.history = createHistoryStack(50);
@@ -198,10 +209,41 @@ export class EmergensNotes extends ConceptToolElement {
     this.render();
    },
    onAccessChanged: access => {
-    this.docAccess = access;
+    this.docAccess = /** @type {Record<string, unknown> | null} */ (access);
     this.docBar?.sync();
    },
-   onToast: msg => this.showToast(msg)
+   onToast: msg => this.showToast(msg),
+   ...createToolFacilitateHooks({
+    getDoc: () => this.doc,
+    setDocFacilitate: nextFac => {
+     if (this.doc) this.doc = {...this.doc, facilitate: nextFac};
+    },
+    canControl: () => Boolean(this.isAdmin),
+    getContext: () => ({pageCount: Object.keys(this.doc?.pages || {}).length}),
+    onLockEditing: locked => {
+     if (this.doc) this.sendOp({type: 'note:setPermissions', editMode: locked ? 'admin' : 'collab'});
+    },
+    onSyncTimer: timer => {
+     if (!this.doc) return;
+     const nextTimer = timer?.running && timer.endsAt ? {endsAt: timer.endsAt, durationMs: timer.durationMs || 0, label: timer.label || ''} : null;
+     this.sendOp({type: 'note:setTimer', timer: nextTimer});
+    },
+    onPingMention: action => {
+     this.dispatchEvent(
+      new CustomEvent('concept-chat-ping', {
+       bubbles: true,
+       composed: true,
+       detail: {target: action.targetId || '@alla', message: action.message || '', sourceLabel: 'Notes'}
+      })
+     );
+     this.showToast(`📣 ${action.targetId || '@alla'}`);
+    },
+    onToast: msg => this.showToast(msg),
+    onAfterChange: () => {
+     if (this.doc) this.render();
+     else this.docBar?.sync();
+    }
+   })
   });
   this.trackCleanup(() => {
    this.docBar?.destroy?.();
@@ -213,7 +255,7 @@ export class EmergensNotes extends ConceptToolElement {
    getCatalog: () => this._graphCatalog,
    canEdit: chipEl => {
     if (!this.doc) return false;
-    const hostEl = chipEl?.closest?.('[data-page-id], .n-card');
+    const hostEl = /** @type {HTMLElement | null} */ (chipEl?.closest?.('[data-page-id], .n-card'));
     const pageId = hostEl?.dataset?.pageId || hostEl?.dataset?.cardId || this.doc?.activePageId;
     return Boolean(canEditNotes(this.doc, this.me, pageId ? this.doc?.pages?.[pageId] : null));
    },
@@ -222,7 +264,7 @@ export class EmergensNotes extends ConceptToolElement {
    getRoomTimer: id => this.getRoomTimerValue(id),
    getRoomContext: () => this.getRoomContextValue(),
    onWidgetAction: act => {
-    const hostEl = act?.chipEl?.closest?.('[data-page-id], .n-card');
+    const hostEl = /** @type {HTMLElement | null} */ (act?.chipEl?.closest?.('[data-page-id], .n-card'));
     const pageId = act?.pageId || hostEl?.dataset?.pageId || hostEl?.dataset?.cardId || this.doc?.activePageId || null;
     return this.handleWidgetAction({...act, ...(pageId ? {pageId} : {})});
    },
@@ -243,8 +285,8 @@ export class EmergensNotes extends ConceptToolElement {
      })
     );
    },
-   onConvertToText: ({parentEditable, chipEl, oldRaw, nextValue, occurrence}) => {
-    this.applyChipTokenEdit({parentEditable, chipEl, oldRaw, nextValue, occurrence});
+   onConvertToText: ({parentEditable, chipEl, raw, plain, occurrence}) => {
+    this.applyChipTokenEdit({parentEditable, chipEl, oldRaw: raw, nextValue: plain, occurrence});
    },
    onUpdateToken: ({parentEditable, chipEl, oldRaw, newRaw, occurrence}) => {
     if (!oldRaw || oldRaw === newRaw) return;
@@ -263,7 +305,7 @@ export class EmergensNotes extends ConceptToolElement {
    hostEl: this,
    getRoomId: () => this.roomId,
    getTargetForSelection: sel => {
-    const blkEl = sel.anchorEl?.closest?.('[data-blk-id], [data-ce-blk]');
+    const blkEl = /** @type {HTMLElement | null} */ (sel.anchorEl?.closest?.('[data-blk-id], [data-ce-blk]'));
     if (!blkEl) return null;
     const pageId = blkEl.dataset.pageId || this.doc?.activePageId;
     const blockId = blkEl.dataset.blkId || blkEl.dataset.ceBlk;
@@ -320,7 +362,8 @@ export class EmergensNotes extends ConceptToolElement {
   this.addEventListener(
    'concept-command-action',
    e => {
-    if (e.detail?.action === 'open-shortcuts') {
+    const detail = /** @type {CustomEvent<{ action?: string }>} */ (e).detail;
+    if (detail?.action === 'open-shortcuts') {
      e.preventDefault();
      this.openShortcutsModal();
     }
@@ -340,6 +383,24 @@ export class EmergensNotes extends ConceptToolElement {
   this.trackCleanup(() => {
    clearInterval(this.timerInterval);
    this.timerInterval = null;
+  });
+  this.trackCleanup(registerNotesAddons());
+  this.trackCleanup(
+   bridgeAddonsToCommandPalette(this, () => ({
+    tool: 'notes',
+    documentId: this.roomId || null,
+    canEdit: Boolean(canEditNotes(this.doc, this.me, this.doc?.pages?.[this.doc?.activePageId])),
+    audienceView: Boolean(this.doc?.audienceView),
+    capabilities: this.isAdmin ? ['facilitate'] : [],
+    doc: this.doc,
+    dispatchOp: op => this.sendOp(op),
+    toast: msg => this.showToast(msg),
+    extra: {pageId: this.doc?.activePageId}
+   }))
+  );
+  this.trackCleanup(() => {
+   for (const h of this._embedSurfaceHandles || []) h.destroy?.();
+   this._embedSurfaceHandles = [];
   });
   if (this.roomId && !this.rt) this.connect();
  }
@@ -474,8 +535,9 @@ export class EmergensNotes extends ConceptToolElement {
  attributeChangedCallback(name, oldVal, newVal) {
   if (name === 'room' && oldVal !== newVal && this.isConnected) this.connect();
   if (name === 'theme' && oldVal !== newVal) {
-   this.localTheme = null;
-   if (this.shell) applyStudioTheme(this.shell, this.activeThemeId());
+   this.localTheme = newVal === null ? null : normalizeStudioThemeId(newVal);
+   const resolved = this.activeThemeId();
+   applyStudioTheme([this, this.shell, this.docBarEl], resolved);
   }
   if ((name === 'theme' || name === 'surface') && this.doc) this.render();
  }
@@ -491,7 +553,9 @@ export class EmergensNotes extends ConceptToolElement {
   const normalized = normalizeStudioThemeId(id);
   this.localTheme = normalized;
   this.themePopOpen = false;
+  applyStudioTheme(this, normalized);
   if (this.shell) applyStudioTheme(this.shell, normalized);
+  if (this.docBarEl) applyStudioTheme(this.docBarEl, normalized);
   this.dispatchEvent(new CustomEvent('studio-theme-change', {bubbles: true, composed: true, detail: {theme: normalized}}));
   if (this.isAdmin && this.doc) this.sendOp({type: 'note:setTheme', theme: normalized});
   this.render();
@@ -588,14 +652,33 @@ export class EmergensNotes extends ConceptToolElement {
 
  updateSaveUi() {
   this.docBar?.sync();
+  this.syncHistoryButtons();
   if (this.doc) syncIdleFooter(this.shell, this, 'notes');
-  const btn = this.shell?.querySelector('[data-action="save"]');
+  const btn = /** @type {HTMLElement | null} */ (this.shell?.querySelector('[data-action="save"]'));
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
   btn.dataset.saveState = this.saveState || 'saved';
   btn.title = ui.title;
   const span = btn.querySelector('span');
   if (span) span.textContent = ui.label;
+ }
+
+ syncHistoryButtons() {
+  if (!this.shell) return;
+  const syncBtn = (sel, enabled) => {
+   const btn = /** @type {HTMLButtonElement | null} */ (this.shell.querySelector(sel));
+   if (!btn) return;
+   btn.disabled = !enabled;
+   if (enabled) {
+    btn.removeAttribute?.('disabled');
+    btn.removeAttribute?.('aria-disabled');
+   } else {
+    btn.setAttribute?.('disabled', '');
+    btn.setAttribute?.('aria-disabled', 'true');
+   }
+  };
+  syncBtn('[data-action="undo"]', Boolean(this.history?.canUndo?.()));
+  syncBtn('[data-action="redo"]', Boolean(this.history?.canRedo?.()));
  }
 
  async saveNow() {
@@ -642,11 +725,11 @@ export class EmergensNotes extends ConceptToolElement {
   this.showToast('Ny anteckning skapad ✓');
   requestAnimationFrame(() => {
    if (this.doc?.viewMode === 'notebook') {
-    const titleInp = this.root.querySelector('[data-page-title]');
+    const titleInp = /** @type {HTMLInputElement | null} */ (this.root.querySelector('[data-page-title]'));
     titleInp?.focus();
     titleInp?.select();
    } else {
-    this.root.querySelector('[data-quick-form] [data-quick-body]')?.focus();
+    /** @type {HTMLElement | null} */ (this.root.querySelector('[data-quick-form] [data-quick-body]'))?.focus();
    }
   });
  }
@@ -661,20 +744,21 @@ export class EmergensNotes extends ConceptToolElement {
   this.textSync.flush(key);
  }
  isEditingFocusedElement() {
-  const active = this.root.activeElement;
+  const active = /** @type {HTMLElement | null} */ (this.root.activeElement);
   return Boolean(active && (active.isContentEditable || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'));
  }
  handleEditorFocusIn(target) {
   clearTimeout(this._presenceClearTimer);
   this._presenceClearTimer = null;
-  const el = target instanceof Element ? target : null;
+  const el = target instanceof HTMLElement ? target : null;
   if (!el) return;
-  const blk = el.closest?.('[data-blk-id]');
+  const blk = /** @type {HTMLElement | null} */ (el.closest?.('[data-blk-id]'));
   const titleEl = el.matches?.('[data-page-title]') ? el : null;
   const focusBlockId = blk?.dataset?.blkId || null;
   const focusPageId = blk?.dataset?.pageId || titleEl?.dataset?.pageTitle || this.doc?.activePageId || null;
   if (!focusBlockId && !focusPageId) return;
-  this.sendFocusPresence(focusPageId, focusBlockId, typeof el.selectionStart === 'number' ? el.selectionStart : null);
+  const selStart = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.selectionStart : null;
+  this.sendFocusPresence(focusPageId, focusBlockId, typeof selStart === 'number' ? selStart : null);
  }
  schedulePresenceClear() {
   clearTimeout(this._presenceClearTimer);
@@ -694,7 +778,8 @@ export class EmergensNotes extends ConceptToolElement {
   return renderNotesBlockPresence(this);
  }
  patchDomFromDoc(prevDoc, nextDoc) {
-  return patchNotesDomFromDoc(this, prevDoc, nextDoc);
+  patchNotesDomFromDoc(this, prevDoc, nextDoc);
+  this._livingProse?.syncDom?.(this.shell);
  }
  patchBlockDomNode(blkEl, pageId, blk, editable, focused, escSel) {
   return patchNotesBlockDomNode(this, blkEl, pageId, blk, editable, focused, escSel);
@@ -703,12 +788,14 @@ export class EmergensNotes extends ConceptToolElement {
  async undo() {
   if (!this.history?.canUndo()) return false;
   const ok = await this.history.undo();
+  this.syncHistoryButtons();
   if (ok) this.showToast('Ångrade senaste ändringen.');
   return ok;
  }
  async redo() {
   if (!this.history?.canRedo()) return false;
   const ok = await this.history.redo();
+  this.syncHistoryButtons();
   if (ok) this.showToast('Gjorde om ändringen.');
   return ok;
  }
@@ -720,7 +807,7 @@ export class EmergensNotes extends ConceptToolElement {
   this.toastMsg = msg;
   this.announceLive(msg);
   clearTimeout(this.toastTimer);
-  const existing = this.shell?.querySelector('.n-toast');
+  const existing = /** @type {HTMLElement | null} */ (this.shell?.querySelector('.n-toast'));
   if (existing) {
    existing.textContent = msg;
    existing.hidden = false;
@@ -806,7 +893,7 @@ export class EmergensNotes extends ConceptToolElement {
  }
 
  updateTimerChip() {
-  const el = this.root.querySelector('.n-timer-chip');
+  const el = /** @type {HTMLElement | null} */ (this.root.querySelector('.n-timer-chip'));
   if (!el) return;
   const endsAt = this.doc?.timer?.endsAt;
   if (!endsAt || endsAt <= Date.now()) {
@@ -821,6 +908,37 @@ export class EmergensNotes extends ConceptToolElement {
   return renderNotesBlockHtml(this, pageId, b, editable);
  }
 
+ mountEmbeddedBlocks() {
+  for (const h of this._embedSurfaceHandles || []) h.destroy?.();
+  this._embedSurfaceHandles = [];
+  if (!this.shell) return;
+  const themeMode = getStudioTheme(this.activeThemeId()).mode === 'light' ? 'light' : 'dark';
+  const mounts = this.shell.querySelectorAll('[data-embed-mount]');
+  for (const mount of mounts) {
+   const embTool = mount.getAttribute('data-embed-tool') || 'ark';
+   const embRoom = mount.getAttribute('data-embed-room') || '';
+   const embTitle = mount.getAttribute('data-embed-title') || '';
+   const handle = mountEmbeddedToolSurface(/** @type {HTMLElement} */ (mount), {
+    embeddedTool: embTool,
+    hostTool: 'notes',
+    documentId: embRoom,
+    title: embTitle,
+    hostDoc: this.doc,
+    audienceView: Boolean(this.doc?.audienceView),
+    canEdit: Boolean(canEditNotes(this.doc, this.me, this.doc?.pages?.[this.doc?.activePageId])),
+    capabilities: this.isAdmin ? ['facilitate'] : [],
+    themeMode,
+    toast: msg => this.showToast(msg),
+    dispatchOp: op => {
+     this.dispatchEvent(new CustomEvent('studio-ark-op', {bubbles: true, composed: true, detail: {roomId: embRoom, tool: embTool, op}}));
+     return true;
+    },
+    onOpenFull: id => this.dispatchEvent(new CustomEvent('concept-open-room', {bubbles: true, composed: true, detail: {roomUuid: id}}))
+   });
+   this._embedSurfaceHandles.push(handle);
+  }
+ }
+
  render() {
   if (!this.shell) return;
   if (!this.doc) {
@@ -831,6 +949,7 @@ export class EmergensNotes extends ConceptToolElement {
   const themeDef = getStudioTheme(theme);
   const customSurface = this.getAttribute('surface') || this.doc.surface;
   const surface = customSurface || themeDef.surface || 'nebula';
+  applyStudioTheme(this, theme);
   applyStudioTheme(this.shell, theme);
   if (this.docBarEl) applyStudioTheme(this.docBarEl, theme);
   this.docBar?.sync();
@@ -854,10 +973,12 @@ export class EmergensNotes extends ConceptToolElement {
   });
 
   this.shell.innerHTML = renderNotesShellHtml(this, {theme, surface, customSurface, viewMode, allPages, allTags, filteredPages});
+  this.mountEmbeddedBlocks();
   this.bindEvents();
   this.renderBulkBar();
   this.applySearchState();
   this.renderBlockPresence();
+  this._livingProse?.syncDom?.(this.shell);
   if (this._searchCtrl?.isOpen()) this._searchCtrl.refreshPeople();
   syncIdleFooter(this.shell, this, 'notes');
   if (this.root) {
@@ -876,13 +997,19 @@ export class EmergensNotes extends ConceptToolElement {
   bindNotesNavAndModalEvents(this, this.root, pageToTransferItems);
   bindNotesListAndBlockActions(this, this.root, pageToTransferItems);
   bindNotesTablesAndSendEvents(this, this.root, pageToTransferItems);
+  this.bindEventsForContainer(this.root);
+  this.bindBlockLiveAndListEvents(this.root);
  }
 
  renderBulkBar() {
-  const wrap = this.shell?.querySelector('.n-bulk-wrap');
+  const wrap = /** @type {HTMLElement | null} */ (this.shell?.querySelector('.n-bulk-wrap'));
   if (!wrap) return;
   const viewMode = this.doc?.viewMode || 'keep';
-  const ids = viewMode === 'keep' ? [...this.selectedIds].filter(id => this.doc?.pages?.[id]) : [...this.selectedBlockIds];
+  const activeBlocks = this.doc?.pages?.[this.doc?.activePageId]?.blocks || [];
+  const ids =
+   viewMode === 'keep'
+    ? [...this.selectedIds].filter(id => this.doc?.pages?.[id] && !this.doc.pages[id].archived)
+    : [...this.selectedBlockIds].filter(id => activeBlocks.some(b => b.id === id));
   if (ids.length < 2) {
    wrap.hidden = true;
    wrap.replaceChildren();
@@ -918,18 +1045,35 @@ export class EmergensNotes extends ConceptToolElement {
  }
 
  applySuggestedEdit(review) {
-  if (!review?.targetId || typeof review.suggestedText !== 'string') return false;
+  if (
+   !this.doc ||
+   this.me?.role === 'viewer' ||
+   (this.doc.closedAt && !this.isAdmin) ||
+   (isFacilitateEditingLocked(this.doc) && !this.isAdmin) ||
+   this.docAccess?.readOnly ||
+   this.hasAttribute?.('readonly')
+  ) {
+   return false;
+  }
+  if (typeof review?.targetId !== 'string' || typeof review.suggestedText !== 'string') return false;
   const sep = review.targetId.indexOf(':');
   if (sep < 0) return false;
   const pageId = review.targetId.slice(0, sep);
   const blockId = review.targetId.slice(sep + 1);
-  const blk = this.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
-  if (!blk) return false;
+  const page = this.doc.pages?.[pageId];
+  const blk = page?.blocks?.find(b => b.id === blockId);
+  if (!page || !blk || !canEditNotes(this.doc, this.me, page)) return false;
+  if (page.locked || blk.locked || blk.redacted || blk.kind === 'redacted' || blk.liveRef?.readOnly) return false;
+  if (blk.kind !== 'paragraph' && blk.kind !== 'heading') return false;
+  const pRule = page.depthTier ? {...(page.security || {}), depthTier: page.depthTier} : page.security;
+  const bRule = blk.depthTier ? {...(blk.security || {}), depthTier: blk.depthTier} : blk.security;
+  const principalId = /** @type {{ principalId?: string; id?: string } | null | undefined} */ (this.me)?.principalId || this.me?.id || '';
+  const layerCtx = {viewerPrincipalId: principalId};
+  if ((pRule && !evaluateLayerRule(pRule, layerCtx)) || (bRule && !evaluateLayerRule(bRule, layerCtx))) return false;
   const current = safeCell(blk.text);
   const selTxt = safeCell(review.selectedText);
   const nextText = selTxt && current.includes(selTxt) ? current.replace(selTxt, review.suggestedText) : review.suggestedText;
-  this.sendOp({type: 'block:update', pageId, blockId, text: nextText});
-  return true;
+  return Boolean(this.sendOp({type: 'block:update', pageId, blockId, text: nextText}));
  }
 }
 

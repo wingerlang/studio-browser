@@ -1,4 +1,5 @@
-export declare function renderColorAndRulesPopoverHtml({ sheet, activeCol, activeRow, rangeRef, themeId, palette, draft, templates, quickRuleText, quickRuleError }: {
+export declare function renderColorAndRulesPopoverHtml({ sheet, activeCol, activeRow, rangeRef, themeId, palette, activeCellBg, draft, templates, quickRuleText, quickRuleError }: {
+    activeCellBg?: string | undefined;
     activeCol: any;
     activeRow?: number | undefined;
     draft?: {} | undefined;
@@ -10,14 +11,16 @@ export declare function renderColorAndRulesPopoverHtml({ sheet, activeCol, activ
     templates?: never[] | undefined;
     themeId: any;
 }): string;
-export declare function wireColorAndRulesPopover({ popEl, sheet, draft, onDraftChange, onAddRule, onToggleRule, onDeleteRule, onApplyTone, onQuickRuleChange, onQuickRuleSubmit, onApplyTemplate, onSaveTemplate, onDeleteTemplate }: {
+export declare function wireColorAndRulesPopover({ popEl, sheet, draft, onDraftChange, onAddRule, onEditRule, onCancelEditRule, onToggleRule, onDeleteRule, onApplyTone, onQuickRuleChange, onQuickRuleSubmit, onApplyTemplate, onSaveTemplate, onDeleteTemplate }: {
     draft: any;
     onAddRule: any;
     onApplyTemplate: any;
     onApplyTone: any;
+    onCancelEditRule: any;
     onDeleteRule: any;
     onDeleteTemplate: any;
     onDraftChange: any;
+    onEditRule: any;
     onQuickRuleChange: any;
     onQuickRuleSubmit: any;
     onSaveTemplate: any;

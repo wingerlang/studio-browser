@@ -1,6 +1,7 @@
 // Talparsning och svensk cellvärdesformatering för Concept | Ark.
 
 import {isArkError} from './formulaRanges.mjs';
+import {parseProbNumber} from './probSpec.mjs';
 
 const PHYSICAL_UNIT_ALIASES = Object.freeze({
  'kr/h': 'kr/h',
@@ -204,4 +205,95 @@ export function formatCellValue(value, colType = 'text', colMeta = {}) {
   return value ? 'SANT' : 'FALSKT';
  }
  return String(value);
+}
+
+function detectCurrencyCode(text) {
+ const s = String(text || '');
+ if (/(?:€|\beur\b)/i.test(s)) return 'EUR';
+ if (/(?:\$|\busd\b)/i.test(s)) return 'USD';
+ if (/(?:£|\bgbp\b)/i.test(s)) return 'GBP';
+ return 'SEK';
+}
+
+/** @returns {{ label?: string, raw: string, value: number | string, numeric: number | null, unit: string, currency?: string } | null} */
+function parseMultiverseBranch(rawBranch) {
+ const raw = String(rawBranch ?? '').trim();
+ if (!raw) return null;
+ let label;
+ let valueStr = raw;
+ const lblM = raw.match(/^([A-Za-zÅÄÖåäö][A-Za-zÅÄÖåäö\s_-]{0,22}):\s*(.+)$/);
+ if (lblM && (parseProbNumber(lblM[2]) || parseNumericInput(lblM[2]))) {
+  label = lblM[1].trim();
+  valueStr = lblM[2].trim();
+ }
+ const prob = parseProbNumber(valueStr);
+ if (prob) {
+  return {
+   ...(label ? {label} : {}),
+   raw,
+   value: prob.value,
+   numeric: prob.value,
+   unit: prob.unit,
+   ...(prob.unit === 'currency' ? {currency: detectCurrencyCode(valueStr)} : {})
+  };
+ }
+ const num = parseNumericInput(valueStr);
+ if (num && num.kind !== 'boolean') {
+  return {
+   ...(label ? {label} : {}),
+   raw,
+   value: num.numeric,
+   numeric: num.numeric,
+   unit: num.kind === 'unit' ? num.unit : num.kind,
+   ...(num.kind === 'currency' ? {currency: detectCurrencyCode(valueStr)} : {})
+  };
+ }
+ return {
+  ...(label ? {label} : {}),
+  raw,
+  value: raw,
+  numeric: null,
+  unit: 'text'
+ };
+}
+
+/**
+ * Tolkar Inline Multiversum (`100k | 160k`, `12,5 % | 18,5 %`, `120 kr | 180 kr`, `Bas | Hög`).
+ * Returnerar `null` för formler (`=...`), smarta objekt (`[[...]]`/`{{...}}`) och vanliga celler.
+ * @param {unknown} raw
+ * @returns {import('../types/ark.d.mts').MultiverseSpec & { currency?: string } | null}
+ */
+export function parseMultiverseSpec(raw) {
+ if (typeof raw !== 'string') return null;
+ const s = raw.trim();
+ if (!s || s.startsWith('=') || !s.includes('|')) return null;
+ if (s.includes('[[') || s.includes('{{') || /https?:\/\//i.test(s)) return null;
+ const parts = s.split('|').map(p => p.trim());
+ if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+ if (/^[:-\s]+$/.test(parts[0]) && /^[:-\s]+$/.test(parts[1])) return null;
+ const a = parseMultiverseBranch(parts[0]);
+ const b = parseMultiverseBranch(parts[1]);
+ if (!a || !b) return null;
+ const bothNumeric = a.numeric !== null && b.numeric !== null;
+ const unit = bothNumeric ? (a.unit !== 'number' ? a.unit : b.unit) : a.numeric === null && b.numeric === null ? 'text' : 'mixed';
+ const currency = a.currency || b.currency;
+ return {
+  kind: 'multiverse',
+  raw: s,
+  unit,
+  ...(currency ? {currency} : {}),
+  activeBranch: 'a',
+  a: {
+   ...(a.label ? {label: a.label} : {}),
+   raw: a.raw,
+   value: a.value,
+   numeric: a.numeric
+  },
+  b: {
+   ...(b.label ? {label: b.label} : {}),
+   raw: b.raw,
+   value: b.value,
+   numeric: b.numeric
+  }
+ };
 }

@@ -141,11 +141,22 @@ export function estimateTextWidthPx(text, bold = false) {
 }
 
 export function computeAutoFitColumnWidth(sheet, evalCells, colIdx, {measureText = null, isTableHeaderRow = null} = {}) {
- const measure = (txt, bold = false) => {
+ /**
+  * @param {unknown} txt
+  * @param {boolean | {bold?: boolean, italic?: boolean, header?: boolean, mono?: boolean, colIdx?: number, cellKey?: string}} [opts]
+  */
+ const measure = (txt, opts = false) => {
   const s = safeStr(txt);
   if (!s) return 0;
-  if (typeof measureText === 'function') return Number(measureText(s, bold)) || 0;
-  return estimateTextWidthPx(s, bold);
+  const optObj = typeof opts === 'boolean' ? {bold: opts} : opts || {};
+  const isBold = Boolean(optObj.bold);
+  if (typeof measureText === 'function') {
+   const measured = measureText(s, isBold, optObj);
+   if (measured !== null && measured !== undefined && Number.isFinite(Number(measured))) {
+    return Number(measured);
+   }
+  }
+  return estimateTextWidthPx(s, isBold);
  };
  const meta = sheet?.columns?.[String(colIdx)] || {};
  const colType = meta.type || 'text';
@@ -153,12 +164,13 @@ export function computeAutoFitColumnWidth(sheet, evalCells, colIdx, {measureText
  const titleText = safeStr(meta.title).trim();
  const customTitle = titleText && titleText !== lbl ? titleText : '';
 
- // Rubrikbredd: bara bokstav om ingen egen titel/typ/sortering finns
- let headerWidth = measure(lbl, true) + 18;
+ // Rubrikbredd: bara bokstav om ingen egen titel/typ/skydd/sortering finns
+ let headerWidth = measure(lbl, {bold: true, header: true, colIdx}) + 18;
  if (customTitle) {
-  headerWidth = measure(lbl, true) + 6 + measure(customTitle, true) + 24;
+  headerWidth = measure(lbl, {bold: true, header: true, mono: true, colIdx}) + 12 + measure(customTitle, {bold: true, header: true, colIdx}) + 24;
  }
  if (colType !== 'text') headerWidth += 26;
+ if (sheet?.columnSecurity?.[lbl] || sheet?.columnSecurity?.[String(colIdx)]) headerWidth += 44;
  if (sheet?.sortState?.axis === 'rows' && sheet.sortState.col === colIdx) headerWidth += 14;
 
  let maxWidthPx = headerWidth;
@@ -182,20 +194,23 @@ export function computeAutoFitColumnWidth(sheet, evalCells, colIdx, {measureText
 
   const k = cellKey(colIdx, r);
   const cell = sheet?.cells?.[k];
+  if (cell?.redacted) continue;
   const txt = safeStr(evalCells?.[k]?.display ?? cell?.raw);
   if (!txt) continue;
 
   const isBold = Boolean(cell?.bold || (r === 0 && isFrozenRow));
+  const isItalic = Boolean(cell?.italic);
   let widestLine = 0;
   for (const line of txt.split('\n')) {
-   const lw = measure(line, isBold);
+   const lw = measure(line, {bold: isBold, italic: isItalic, cellKey: k, colIdx});
    if (lw > widestLine) widestLine = lw;
   }
 
-  let cellChrome = colType === 'status' && !isFrozenRow ? 34 : 18;
+  let cellChrome = colType === 'status' && !isFrozenRow ? 36 : 18;
   if (cell?.kpi) cellChrome += 14;
   if (cell?.liveRef) cellChrome += 48;
-  if (typeof isTableHeaderRow === 'function' && isTableHeaderRow(r)) cellChrome += 20;
+  if (evalCells?.[k]?.isProbabilistic && !isFrozenRow) cellChrome += 76;
+  if (typeof isTableHeaderRow === 'function' && isTableHeaderRow(r)) cellChrome += 22;
 
   maxWidthPx = Math.max(maxWidthPx, widestLine + cellChrome);
  }
@@ -216,4 +231,95 @@ export function resolveCellMergeRangeFromOp(op, sheetName = '') {
  const r2 = Math.trunc(Number(op.r2));
  if (![c1, r1, c2, r2].every(n => Number.isInteger(n) && n >= 0)) return null;
  return {c1: Math.min(c1, c2), r1: Math.min(r1, r2), c2: Math.max(c1, c2), r2: Math.max(r1, r2)};
+}
+
+/**
+ * Hittar giltiga intilliggande grannceller för Smart Merge när exakt en cell är markerad (T-1931).
+ * @param {Record<string, any> | null | undefined} sheet
+ * @param {{c1: number, c2: number, r1: number, r2: number} | null | undefined} bounds
+ */
+export function computeMergeableNeighbors(sheet, bounds) {
+ if (!sheet || !bounds) return [];
+ if (bounds.c1 !== bounds.c2 || bounds.r1 !== bounds.r2) return [];
+ const originCol = bounds.c1;
+ const originRow = bounds.r1;
+ const maxCol = Math.max(0, (sheet.colCount || 10) - 1);
+ const maxRow = Math.max(0, (sheet.rowCount || 25) - 1);
+ if (originCol < 0 || originCol > maxCol || originRow < 0 || originRow > maxRow) return [];
+ const originKey = cellKey(originCol, originRow);
+ if (sheet.cells?.[originKey]?.redacted) return [];
+ if (findMergeAt(sheet.merges, originCol, originRow)) return [];
+
+ const dirs = [
+  {dir: 'right', dc: 1, dr: 0},
+  {dir: 'down', dc: 0, dr: 1},
+  {dir: 'left', dc: -1, dr: 0},
+  {dir: 'up', dc: 0, dr: -1}
+ ];
+ const candidates = [];
+ for (const {dir, dc, dr} of dirs) {
+  let nc = originCol + dc;
+  const nr = originRow + dr;
+  if (dc !== 0) {
+   while (nc >= 0 && nc <= maxCol && sheet.columns?.[String(nc)]?.hidden) nc += dc;
+  }
+  if (nc < 0 || nc > maxCol || nr < 0 || nr > maxRow) continue;
+  const nKey = cellKey(nc, nr);
+  if (sheet.cells?.[nKey]?.redacted) continue;
+  if (findMergeAt(sheet.merges, nc, nr)) continue;
+  candidates.push({
+   dir,
+   col: nc,
+   row: nr,
+   key: nKey,
+   c1: Math.min(originCol, nc),
+   c2: Math.max(originCol, nc),
+   r1: Math.min(originRow, nr),
+   r2: Math.max(originRow, nr)
+  });
+ }
+ return candidates;
+}
+
+/**
+ * Beräknar kontextuella urvalsförmågor så verktygsfält & sidfot döljer/inaktiverar omöjliga val (T-1931).
+ * @param {Record<string, any> | null | undefined} sheet
+ * @param {{c1: number, c2: number, r1: number, r2: number} | null | undefined} bounds
+ * @param {number} [extraCount]
+ * @param {boolean} [canEdit]
+ */
+export function computeArkSelectionCapabilities(sheet, bounds, extraCount = 0, canEdit = true) {
+ if (!sheet || !bounds) {
+  return {
+   hasExistingMerge: false,
+   canMerge: false,
+   canUnmerge: false,
+   needsNeighborPicker: false,
+   neighbors: [],
+   canNameRange: false,
+   canSort: false,
+   canPatternFill: false
+  };
+ }
+ const expanded = expandBoundsForMerges(sheet.merges, bounds) || bounds;
+ const hasExistingMerge = Boolean(
+  Array.isArray(sheet.merges) && sheet.merges.some(m => m && m.c1 <= bounds.c2 && m.c2 >= bounds.c1 && m.r1 <= bounds.r2 && m.r2 >= bounds.r1)
+ );
+ const isMultiSpan = expanded.c2 > expanded.c1 || expanded.r2 > expanded.r1;
+ const singleSel = Number(extraCount) === 0;
+ const neighbors = !isMultiSpan && !hasExistingMerge && singleSel ? computeMergeableNeighbors(sheet, bounds) : [];
+ const cellCount = (expanded.c2 - expanded.c1 + 1) * (expanded.r2 - expanded.r1 + 1);
+ const canUnmerge = Boolean(canEdit && hasExistingMerge && singleSel);
+ const canMerge = Boolean(canEdit && !hasExistingMerge && singleSel && (isMultiSpan || neighbors.length > 0));
+ const needsNeighborPicker = Boolean(canEdit && !hasExistingMerge && singleSel && !isMultiSpan && neighbors.length > 0);
+ return {
+  hasExistingMerge,
+  canMerge,
+  canUnmerge,
+  needsNeighborPicker,
+  neighbors,
+  canNameRange: Boolean(canEdit && cellCount > 1),
+  canSort: Boolean(canEdit),
+  canPatternFill: Boolean(canEdit && isMultiSpan)
+ };
 }

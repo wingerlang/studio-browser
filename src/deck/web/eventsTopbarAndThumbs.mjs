@@ -5,7 +5,7 @@ import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {flashCopiedElement} from '../../suite/clipboardHistory.mjs';
 import {saveViewState, toggleSelection, toolFullName} from '../../suite/tokens.mjs';
-import {DECK_REVEAL_MODES} from '../model.mjs';
+import {DECK_REVEAL_MODES, getSlideAutoStatus} from '../model.mjs';
 
 function wireSourceAndTocButtons(el, slide) {
  el.shell.querySelectorAll('[data-source-freeze]').forEach(b =>
@@ -215,14 +215,33 @@ function wireThumbnailStrip(el) {
    openContextMenu(el.root, {
     x: e.clientX,
     y: e.clientY,
-    title: `Slide: ${targetSlide.title || 'Slide'}`,
+    title: `Slide: ${el.humanize(targetSlide.title || 'Slide', targetSlide, 0) || 'Slide'}`,
     items: [
      {header: 'Skicka slide till'},
      {label: 'Board (kopia)', onSelect: () => el.dispatchTransfer('whiteboard', [slideItem], 'copy')},
      {label: 'Board (live-länk)', hint: 'live', onSelect: () => el.dispatchTransfer('whiteboard', [slideItem], 'live')},
      {label: 'Anteckningar', onSelect: () => el.dispatchTransfer('notes', [slideItem], 'copy')},
      {label: 'Mindmap', onSelect: () => el.dispatchTransfer('mindmap', [slideItem], 'copy')},
-     {label: 'Pulse', onSelect: () => el.dispatchTransfer('pulse', [slideItem], 'copy')}
+     {label: 'Pulse', onSelect: () => el.dispatchTransfer('pulse', [slideItem], 'copy')},
+     ...(el.canInteractiveEdit
+      ? [
+         {divider: true},
+         {
+          label: '🔄 Vänd slide / Datakälla',
+          onSelect: () => {
+           el.flippedSlideId = targetSlide.id;
+           el._flipAnimSlideId = targetSlide.id;
+           el.localSlideId = targetSlide.id;
+           el.render();
+          }
+         },
+         {
+          label: (el.doc?.slides?.length ?? 0) <= 1 ? '🗑 Återställ till tom slide' : '🗑 Ta bort slide',
+          danger: true,
+          onSelect: () => el.op({type: 'slide.delete', slideId: targetSlide.id, replaceIfLast: (el.doc?.slides?.length ?? 0) <= 1})
+         }
+        ]
+      : [])
     ]
    });
   });
@@ -316,8 +335,35 @@ export function wireDeckTopbarAndThumbEvents(el, slide, revealTotal) {
   })
  );
  el.shell.querySelector('[data-surface-select]')?.addEventListener('change', e => el.op({type: 'deck.surface', surface: e.target.value}));
- onAct('prev', () => el.stepSlide(-1));
- onAct('next', () => el.stepSlide(1));
+ el.shell.querySelectorAll('[data-act="prev"]').forEach(b => b.addEventListener('click', () => el.stepSlide(-1)));
+ el.shell.querySelectorAll('[data-act="next"]').forEach(b => b.addEventListener('click', () => el.stepSlide(1)));
+ el.shell.querySelectorAll('[data-act="present-notes"]').forEach(b =>
+  b.addEventListener('click', () => {
+   el.presentShowNotes = !el.presentShowNotes;
+   el.render();
+  })
+ );
+ el.shell.querySelectorAll('[data-act="toggle-notes"]').forEach(b =>
+  b.addEventListener('click', () => {
+   el.showNotesPanel = !el.showNotesPanel;
+   el.render();
+  })
+ );
+ const notesInput = el.shell.querySelector('[data-inline-notes]');
+ if (notesInput && slide) {
+  notesInput.addEventListener('blur', () => {
+   const nextVal = notesInput.value.trim();
+   if (nextVal !== String(slide.notes || '').trim()) {
+    void el.op({type: 'slide.update', slideId: slide.id, patch: {notes: nextVal}});
+   }
+  });
+  notesInput.addEventListener('keydown', e => {
+   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    notesInput.blur();
+   }
+  });
+ }
  onAct('rev-prev', () => el.stepReveal(-1));
  onAct('rev-next', () => el.stepReveal(1));
  onAct('undo', () => el.undo());
@@ -334,20 +380,46 @@ export function wireDeckTopbarAndThumbEvents(el, slide, revealTotal) {
  onAct('present', () => {
   el.presenting = true;
   el.modalKind = null;
+  el._pendingFocusStageMain = true;
   el.render();
  });
  onAct('exit-present', () => {
   el.presenting = false;
   el.render();
  });
- onAct('edit', () => {
-  el.modalKind = 'edit';
-  el.render();
- });
+ el.shell.querySelectorAll('[data-act="edit"]').forEach(btn =>
+  btn.addEventListener('click', () => {
+   el.modalKind = 'edit';
+   el.render();
+  })
+ );
+ el.shell.querySelectorAll('[data-chart-type]').forEach(btn =>
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   if (!slide || !el.canInteractiveEdit) return;
+   const nextType = btn.dataset.chartType;
+   el._chartAnimSeq = (el._chartAnimSeq || 0) + 1;
+   void el.op({type: 'slide.update', slideId: slide.id, patch: {chart: {...(slide.chart || {}), type: nextType}}});
+  })
+ );
+ el.shell.querySelectorAll('[data-chart-replay]').forEach(btn =>
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   el._chartAnimSeq = (el._chartAnimSeq || 0) + 1;
+   el.render();
+  })
+ );
  onAct('toggle-fx', () => {
   el.showEffectsBar = !el.showEffectsBar;
   el.render();
  });
+ el.shell.querySelectorAll('[data-act="toggle-sidebar"]').forEach(btn =>
+  btn.addEventListener('click', () => {
+   el.showSidebar = !el.showSidebar;
+   saveViewState(el.roomId, {showSidebar: el.showSidebar});
+   el.render();
+  })
+ );
  onAct('insert-heading', () => {
   el.insertTool = el.insertTool === 'heading' ? null : 'heading';
   el.render();
@@ -390,6 +462,111 @@ export function wireDeckTopbarAndThumbEvents(el, slide, revealTotal) {
  onAct('send-slide', () => {
   if (slide) el.sendSlidesTo(null, [slide]);
  });
+ onAct('more-menu', e => {
+  e.stopPropagation();
+  const r = e.currentTarget?.getBoundingClientRect?.();
+  openContextMenu(el.root, {
+   x: r ? r.left : e.clientX,
+   y: r ? r.bottom + 4 : e.clientY,
+   title: 'Presentation & Slide',
+   items: [
+    ...(el.canEdit
+     ? [
+        {
+         label: '✎ Redigera slide-inställningar',
+         onSelect: () => {
+          el.modalKind = 'edit';
+          el.render();
+         }
+        }
+       ]
+     : []),
+    {label: '🔎 Sök & filtrera i Deck', hint: 'Ctrl+F', onSelect: () => el.openSearch()},
+    ...(slide ? [{label: '↗ Skicka slide till Notes / Board / Pulse…', onSelect: () => el.sendSlidesTo(null, [slide])}] : []),
+    {
+     label: '📱 QR-kod & dela länk',
+     onSelect: () => {
+      const info = resolveShareInfo({
+       roomId: el.roomId,
+       tool: 'deck',
+       server: el.server,
+       shareUrl: el.getAttribute('share-url') || '',
+       code: el.getAttribute('room-code') || ''
+      });
+      openShareQrModal(el.root, {title: `Dela: ${el.doc?.title || toolFullName('deck')}`, ...info});
+     }
+    },
+    {
+     label: '📄 Rapport & Export',
+     onSelect: () => {
+      el.modalKind = 'report';
+      el.render();
+     }
+    },
+    ...(el.isAdmin
+     ? [
+        {
+         label: '⚙ Facilitera & behörigheter',
+         onSelect: () => {
+          el.modalKind = 'facilitate';
+          el.render();
+         }
+        }
+       ]
+     : []),
+    ...(slide && el.canInteractiveEdit
+     ? [
+        {divider: true},
+        {
+         label: (el.doc?.slides?.length ?? 0) <= 1 ? '🗑 Återställ till tom slide' : '🗑 Ta bort aktiv slide',
+         danger: true,
+         onSelect: () => el.op({type: 'slide.delete', slideId: slide.id, replaceIfLast: (el.doc?.slides?.length ?? 0) <= 1})
+        }
+       ]
+     : [])
+   ]
+  });
+ });
+ el.shell.querySelector('[data-auto-badge-info]')?.addEventListener('click', e => {
+  e.stopPropagation();
+  const st = getSlideAutoStatus(slide, el.doc);
+  if (!st || !slide) return;
+  const r = e.currentTarget?.getBoundingClientRect?.();
+  openContextMenu(el.root, {
+   x: r ? r.left : e.clientX,
+   y: r ? r.bottom + 4 : e.clientY,
+   title: `${st.label}: ${st.title}`,
+   items: [
+    ...(el.canInteractiveEdit
+     ? [
+        {
+         label: '🔄 Vänd slide / redigera datakälla',
+         onSelect: () => {
+          el.flippedSlideId = slide.id;
+          el._flipAnimSlideId = slide.id;
+          el.render();
+         }
+        },
+        ...(slide.layout === 'toc' || slide.layout === 'upcoming' || slide.layout === 'source-view'
+         ? [
+            {
+             label: '📝 Byt till vanlig punktlista-slide',
+             onSelect: () => void el.op({type: 'slide.update', slideId: slide.id, patch: {layout: 'bullets'}})
+            }
+           ]
+         : []),
+        ...(st.isAuto ? [{label: '❄ Frys dynamiska värden i arkivkopia', onSelect: () => void el.op({type: 'deck.context.set', action: 'freeze'})}] : []),
+        {divider: true},
+        {
+         label: (el.doc?.slides?.length ?? 0) <= 1 ? '🗑 Återställ till tom slide' : '🗑 Ta bort denna slide',
+         danger: true,
+         onSelect: () => el.op({type: 'slide.delete', slideId: slide.id, replaceIfLast: (el.doc?.slides?.length ?? 0) <= 1})
+        }
+       ]
+     : [])
+   ]
+  });
+ });
  onAct('qa', () => {
   el.modalKind = 'qa';
   el.render();
@@ -410,9 +587,35 @@ export function wireDeckTopbarAndThumbEvents(el, slide, revealTotal) {
   })
  );
  onAct('import-pptx', () => el.promptImportPptx());
- onAct('del-slide', () => slide && el.op({type: 'slide.delete', slideId: slide.id}));
+ el.shell.querySelectorAll('[data-del-slide]').forEach(btn =>
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   const sid = btn.dataset.delSlide;
+   if (sid) el.op({type: 'slide.delete', slideId: sid, replaceIfLast: (el.doc?.slides?.length ?? 0) <= 1});
+  })
+ );
 
  wireSourceAndTocButtons(el, slide);
  wireQuickBarAndMedia(el, slide, revealTotal);
  wireThumbnailStrip(el);
+}
+
+export function openDeckAccessScopeMenu(el, anchorEl) {
+ if (!el?.root) return;
+ const r = anchorEl?.getBoundingClientRect?.();
+ const cur = el.doc?.accessScope || '';
+ const mark = (id, label) => `${cur === id ? '✓ ' : ''}${label}`;
+ openContextMenu(el.root, {
+  x: r ? r.left : 120,
+  y: r ? Math.max(12, r.top - 180) : 120,
+  title: 'Vem har tillgång till presentationen?',
+  items: [
+   {label: mark('private', '🔒 Bara jag (Privat)'), onSelect: () => void el.op({type: 'deck.accessScope', scope: 'private'})},
+   {label: mark('circle', '👥 Krets / Inbjudna'), onSelect: () => void el.op({type: 'deck.accessScope', scope: 'circle'})},
+   {label: mark('office', '🏢 Kontor'), onSelect: () => void el.op({type: 'deck.accessScope', scope: 'office'})},
+   {label: mark('org', '🌐 C3 · Organisation'), onSelect: () => void el.op({type: 'deck.accessScope', scope: 'org'})},
+   {label: mark('public', '🌍 Publik länk'), onSelect: () => void el.op({type: 'deck.accessScope', scope: 'public'})},
+   ...(cur ? [{divider: true}, {label: '↺ Följ rummets standardåtkomst', onSelect: () => void el.op({type: 'deck.accessScope', scope: ''})}] : [])
+  ]
+ });
 }

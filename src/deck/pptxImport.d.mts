@@ -1,95 +1,148 @@
-/**
- * Kodar godtyckliga bytes till Base64 utan `node:buffer` eller `btoa`-stackgräns.
- * @param {Uint8Array} bytes
- * @returns {string}
- */
+import { decodeXmlEntities } from './pptxOoxml.mjs';
+export { decodeXmlEntities };
+/** Kodar godtyckliga bytes till Base64 utan `node:buffer` eller `btoa`-stackgräns. @param {Uint8Array} bytes */
 export declare function bytesToBase64(bytes: Uint8Array): string;
-/**
- * Läser alla säkra filer ur ett ZIP-arkiv (`STORE` 0 & `DEFLATE` 8).
- * @param {ArrayBuffer | Uint8Array} input
- * @param {{ maxEntries?: number, maxTotalBytes?: number }} [options]
- * @returns {Promise<{ entries: Map<string, Uint8Array>, warnings: string[] }>}
- */
-export declare function readZipEntries(input: ArrayBuffer | Uint8Array, options?: {
-    maxEntries?: number;
-    maxTotalBytes?: number;
-}): Promise<{
-    entries: Map<string, Uint8Array>;
+/** Läser säkra filer ur ett ZIP-arkiv (`STORE` 0 & `DEFLATE` 8). */
+export declare function readZipEntries(input: any, options?: {}): Promise<{
+    entries: Map<string, Uint8Array<ArrayBufferLike>>;
     warnings: string[];
 }>;
 /**
- * Avkodar vanliga XML-entiteter och numeriska kodpunkter.
- * @param {string} xmlText
- * @returns {string}
- */
-export declare function decodeXmlEntities(xmlText: string): string;
-/**
- * Parsar en PowerPoint `.pptx`-buffert till säkra Concept | Deck-slidebeskrivningar.
+ * Parsar en `.pptx`-buffert till både semantiska slides och fidelitetstrogna canvas-element.
  * @param {ArrayBuffer | Uint8Array} input
- * @param {{ maxSlides?: number, maxImageBytes?: number }} [options]
- * @returns {Promise<{
- *   slides: Array<{
- *     layout: 'title' | 'bullets',
- *     title: string,
- *     subtitle: string,
- *     body: string,
- *     notes: string,
- *     freeBlocks: Array<{ id: string, kind: 'image', imageUrl: string, text: string, x: number, y: number, w: number, h: number }>
- *   }>,
- *   warnings: string[],
- *   slideCount: number,
- *   imageCount: number
- * }>}
+ * @param {{ maxSlides?: number, maxImageBytes?: number, filterPath?: (path: string) => boolean, processImage?: (info: { bytes: Uint8Array, mime: string, fileName: string, mediaPath: string, isBackground: boolean }) => Promise<string | null> }} [options]
  */
 export declare function parsePptxBuffer(input: ArrayBuffer | Uint8Array, options?: {
     maxSlides?: number;
     maxImageBytes?: number;
+    filterPath?: (path: string) => boolean;
+    processImage?: (info: {
+        bytes: Uint8Array;
+        mime: string;
+        fileName: string;
+        mediaPath: string;
+        isBackground: boolean;
+    }) => Promise<string | null>;
 }): Promise<{
-    slides: Array<{
-        layout: 'title' | 'bullets';
+    slides: {
+        layout: string;
+        semanticLayout: string;
         title: string;
         subtitle: string;
         body: string;
         notes: string;
-        freeBlocks: Array<{
-            id: string;
-            kind: 'image';
-            imageUrl: string;
-            text: string;
-            x: number;
-            y: number;
+        bgColor?: any;
+        bgImage?: any;
+        bgTextColor?: string | undefined;
+        stageSize?: {
             w: number;
             h: number;
-        }>;
-    }>;
+        } | undefined;
+        canvasBlocks?: {
+            id: string;
+            kind: string;
+            text: any;
+            x: any;
+            y: any;
+            w: number;
+            wPct: any;
+            hPct: any;
+            align: any;
+            fontSize: any;
+            fontWeight: any;
+            fontStyle: any;
+            color?: any;
+            bg?: any;
+            borderColor?: any;
+            borderWidth?: any;
+            radius?: any;
+            padding?: any;
+            rotation?: any;
+            zIndex: number;
+        }[] | undefined;
+        freeBlocks: {
+            id: string;
+            kind: string;
+            imageUrl: any;
+            text: string;
+            alt: any;
+            metaLabel: string;
+            x: any;
+            y: any;
+            w: number;
+            h: number;
+            wPct?: any;
+            hPct?: any;
+            rotation?: any;
+            objectFit?: string | undefined;
+            zIndex: number;
+        }[];
+    }[];
     warnings: string[];
     slideCount: number;
     imageCount: number;
 }>;
-/**
- * Konverterar en `.pptx`-buffert direkt till en sekvens av `slide.add`-operationer för `applyDeckOp`.
- * @param {ArrayBuffer | Uint8Array} input
- * @param {{ afterId?: string, idPrefix?: string, maxSlides?: number, maxImageBytes?: number }} [options]
- * @returns {Promise<{
- *   ops: Array<{ type: 'slide.add', id: string, afterId?: string, activate: boolean, slide: Record<string, unknown> }>,
- *   warnings: string[],
- *   slideCount: number,
- *   imageCount: number
- * }>}
- */
-export declare function buildDeckOpsFromPptx(input: ArrayBuffer | Uint8Array, options?: {
-    afterId?: string;
-    idPrefix?: string;
-    maxSlides?: number;
-    maxImageBytes?: number;
-}): Promise<{
-    ops: Array<{
+/** Konverterar en `.pptx`-buffert direkt till en sekvens av `slide.add`-operationer för `applyDeckOp`. */
+export declare function buildDeckOpsFromPptx(input: any, options?: {}): Promise<{
+    ops: {
         type: 'slide.add';
         id: string;
-        afterId?: string;
+        afterId?: any;
         activate: boolean;
-        slide: Record<string, unknown>;
-    }>;
+        slide: {
+            id: string;
+            layout: string;
+            title: string;
+            subtitle: string;
+            body: string;
+            notes: string;
+            bgColor?: any;
+            bgImage?: any;
+            bgTextColor?: string | undefined;
+            stageSize?: {
+                w: number;
+                h: number;
+            } | undefined;
+            freeBlocks?: ({
+                id: string;
+                kind: string;
+                imageUrl: any;
+                text: string;
+                alt: any;
+                metaLabel: string;
+                x: any;
+                y: any;
+                w: number;
+                h: number;
+                wPct?: any;
+                hPct?: any;
+                rotation?: any;
+                objectFit?: string | undefined;
+                zIndex: number;
+            } | {
+                id: string;
+                kind: string;
+                text: any;
+                x: any;
+                y: any;
+                w: number;
+                wPct: any;
+                hPct: any;
+                align: any;
+                fontSize: any;
+                fontWeight: any;
+                fontStyle: any;
+                color?: any;
+                bg?: any;
+                borderColor?: any;
+                borderWidth?: any;
+                radius?: any;
+                padding?: any;
+                rotation?: any;
+                zIndex: number;
+            })[] | undefined;
+        };
+    }[];
     warnings: string[];
     slideCount: number;
     imageCount: number;

@@ -3,7 +3,8 @@
 
 import {escHtml} from '../core/sanitize.mjs';
 import {normalizeBrandToolKey, toolFullName} from './brand.mjs';
-import {trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay, trackOpenSuiteModal} from './toolElementBase.mjs';
 
 const esc = escHtml;
 
@@ -266,6 +267,44 @@ export function formatSaveStatusSummary(saveState, lastSavedAt) {
  return rel ? `Sparad ${rel}` : 'Sparad ✓';
 }
 
+/** Formaterar kompakt målgrupps-/åtkomstetikett (Bara jag, Krets, Kontor, C3) för verktygets footer. */
+export function describeDocumentAudienceScope({access = null, doc = null, officeFallback = ''} = {}) {
+ const raw = String(doc?.accessScope || access?.scope || access?.visibilityPartition || access?.visibility || access?.mode || '')
+  .trim()
+  .toLowerCase();
+ const officeName = String(doc?.context?.officeName || access?.officeName || officeFallback || '').trim();
+ const circleName = String(access?.circleName || doc?.circleName || '').trim();
+ const inviteCount = Number(access?.inviteCount ?? (Array.isArray(access?.invites) ? access.invites.length : 0));
+
+ if (!raw || raw === 'private' || raw === 'personal' || raw === 'self') {
+  return {scope: 'private', icon: '🔒', label: 'Bara jag', title: 'Endast du har tillgång till dokumentet'};
+ }
+ if (raw === 'circle' || raw === 'krets' || raw === 'invite') {
+  const lbl = circleName ? `Krets · ${circleName}` : inviteCount > 0 ? `Krets / Inbjudna (${inviteCount})` : 'Krets';
+  return {scope: 'circle', icon: '👥', label: lbl, title: 'Delad med vald krets eller inbjudna kollegor'};
+ }
+ if (raw === 'office' || raw === 'kontor') {
+  return {
+   scope: 'office',
+   icon: '🏢',
+   label: officeName ? `Kontor · ${officeName}` : 'Kontor',
+   title: 'Tillgänglig för medarbetare på kontoret'
+  };
+ }
+ if (raw === 'org' || raw === 'company' || raw === 'c3') {
+  return {scope: 'org', icon: '🌐', label: 'C3 · Organisation', title: 'Tillgänglig i C3 / hela organisationen'};
+ }
+ if (raw === 'public' || raw === 'shared') {
+  return {
+   scope: 'public',
+   icon: '🌍',
+   label: access?.code ? `Publik · ${access.code}` : 'Publik · C3',
+   title: 'Öppen för hela organisationen / publik länk'
+  };
+ }
+ return {scope: 'private', icon: '🔒', label: 'Bara jag', title: 'Privat / lokal visning'};
+}
+
 function mountInfoModal(hostRoot, {title, subtitle, bodyHtml, onBind}) {
  const root = hostRoot || globalThis.document?.body;
  if (!root) return null;
@@ -276,6 +315,7 @@ function mountInfoModal(hostRoot, {title, subtitle, bodyHtml, onBind}) {
 
  const backdrop = globalThis.document.createElement('div');
  backdrop.className = 'suite-info-backdrop';
+ syncOverlayThemeMode(backdrop, hostRoot);
  backdrop.setAttribute('role', 'dialog');
  backdrop.setAttribute('aria-modal', 'true');
  backdrop.setAttribute('aria-label', title || 'Dokumentinformation');
@@ -293,16 +333,14 @@ function mountInfoModal(hostRoot, {title, subtitle, bodyHtml, onBind}) {
  `;
 
  const close = () => {
-  registerModalOpen(backdrop, false);
+  removeSuiteOverlay(backdrop);
   globalThis.removeEventListener?.('keydown', onEsc, true);
   backdrop.remove();
  };
  const onEsc = e => {
+  if (backdrop.isConnected === false) return close();
   if (e.key === 'Escape') {
-   e.preventDefault();
-   e.stopPropagation();
-   e.stopImmediatePropagation?.();
-   close();
+   handleTopSuiteOverlayEscape(e, backdrop, close);
   }
  };
 
@@ -311,7 +349,7 @@ function mountInfoModal(hostRoot, {title, subtitle, bodyHtml, onBind}) {
   if (e.target === backdrop || target?.closest('[data-info-close]')) close();
  });
  globalThis.addEventListener?.('keydown', onEsc, true);
- registerModalOpen(backdrop, true);
+ pushSuiteOverlay({el: backdrop, kind: 'suite-info', close});
  root.append(backdrop);
  onBind?.({backdrop, close});
  return {close, backdrop};
@@ -584,6 +622,11 @@ export function syncIdleFooter(containerEl, hostEl, rawTool, {inlineSlot = false
 
  const stats = computeDocumentStats(tool, hostEl.doc);
  const saveLabel = formatSaveStatusSummary(saveState, hostEl.lastSavedAt);
+ const scopeUi = describeDocumentAudienceScope({
+  access: hostEl.docAccess || null,
+  doc: hostEl.doc,
+  officeFallback: hostEl.officeFallback || hostEl.getAttribute?.('office-name') || ''
+ });
  const modalHost = hostEl.modalHostEl || hostEl.shell || hostEl.root || globalThis.document?.body;
 
  let footEl;
@@ -643,8 +686,8 @@ export function syncIdleFooter(containerEl, hostEl, rawTool, {inlineSlot = false
   });
 
  footEl.innerHTML = inlineSlot
-  ? `<button type="button" class="suite-idle-foot-btn" data-idle-about title="Om dokument (/about)">${esc(stats.title)}</button><span class="suite-idle-foot-sep">·</span><span>${esc(stats.primaryLabel)}</span><span class="suite-idle-foot-sep">·</span><button type="button" class="suite-idle-foot-btn" data-idle-revs title="Revisioner (/revisions)">${esc(saveLabel)}</button>`
-  : `<div class="suite-idle-foot-group"><button type="button" class="suite-idle-foot-btn" data-idle-about title="Om nuvarande dokument (/about)">${esc(stats.title)}</button><span class="suite-idle-foot-sep">·</span><span>${esc(stats.primaryLabel)}</span></div><div class="suite-idle-foot-group"><button type="button" class="suite-idle-foot-btn" data-idle-revs title="Revisioner &amp; historik (/revisions)">${esc(saveLabel)}</button></div>`;
+  ? `<button type="button" class="suite-idle-foot-btn" data-idle-about title="Om dokument (/about)">${esc(stats.title)}</button><span class="suite-idle-foot-sep">·</span><span>${esc(stats.primaryLabel)}</span><span class="suite-idle-foot-sep">·</span><button type="button" class="suite-idle-foot-btn suite-idle-access scope-${esc(scopeUi.scope)}" data-idle-access title="${esc(scopeUi.title)}">${scopeUi.icon} ${esc(scopeUi.label)}</button><span class="suite-idle-foot-sep">·</span><button type="button" class="suite-idle-foot-btn" data-idle-revs title="Revisioner (/revisions)">${esc(saveLabel)}</button>`
+  : `<div class="suite-idle-foot-group"><button type="button" class="suite-idle-foot-btn" data-idle-about title="Om nuvarande dokument (/about)">${esc(stats.title)}</button><span class="suite-idle-foot-sep">·</span><span>${esc(stats.primaryLabel)}</span></div><div class="suite-idle-foot-group"><button type="button" class="suite-idle-foot-btn suite-idle-access scope-${esc(scopeUi.scope)}" data-idle-access title="${esc(scopeUi.title)}">${scopeUi.icon} ${esc(scopeUi.label)}</button><span class="suite-idle-foot-sep">·</span><button type="button" class="suite-idle-foot-btn" data-idle-revs title="Revisioner &amp; historik (/revisions)">${esc(saveLabel)}</button></div>`;
 
  if (!footEl._idleBound) {
   footEl._idleBound = true;
@@ -655,9 +698,13 @@ export function syncIdleFooter(containerEl, hostEl, rawTool, {inlineSlot = false
    } else if (e.target.closest?.('[data-idle-revs]')) {
     e.stopPropagation();
     footEl._openRevs?.();
+   } else if (e.target.closest?.('[data-idle-access]')) {
+    e.stopPropagation();
+    footEl._openAccess?.(e.target.closest('[data-idle-access]'));
    }
   });
  }
  footEl._openAbout = openAbout;
  footEl._openRevs = openRevs;
+ footEl._openAccess = typeof hostEl.openAccessScopeMenu === 'function' ? btn => hostEl.openAccessScopeMenu(btn) : null;
 }

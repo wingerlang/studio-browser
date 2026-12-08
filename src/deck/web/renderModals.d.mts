@@ -1,2 +1,3 @@
-export declare function renderDeckMasterDrawerHtml(el: any, slide: any, curIdx: any, total: any): string;
+import { renderDeckMasterDrawerHtml } from './renderMasterDrawer.mjs';
+export { renderDeckMasterDrawerHtml };
 export declare function renderDeckModalHtml(el: any, slide: any): string;

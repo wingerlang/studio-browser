@@ -1033,3 +1033,35 @@
     max-height: 170px;
   }
 }
+
+/* Ljus (data-theme-mode='light'): primärknappar, statusbadges, kort & modaler */
+.src-root[data-theme-mode='light'] .src-btn.primary {
+  color: #ffffff;
+}
+.src-root[data-theme-mode='light'] .src-popover {
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.16);
+}
+.src-root[data-theme-mode='light'] .src-check-wrap,
+.src-root[data-theme-mode='light'] .src-card-img {
+  background: #f1f5f9;
+}
+.src-root[data-theme-mode='light'] .src-modal-bg {
+  background: rgba(15, 23, 42, 0.42);
+}
+.src-root[data-theme-mode='light'] .src-kpi-trend.up,
+.src-root[data-theme-mode='light'] .src-badge.is-approved {
+  color: #047857;
+  background: rgba(4, 120, 87, 0.11);
+}
+.src-root[data-theme-mode='light'] .src-kpi-trend.down,
+.src-root[data-theme-mode='light'] .src-btn.danger {
+  color: #be123c;
+}
+.src-root[data-theme-mode='light'] .src-badge.is-public {
+  color: #0369a1;
+  background: rgba(3, 105, 161, 0.11);
+}
+.src-root[data-theme-mode='light'] .src-star-btn:hover,
+.src-root[data-theme-mode='light'] .src-star-btn.on {
+  color: #b45309;
+}

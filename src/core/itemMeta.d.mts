@@ -86,16 +86,17 @@ export declare function countReactions(meta: ItemMeta | null | undefined, emoji?
  */
 export declare function stripItemMetaForRedacted(_meta: unknown): undefined;
 /**
- * Projicerar `ItemMeta` för en mottagare med stöd för tyst runda, kommentarsynlighet och anonymisering.
+ * Projicerar `ItemMeta` för en mottagare med stöd för tyst runda, kommentarsynlighet, dold röstning och anonymisering.
  * @param {ItemMeta | null | undefined} meta
  * @param {string} viewerId
- * @param {{ itemAuthorId?: string | null, hidden?: boolean, anonymous?: boolean }} [opts]
+ * @param {{ itemAuthorId?: string | null, hidden?: boolean, anonymous?: boolean, showVotes?: boolean }} [opts]
  * @returns {ItemMeta | undefined}
  */
-export declare function projectItemMeta(meta: ItemMeta | null | undefined, viewerId: string, { itemAuthorId, hidden, anonymous }?: {
+export declare function projectItemMeta(meta: ItemMeta | null | undefined, viewerId: string, { itemAuthorId, hidden, anonymous, showVotes }?: {
     itemAuthorId?: string | null;
     hidden?: boolean;
     anonymous?: boolean;
+    showVotes?: boolean;
 }): ItemMeta | undefined;
 /**
  * Delad manifest-deklaration för universella `meta:*`-operationer tvärs över Concept-verktyg.

@@ -5,7 +5,7 @@ export { findIdsInRect, normalizeRect, rectsIntersect, renderBulkBarHtml, toggle
 export { openMediaViewer } from './mediaViewer.mjs';
 export { computeResizedDimensions, startCornerResize } from './resize.mjs';
 export { createSuiteSearchController, matchesSearchFilter } from './searchBar.mjs';
-export { applyStudioTheme, contrastRatio, getStudioTheme, getThemePalette, getThemePaletteHexes, LEGACY_THEME_ALIASES, listStudioThemes, normalizeStudioThemeId, parseThemeTone, pickReadableInk, registerStudioTheme, renderThemePickerOptions, resolveColorTone, SUITE_THEMES, THEME_PALETTE_SIZE, unregisterStudioTheme } from './themes.mjs';
+export { applyStudioTheme, contrastRatio, getStudioTheme, getThemePalette, getThemePaletteHexes, LEGACY_THEME_ALIASES, listStudioThemes, normalizeStudioThemeId, parseThemeTone, pickReadableInk, registerStudioTheme, renderThemePickerOptions, resolveColorTone, resolveElementThemeMode, SUITE_THEMES, syncOverlayThemeMode, THEME_PALETTE_SIZE, unregisterStudioTheme } from './themes.mjs';
 export declare const SUITE_PALETTE: {
     hex: string;
     label: string;
@@ -58,4 +58,4 @@ export declare function describeSaveState(state: any): {
 };
 export { extractFileSlices, extractRoomSlices, listFinderProviders, openMagicFinder, prepareFinderInsertItems, registerFinderProvider, unregisterFinderProvider } from './magicFinder.mjs';
 export { BUILTIN_MASTER_COMMANDS, COMMAND_COLLECT_EVENT, clearCustomGlobalCommands, filterSubItems, foldSv, listGlobalCommands, matchMasterCommands, parsePaletteInput, registerGlobalCommand, resolveAvailableCommands, unregisterGlobalCommand } from './commands.mjs';
-export { collectCommandContext, consumePendingPaletteIntent, isCommandPaletteOpen, isEventInsideSuiteModal, isSuiteModalOpen, listRegisteredCommandHosts, openCommandPalette, openPaletteForActiveHost, openPaletteForHost, registerCommandHost, trackOpenSuiteModal } from './commandPalette.mjs';
+export { collectCommandContext, consumePendingPaletteIntent, getTopSuiteOverlay, hasOpenSuiteOverlay, isCommandPaletteOpen, isEventInsideSuiteModal, isSuiteModalOpen, listRegisteredCommandHosts, openCommandPalette, openPaletteForActiveHost, openPaletteForHost, registerCommandHost, trackOpenSuiteModal } from './commandPalette.mjs';

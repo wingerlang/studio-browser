@@ -7,12 +7,16 @@ import {ARK_MANIFEST} from '../ark/manifest.mjs';
 import {MINDMAP_MANIFEST} from '../mindmap/manifest.mjs';
 import {PULSE_MANIFEST} from '../pulse/manifest.mjs';
 import {SOURCE_MANIFEST} from '../source/manifest.mjs';
+import {MESSAGES_MANIFEST} from '../messages/manifest.mjs';
 import {STUDIO_MANIFEST} from '../studio/manifest.mjs';
 
 const ALIASES = {
  board: 'whiteboard',
  mind: 'mindmap',
  src: 'source',
+ msg: 'messages',
+ mail: 'messages',
+ inbox: 'messages',
  space: 'studio'
 };
 
@@ -24,6 +28,7 @@ export const TOOL_MANIFESTS = {
  mindmap: MINDMAP_MANIFEST,
  pulse: PULSE_MANIFEST,
  source: SOURCE_MANIFEST,
+ messages: MESSAGES_MANIFEST,
  studio: STUDIO_MANIFEST
 };
 

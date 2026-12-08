@@ -1,7 +1,8 @@
 // Gemensam zoombar lightbox-visare för bilder, diagram och objekt i hela Concept-sviten.
 
 import {escHtml, sanitizeImageUrl} from '../core/sanitize.mjs';
-import {trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 const esc = escHtml;
 
@@ -28,7 +29,10 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
  const target = mountHost && typeof mountHost.append === 'function' ? mountHost : doc.body;
  if (!target) return {close: () => {}, setZoom: () => {}};
 
- target.querySelectorAll?.('.suite-mv-backdrop')?.forEach(el => el.remove());
+ target.querySelectorAll?.('.suite-mv-backdrop')?.forEach(el => {
+  removeSuiteOverlay(el);
+  el.remove();
+ });
 
  const safeSrc = isSafeMediaHref(src) ? String(src).trim() : '';
  const hasSvg = Boolean(svgHtml && typeof svgHtml === 'string');
@@ -36,6 +40,7 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
 
  const backdrop = doc.createElement('div');
  backdrop.className = 'suite-mv-backdrop';
+ syncOverlayThemeMode(backdrop, mountHost);
  backdrop.setAttribute('role', 'dialog');
  backdrop.setAttribute('aria-modal', 'true');
  backdrop.setAttribute('aria-label', title || 'Förstorad bild');
@@ -107,11 +112,9 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
 
  const onKeyDown = e => {
   if (closed) return;
+  if (backdrop.isConnected === false) return close();
   if (e.key === 'Escape') {
-   e.preventDefault();
-   e.stopPropagation();
-   e.stopImmediatePropagation?.();
-   close();
+   handleTopSuiteOverlayEscape(e, backdrop, close);
   } else if (e.key === '+' || e.key === '=') {
    e.preventDefault();
    setZoom(zoom + 0.25);
@@ -127,10 +130,12 @@ export function openMediaViewer(mountHost, {src = '', svgHtml = '', title = '', 
  function close() {
   if (closed) return;
   closed = true;
+  removeSuiteOverlay(backdrop);
   globalThis.removeEventListener?.('keydown', onKeyDown, true);
   backdrop.remove();
  }
 
+ pushSuiteOverlay({el: backdrop, kind: 'media-viewer', close});
  globalThis.addEventListener?.('keydown', onKeyDown, true);
 
  backdrop.addEventListener('click', e => {

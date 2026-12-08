@@ -1,6 +1,9 @@
 // Rena HTML-mallbyggare och ljudhjälpare för <emergens-pulse> (noll .innerHTML-tilldelning).
 
+import {getFacilitateVisibility} from '../../core/facilitate.mjs';
+import {projectItemMeta} from '../../core/itemMeta.mjs';
 import {escHtml} from '../../core/sanitize.mjs';
+import {renderItemMetaBadgesHtml} from '../../suite/itemMetaBar.mjs';
 import {
  describeSaveState,
  formatTimerMs,
@@ -18,6 +21,7 @@ import {
  buildCrosswordLayout,
  buildPackedPosterLayout,
  computeChoiceStats,
+ computePulseCheckinSummary,
  computeScaleStats,
  computeWordFrequencies,
  getUserWordVoteCount,
@@ -80,7 +84,21 @@ export function buildPulseShellHtml({mode, surface, theme}) {
 </div>`;
 }
 
-export function buildPulseBarHtml({doc, timerLeft, history, saveState, view, hasDuel, compact, themeId, themePopOpen, isAdmin, soundOn}) {
+export function buildPulseBarHtml({
+ doc,
+ timerLeft,
+ history,
+ saveState,
+ view,
+ hasDuel,
+ compact,
+ themeId,
+ themePopOpen,
+ isAdmin,
+ soundOn,
+ checkinOpen,
+ checkinCount
+}) {
  const themeDef = getStudioTheme(themeId);
  const saveUi = describeSaveState(saveState);
  return `<span class="pulse-suite">${esc(toolFullName('pulse'))}</span>
@@ -94,6 +112,7 @@ ${doc.timer ? `<span class="suite-timer">${timerLeft > 0 ? `⏱ ${formatTimerMs(
  ${hasDuel ? `<button type="button" class="${view === 'duel' ? 'on' : ''}" data-pview="duel">Duell ⚡</button>` : ''}
 </div>
 <button type="button" class="p-btn" data-pact="finder" title="Infoga ord eller data (Ctrl+K)">+ Infoga</button>
+<button type="button" class="p-btn${checkinOpen ? ' primary' : ''}" data-pact="checkin" title="1-trycks QR-incheckning och betyg">📍 Incheckning${checkinCount ? ` (${checkinCount})` : ''}</button>
 <button type="button" class="p-btn" data-pact="search" title="Sök och filtrera (Ctrl+F)">🔍</button>
 <button type="button" class="p-btn" data-pact="qr" title="QR-kod och deltagarlänk">QR</button>
 ${!compact ? `<button type="button" class="p-btn" data-pact="send" title="Skicka till annan flik eller app">Skicka ↗</button>` : ''}
@@ -194,11 +213,15 @@ export function buildPulseWordStageHtml(host, words, vizMode, compact) {
     return `<button type="button" class="free-word${sel ? ' selected' : ''}${host.highlightWordKey === key ? ' is-dup-match' : ''}" data-word-key="${esc(key)}" data-free-word="${esc(key)}" data-word-label="${esc(w.word)}" style="left:${pos.x}px;top:${pos.y}px;font-size:${size}px;--wc:${host.wordColor(w.word, i)}">${esc(w.word)} <small style="opacity:.75">${w.count}</small></button>`;
    })
    .join('');
+  const isLightMode = getStudioTheme(host.activeThemeId?.() || host.localTheme || host.getAttribute?.('theme') || 'space').mode === 'light';
   const annsHtml = Object.values(host.doc?.annotations ?? {})
    .map(a => {
     maxX = Math.max(maxX, Number(a.x) || 0);
     maxY = Math.max(maxY, Number(a.y) || 0);
-    return `<div class="free-ann ${esc(a.kind)}" data-ann-id="${esc(a.id)}" style="left:${a.x}px;top:${a.y}px;color:${esc(a.color || '#f8fafc')}">${esc(a.text)}</div>`;
+    const rawColor = String(a.color || '').trim();
+    const isLightInk = !rawColor || /^#(?:fff(?:fff)?|f8fafc|f1f5f9|e2e8f0)$/i.test(rawColor);
+    const annColor = isLightMode && isLightInk ? 'var(--stage-ink, #0f172a)' : rawColor || 'var(--stage-ink, #f8fafc)';
+    return `<div class="free-ann ${esc(a.kind)}" data-ann-id="${esc(a.id)}" style="left:${a.x}px;top:${a.y}px;color:${esc(annColor)}">${esc(a.text)}</div>`;
    })
    .join('');
   const freeW = Math.max(480, Math.round(maxX + 220));
@@ -227,12 +250,55 @@ export function buildPulseWordStageHtml(host, words, vizMode, compact) {
   .join('')}</div></div>`;
 }
 
+export function buildPulseCheckinCardHtml(host, {showStats = true} = {}) {
+ const sum = computePulseCheckinSummary(host.doc, host.me?.id || '');
+ const nums = [];
+ for (let v = sum.min; v <= sum.max; v++) nums.push(v);
+ const starsHtml = nums
+  .map(
+   v =>
+    `<button type="button" class="p-btn pulse-star-btn${sum.myRating === v ? ' on' : ''}" data-prating="${v}" aria-pressed="${sum.myRating === v ? 'true' : 'false'}" title="Ge betyg ${v}/${sum.max}">★ ${v}</button>`
+  )
+  .join('');
+ const statusHtml = sum.myCheckedIn
+  ? `<span class="pulse-checkin-badge">✓ Incheckad (${esc(sum.myCheckin?.method === 'qr' ? 'QR' : 'Klick')})</span><button type="button" class="p-btn" data-pcheckout>Checka ut</button>`
+  : '<button type="button" class="p-btn primary pulse-checkin-cta" data-pcheckin>📍 Checka in (1 tryck)</button>';
+ const statsHtml = showStats
+  ? `<span class="pulse-checkin-stats">✓ ${sum.checkinCount} incheckade · ★ ${sum.ratingCount ? `${sum.averageRating}/${sum.max} (${sum.ratingCount})` : `–/${sum.max}`}</span>`
+  : '';
+ return `<section class="pulse-checkin-card" aria-label="1-trycks QR-incheckning och betyg">
+  <div class="pulse-checkin-row">${statusHtml}${statsHtml}</div>
+  <div class="pulse-rating-row"><span class="pulse-rating-label">Betyg (${sum.min}–${sum.max}):</span><div class="pulse-rating-stars" role="group" aria-label="Betygsätt aktiviteten">${starsHtml}</div></div>
+ </section>`;
+}
+
 export function buildPulseBodyHtml(host, q, qResps, contributions, vizMode, compact, isAdmin) {
+ const facVis = host.doc?.facilitate && host.doc.facilitate.enabled !== false ? getFacilitateVisibility(host.doc.facilitate) : null;
+ const qMeta = q?.meta
+  ? projectItemMeta(q.meta, host.me?.id || '', {
+     anonymous: Boolean(facVis?.anonymous),
+     showVotes: facVis ? facVis.showVotes : true
+    })
+  : undefined;
+ const qMetaHtml = renderItemMetaBadgesHtml(qMeta, {
+  targetId: `question:${q.id}`,
+  actorId: host.me?.id || '',
+  compact: true,
+  readOnly: host.me?.role === 'viewer'
+ });
  const vizSwitcher =
   host.view === 'screen' && q.kind === 'wordcloud'
    ? `<div class="pulse-viz-switch" role="group" aria-label="Visualisering">${VIZ_MODES.map(v => `<button type="button" class="${vizMode === v.id ? 'on' : ''}" data-viz="${v.id}">${v.label}</button>`).join('')}</div>`
    : '';
- let bodyHtml = `<div class="pulse-stage-head">\n <h3 class="pulse-prompt">${esc(q.prompt)}</h3>\n ${vizSwitcher}\n</div>`;
+ let bodyHtml = `<div class="pulse-stage-head">\n <h3 class="pulse-prompt">${esc(q.prompt)}</h3>\n ${qMetaHtml}\n ${vizSwitcher}\n</div>`;
+ const showCheckinPanel = Boolean(host.doc?.checkinConfig?.enabled || host.checkinOpen);
+ const showCheckinStats = Boolean(host.doc?.resultsVisible && (!facVis || facVis.showVotes));
+ if (q.kind === 'checkin') {
+  return `${bodyHtml}${buildPulseCheckinCardHtml(host, {showStats: showCheckinStats || isAdmin})}`;
+ }
+ if (showCheckinPanel && host.view === 'participant') {
+  bodyHtml += buildPulseCheckinCardHtml(host, {showStats: showCheckinStats || isAdmin});
+ }
 
  if (host.view === 'duel') {
   const pair = host.duelCandidates(q);
@@ -301,7 +367,7 @@ export function buildPulseBodyHtml(host, q, qResps, contributions, vizMode, comp
   } else if (q.kind === 'choice') {
    const myChoice = qResps.find(r => r.userId === host.me?.id)?.value;
    bodyHtml += `<div class="pulse-bars">${q.options.map(o => `<button type="button" class="p-btn choice${myChoice === o.id ? ' voted' : ''}" data-pchoice="${esc(o.id)}"><span>${esc(o.label)}</span>${myChoice === o.id ? '<span>✓ Vald</span>' : ''}</button>`).join('')}</div>`;
-  } else {
+  } else if (q.kind === 'scale') {
    const nums = [];
    for (let v = q.min; v <= q.max; v++) nums.push(v);
    bodyHtml += `<div class="pulse-scale">${nums.map(v => `<button type="button" class="p-btn" data-pscale="${v}">${v}</button>`).join('')}</div>`;
@@ -325,9 +391,13 @@ export function buildPulseBodyHtml(host, q, qResps, contributions, vizMode, comp
       `<div class="pulse-row"><div class="pulse-row-head"><span>#${idx + 1} · ${esc(c.label)}</span><span>${c.count} (${c.pct}%)</span></div><div class="pulse-track"><div class="pulse-fill" style="width:${c.pct}%"></div></div></div>`
     )
     .join('')}</div>`;
-  } else {
+  } else if (q.kind === 'scale') {
    const st = computeScaleStats(host.doc.responses, q.id, q.min, q.max);
    bodyHtml += `<div class="pulse-scale-hero"><div><div style="font-size:12px;opacity:.7;font-weight:700">GENOMSNITT</div><div class="pulse-gauge">${st.avg} / ${q.max}</div></div><div style="font-size:13px;font-weight:700">${st.count} svar</div></div>`;
+  }
+  if (showCheckinPanel) {
+   const ci = computePulseCheckinSummary(host.doc, host.me?.id || '');
+   bodyHtml += `<div class="pulse-ticker"><span>📍 Incheckade: <strong>${ci.checkinCount} st</strong></span> · <span>★ Betyg: <strong>${ci.ratingCount ? `${ci.averageRating}/${ci.max}` : `–/${ci.max}`}</strong> (${ci.ratingCount} st)</span></div>`;
   }
  }
  return bodyHtml;
@@ -360,7 +430,8 @@ export function buildPulseFacilitatorHtml(doc) {
   .map(opt => `<button type="button" class="p-btn${cur === opt.v ? ' primary' : ''}" data-fa="limit-${opt.v}">${opt.label}</button>`)
   .join('')}</div></div>
 <div class="p-fac-sec"><h4>Timer &amp; Synlighet</h4><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="p-btn" data-fa="t1">⏱ 1 min</button><button type="button" class="p-btn" data-fa="t3">⏱ 3 min</button><button type="button" class="p-btn" data-fa="t5">⏱ 5 min</button>${doc.timer ? `<button type="button" class="p-btn" data-fa="tstop">Stoppa timer</button>` : ''}<button type="button" class="p-btn" data-fa="vis">${doc.resultsVisible ? 'Dölj resultat' : 'Visa resultat'}</button></div></div>
-<div class="p-fac-sec"><h4>Förhandsvisning av Scen i ”Svara”-läget</h4><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="p-btn ${(doc.answerPreview || 'all') === 'all' ? 'primary' : ''}" data-fa="pv-all">Visa allas ord</button><button type="button" class="p-btn ${doc.answerPreview === 'mine' ? 'primary' : ''}" data-fa="pv-mine">Visa bara egna ord</button><button type="button" class="p-btn ${doc.answerPreview === 'off' ? 'primary' : ''}" data-fa="pv-off">Stäng av förhandsvisning</button></div></div>`;
+<div class="p-fac-sec"><h4>Förhandsvisning av Scen i ”Svara”-läget</h4><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="p-btn ${(doc.answerPreview || 'all') === 'all' ? 'primary' : ''}" data-fa="pv-all">Visa allas ord</button><button type="button" class="p-btn ${doc.answerPreview === 'mine' ? 'primary' : ''}" data-fa="pv-mine">Visa bara egna ord</button><button type="button" class="p-btn ${doc.answerPreview === 'off' ? 'primary' : ''}" data-fa="pv-off">Stäng av förhandsvisning</button></div></div>
+<div class="p-fac-sec"><h4>1-trycks QR-incheckning &amp; betyg</h4><div style="display:flex;gap:8px;align-items:center"><button type="button" class="p-btn ${doc.checkinConfig?.enabled ? 'primary' : ''}" data-fa="checkin-toggle">${doc.checkinConfig?.enabled ? '✓ Incheckning aktiv (stäng av)' : 'Aktivera 1-trycks incheckning'}</button></div></div>`;
 }
 
 export function buildPulseCrosswordChooserHtml(doc, questionId, choices, meId) {

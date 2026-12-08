@@ -5,17 +5,25 @@ import {escHtml} from '../../suite/tokens.mjs';
 
 /**
  * Renderar HTML för smart cell-sammanslagning med kontextförslag och förhandsvisning.
- * @param {{ rangeRef: string, analysis: { contextLabel: string, options: Array<{id: string, label: string, previewRaw: string, previewDisplay: string, recommended?: boolean}> } }} opts
+ * @param {{ rangeRef: string, fullRangeRef?: string | null, populatedRangeRef?: string | null, scope?: 'populated' | 'full', analysis: { contextLabel: string, options: Array<{id: string, label: string, previewRaw: string, previewDisplay: string, recommended?: boolean}> } }} opts
  * @returns {string}
  */
-export function renderMergePopoverHtml({rangeRef, analysis}) {
+export function renderMergePopoverHtml({rangeRef, fullRangeRef = null, populatedRangeRef = null, scope = 'full', analysis}) {
  const opts = Array.isArray(analysis?.options) ? analysis.options : [];
  const ctxLabel = analysis?.contextLabel || `${opts.length} val`;
+ const scopeHtml =
+  populatedRangeRef && fullRangeRef
+   ? `<div class="a-merge-scope" role="group" aria-label="Omfattning för sammanslagning">
+    <button type="button" class="a-merge-scope-btn${scope === 'populated' ? ' is-active' : ''}" data-merge-scope="populated" title="Slå bara ihop celler upp till sista värdet (${escHtml(populatedRangeRef)})">Rader med värde (${escHtml(populatedRangeRef)})</button>
+    <button type="button" class="a-merge-scope-btn${scope === 'full' ? ' is-active' : ''}" data-merge-scope="full" title="Slå ihop hela det markerade området (${escHtml(fullRangeRef)})">Hela (${escHtml(fullRangeRef)})</button>
+   </div>`
+   : '';
  return `<div class="a-merge-pop" data-merge-pop role="dialog" aria-label="Välj hur cellerna ska slås ihop">
   <div class="a-color-sec-head">
    <span>⊟ Slå ihop ${escHtml(rangeRef)}</span>
    <span style="font-size:10px;opacity:.85">${escHtml(ctxLabel)}</span>
   </div>
+  ${scopeHtml}
   <div class="a-merge-list">
    ${opts
     .map(o => {
@@ -39,12 +47,19 @@ export function renderMergePopoverHtml({rangeRef, analysis}) {
 
 /**
  * Kopplar klick- och tangentbordshändelser i sammanslagnings-popoveren.
- * @param {{ popEl: HTMLElement | null, onSelectStrategy?: (id: string) => void, onCustomSeparator?: (sep: string) => void, onClose?: () => void }} [opts]
+ * @param {{ popEl?: HTMLElement | null, onSelectScope?: (scope: 'populated' | 'full') => void, onSelectStrategy?: (id: string) => void, onCustomSeparator?: (sep: string) => void, onClose?: () => void }} [opts]
  */
-export function wireMergePopover({popEl, onSelectStrategy, onCustomSeparator, onClose} = {}) {
+export function wireMergePopover({popEl, onSelectScope, onSelectStrategy, onCustomSeparator, onClose} = {}) {
  if (!popEl) return;
  popEl.addEventListener('pointerdown', e => e.stopPropagation());
  popEl.addEventListener('click', e => e.stopPropagation());
+
+ popEl.querySelectorAll('[data-merge-scope]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   const nextScope = btn.getAttribute('data-merge-scope');
+   if (nextScope === 'populated' || nextScope === 'full') onSelectScope?.(nextScope);
+  });
+ });
 
  popEl.querySelectorAll('[data-merge-strategy]').forEach(btn => {
   btn.addEventListener('click', () => {

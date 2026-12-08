@@ -1,7 +1,8 @@
 // Apple-stilren global slide-over drawer för "Mitt — Taggningar & Todos"
 // med 2-vägs live-avbockning direkt mot originaldokumenten och källhopp.
 
-import {escHtml} from './tokens.mjs';
+import {escHtml, syncOverlayThemeMode} from './tokens.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 const TOOL_LABELS = {
  whiteboard: 'Board',
@@ -11,6 +12,7 @@ const TOOL_LABELS = {
  notes: 'Notes',
  ark: 'Ark',
  source: 'Source',
+ messages: 'Messages',
  studio: 'Space'
 };
 
@@ -183,6 +185,7 @@ export function createMyInboxController({
   if (!host) return null;
   drawerEl = globalThis.document.createElement('aside');
   drawerEl.className = 'suite-mitt-drawer';
+  syncOverlayThemeMode(drawerEl, host);
   drawerEl.setAttribute('role', 'dialog');
   drawerEl.setAttribute('aria-label', 'Mitt — Taggningar & Todos');
   host.appendChild(drawerEl);
@@ -192,13 +195,15 @@ export function createMyInboxController({
  function close() {
   if (!isOpen) return;
   isOpen = false;
+  if (drawerEl) removeSuiteOverlay(drawerEl);
   drawerEl?.remove();
   drawerEl = null;
  }
 
  async function open() {
   isOpen = true;
-  ensureEl();
+  const el = ensureEl();
+  if (el) pushSuiteOverlay({el, kind: 'my-inbox', close});
   render();
   await refresh();
  }
@@ -300,7 +305,13 @@ export function createMyInboxController({
  }
 
  const onKeyDown = e => {
-  if (e.key === 'Escape' && isOpen) close();
+  if (e.key === 'Escape' && isOpen) {
+   if (drawerEl?.isConnected === false) {
+    close();
+    return;
+   }
+   handleTopSuiteOverlayEscape(e, drawerEl, close);
+  }
  };
  globalThis.addEventListener?.('keydown', onKeyDown, true);
 

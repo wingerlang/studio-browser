@@ -380,16 +380,41 @@ export function shiftRangeRefByEdit(rangeStr, {dCol = 0, dRow = 0, minCol = 0, m
  return `${prefix}${cellKey(c1, r1)}:${cellKey(c2, r2)}`;
 }
 
-/** Räkna ut `Totalt` + `=SUMMA(...)` ändringar för tabellens summeringsrad. */
+export const ARK_TABLE_TOTAL_FNS = [
+ {id: 'sum', label: 'Summa', formula: 'SUMMA'},
+ {id: 'avg', label: 'Medel', formula: 'MEDEL'},
+ {id: 'count', label: 'Antal', formula: 'ANTAL'},
+ {id: 'min', label: 'Min', formula: 'MIN'},
+ {id: 'max', label: 'Max', formula: 'MAX'},
+ {id: 'median', label: 'Median', formula: 'MEDIAN'},
+ {id: 'unique', label: 'Unika', formula: 'UNIKA'},
+ {id: 'none', label: 'Ingen', formula: null}
+];
+
+/** Räkna ut `Totalt` + summeringsformler för tabellens summeringsrad. */
 export function buildTableTotalsCells(sheet, evalCells, table, totalsRowIdx) {
  const bounds = parseTableBounds(table, sheet?.name);
  if (!bounds) return {};
  const {c1, c2, r1} = bounds;
  const dataEnd = Math.max(r1 + 1, totalsRowIdx - 1);
  const out = {};
+ const fnMap = table?.totalsFns || {};
 
  out[cellKey(c1, totalsRowIdx)] = {raw: 'Totalt', bold: true};
  for (let c = c1 + 1; c <= c2; c++) {
+  const fnId = fnMap[String(c)];
+  if (fnId === 'none') {
+   out[cellKey(c, totalsRowIdx)] = null;
+   continue;
+  }
+  const customFn = fnId ? ARK_TABLE_TOTAL_FNS.find(f => f.id === fnId && f.formula) : null;
+  if (customFn && dataEnd >= r1 + 1) {
+   out[cellKey(c, totalsRowIdx)] = {
+    raw: `=${customFn.formula}(${cellKey(c, r1 + 1)}:${cellKey(c, dataEnd)})`,
+    bold: true
+   };
+   continue;
+  }
   const colType = sheet?.columns?.[String(c)]?.type || 'text';
   let hasNumeric = ['number', 'currency', 'percent'].includes(colType);
   if (!hasNumeric) {

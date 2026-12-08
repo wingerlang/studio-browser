@@ -45,7 +45,16 @@ export declare function shiftRangeRefByEdit(rangeStr: any, { dCol, dRow, minCol,
     minCol?: number | undefined;
     minRow?: number | undefined;
 }): any;
-/** Räkna ut `Totalt` + `=SUMMA(...)` ändringar för tabellens summeringsrad. */
+export declare const ARK_TABLE_TOTAL_FNS: ({
+    id: string;
+    label: string;
+    formula: string;
+} | {
+    id: string;
+    label: string;
+    formula: null;
+})[];
+/** Räkna ut `Totalt` + summeringsformler för tabellens summeringsrad. */
 export declare function buildTableTotalsCells(sheet: any, evalCells: any, table: any, totalsRowIdx: any): {};
 /** Avgör om sista raden i tabellen redan ser ut som en summeringsrad. */
 export declare function isTotalsRowAt(sheet: any, c1: any, row: any): boolean;

@@ -1,6 +1,7 @@
 // Delad anpassad Ctrl/Cmd+F sök- och filterlist för alla Studio-verktyg.
 
 import {escHtml} from '../core/sanitize.mjs';
+import {handleTopSuiteOverlayEscape, hasOpenSuiteOverlay, isTopSuiteOverlay, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 const esc = escHtml;
 
@@ -185,11 +186,13 @@ export function createSuiteSearchController({
  });
 
  bar.addEventListener('keydown', e => {
-  e.stopPropagation();
   if (e.key === 'Escape') {
-   e.preventDefault();
-   api.close();
-  } else if (e.key === 'Enter' && state.matched > 0) {
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(bar)) return;
+   handleTopSuiteOverlayEscape(e, bar, api.close);
+   return;
+  }
+  e.stopPropagation();
+  if (e.key === 'Enter' && state.matched > 0) {
    e.preventDefault();
    const delta = e.shiftKey ? -1 : 1;
    state.activeIndex = (state.activeIndex + delta + state.matched) % state.matched;
@@ -224,6 +227,7 @@ export function createSuiteSearchController({
     bar.hidden = false;
     api.refreshPeople();
    }
+   pushSuiteOverlay({el: bar, kind: 'search-bar', close: api.close});
    emitChange();
    const inp = /** @type {HTMLInputElement | null} */ (bar.querySelector('[data-sf-query]'));
    inp?.focus();
@@ -232,6 +236,7 @@ export function createSuiteSearchController({
   close() {
    if (!state.open) return;
    state.open = false;
+   removeSuiteOverlay(bar);
    state.query = '';
    state.type = 'all';
    state.person = 'all';

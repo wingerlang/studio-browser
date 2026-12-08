@@ -1,11 +1,13 @@
 // Kopplingspilar och inbäddade verktygskort för Concept | Board (0 .innerHTML).
 
 import {escHtml} from '../../core/sanitize.mjs';
+import {mountToolAddonHost} from '../../suite/toolAddonHost.mjs';
 import {icon} from './icons.mjs';
 import {openEmbedFocus} from './panels.mjs';
 import {embedMatchesParticipant} from './participantsDrawer.mjs';
 
 const esc = escHtml;
+const embedAddonHosts = new WeakMap();
 
 export function getBoardConnectorBox(el, id) {
  const n = el.doc?.notes[id];
@@ -289,8 +291,36 @@ export function renderBoardEmbeds(el) {
     `<header class="embed-head"><span class="em-title">${esc(emb.title)}</span>${emb.mergedFromTab ? `<span class="merge-origin-pill" title="Sammanslagen från fliken ${esc(emb.mergedFromTab)}">Från ${esc(emb.mergedFromTab)}</span>` : ''}${emb.visibility === 'snapshot' ? '<span class="chip">Snapshot</span>' : ''}${canEditEmbed ? `<button type="button" class="btn sm" data-em-act="frameless">${emb.frameless ? 'Visa ram' : 'Bara moln'}</button>` : ''}<button type="button" class="btn sm" data-em-act="focus">Expandera</button>${canEditEmbed ? `<button type="button" class="mini" data-em-act="del" aria-label="Ta bort inbäddning">${icon('trash', 12)}</button>` : ''}</header><div class="embed-body"></div>${el.isAdmin || emb.authorId === el.me?.id ? '<div class="resize" aria-hidden="true"></div><div class="resize-e" aria-hidden="true"></div><div class="resize-s" aria-hidden="true"></div>' : ''}`
    );
    const body = card.querySelector('.embed-body');
+   const prevAddonHost = embedAddonHosts.get(card);
+   if (prevAddonHost) {
+    prevAddonHost.destroy();
+    embedAddonHosts.delete(card);
+   }
    if (emb.masked) el._setNodeHtml(body, `<div class="embed-locked"><b>${esc(emb.title)}</b><span>Endast för inloggade organisationsmedlemmar</span></div>`);
    else if ((emb.tool === 'mindmap' || emb.tool === 'pulse' || emb.tool === 'ark') && emb.roomId) {
+    if (emb.tool === 'ark' && body) {
+     const addonBar = document.createElement('div');
+     addonBar.className = 'embed-addon-bar';
+     body.append(addonBar);
+     embedAddonHosts.set(
+      card,
+      mountToolAddonHost(addonBar, {
+       tool: 'ark',
+       hostTool: 'whiteboard',
+       documentId: emb.roomId,
+       embedded: true,
+       surface: 'embeddedBar',
+       canEdit: canEditEmbed,
+       audienceView: el.isAnonymizedView(),
+       capabilities: el.isAdmin ? ['facilitate'] : [],
+       allowPickAddons: true,
+       dispatchOp: op => {
+        el.dispatchEvent(new CustomEvent('studio-ark-op', {bubbles: true, composed: true, detail: {roomId: emb.roomId, tool: 'ark', op}}));
+        return true;
+       }
+      })
+     );
+    }
     const tag = emb.tool === 'mindmap' ? 'emergens-mindmap' : emb.tool === 'ark' ? 'emergens-ark' : 'emergens-pulse';
     const child = document.createElement(tag);
     child.setAttribute('mode', emb.tool === 'ark' ? 'widget' : 'card');
@@ -331,6 +361,8 @@ export function renderBoardEmbeds(el) {
  }
  for (const [id, node] of el.embedEls) {
   if (!seen.has(id)) {
+   embedAddonHosts.get(node)?.destroy?.();
+   embedAddonHosts.delete(node);
    node.remove();
    el.embedEls.delete(id);
   }

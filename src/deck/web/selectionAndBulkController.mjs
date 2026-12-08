@@ -1,6 +1,7 @@
 // Selektion, person-chips, rumslig layout, överföring och bulk-bar för Concept | Deck (0 .innerHTML).
 
 import {PERSON_CHIP_VIEWS, PERSON_CHIP_VIEW_LABELS, rewritePersonViewsInText, textHasPersonChips} from '../../suite/conceptChips.mjs';
+import {rewritePersonAvatarInText} from '../../suite/conceptChipsClassify.mjs';
 import {escHtml} from '../../core/sanitize.mjs';
 import {
  computePackLayout,
@@ -151,12 +152,16 @@ export function slideHasPersonChips(el, slide) {
 export function bulkRewriteDeckPersonViews(el, slides, viewMode) {
  if (!viewMode || !el.canInteractiveEdit) return;
  const catalog = el._graphCatalog;
+ const rewrite =
+  viewMode === 'hide-avatar' || viewMode === 'show-avatar'
+   ? txt => rewritePersonAvatarInText(txt, viewMode === 'hide-avatar', {catalog})
+   : txt => rewritePersonViewsInText(txt, viewMode, {catalog});
  const ops = [];
  for (const slide of slides) {
   const patch = {};
   for (const f of ['title', 'subtitle', 'body', 'leftTitle', 'leftBody', 'rightTitle', 'rightBody', 'quoteAuthor', 'notes']) {
    if (typeof slide[f] !== 'string' || !slide[f]) continue;
-   const nextVal = rewritePersonViewsInText(slide[f], viewMode, {catalog});
+   const nextVal = rewrite(slide[f]);
    if (nextVal !== slide[f]) patch[f] = nextVal;
   }
   if (Array.isArray(slide.kpis)) {
@@ -167,7 +172,7 @@ export function bulkRewriteDeckPersonViews(el, slides, viewMode) {
     const nextK = {...k};
     for (const kf of ['value', 'label']) {
      if (typeof k[kf] === 'string' && k[kf]) {
-      const nv = rewritePersonViewsInText(k[kf], viewMode, {catalog});
+      const nv = rewrite(k[kf]);
       if (nv !== k[kf]) {
        nextK[kf] = nv;
        changed = true;
@@ -183,7 +188,7 @@ export function bulkRewriteDeckPersonViews(el, slides, viewMode) {
   if (Array.isArray(slide.freeBlocks)) {
    for (const fb of slide.freeBlocks) {
     if (typeof fb?.text !== 'string' || !fb.text) continue;
-    const nextFbText = rewritePersonViewsInText(fb.text, viewMode, {catalog});
+    const nextFbText = rewrite(fb.text);
     if (nextFbText !== fb.text) ops.push({type: 'slide.updateFreeBlock', slideId: slide.id, blockId: fb.id, patch: {text: nextFbText}});
    }
   }
@@ -426,7 +431,7 @@ export function updateDeckBulkBar(el, wrap) {
  const selectedSlides = ids.map(id => slides.find(s => s.id === id)).filter(Boolean);
  const hasPersons = el.canInteractiveEdit && selectedSlides.some(s => slideHasPersonChips(el, s));
  const personSelectHtml = hasPersons
-  ? `<select class="suite-bulk-btn" data-bulk-person-view aria-label="Byt visningsläge på personer" title="Byt visningsläge för alla personer i markerade slides"><option value="">Personer: @Handle ▾</option>${PERSON_CHIP_VIEWS.map(v => `<option value="${v}">${escHtml(PERSON_CHIP_VIEW_LABELS[v])}</option>`).join('')}</select>`
+  ? `<select class="suite-bulk-btn" data-bulk-person-view aria-label="Byt visningsläge på personer" title="Byt visningsläge för alla personer i markerade slides"><option value="">Personer: @Handle ▾</option>${PERSON_CHIP_VIEWS.map(v => `<option value="${v}">${escHtml(PERSON_CHIP_VIEW_LABELS[v])}</option>`).join('')}<option value="hide-avatar">Utan initialer</option><option value="show-avatar">Med initialer</option></select>`
   : '';
  const actions = [
   ...(el.canInteractiveEdit ? [{id: 'dup', label: 'Duplicera', title: 'Duplicera markerade slides'}] : []),

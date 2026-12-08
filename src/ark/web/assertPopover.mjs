@@ -1,6 +1,7 @@
 // Popover och statuspiller för modellkontroller (=ASSERT / =KONTROLL) i Concept | Ark.
 // Genererar rena HTML-strängar utan direkt DOM-injektion.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 
 /**
@@ -14,8 +15,8 @@ export function renderAssertPillHtml(summary, open = false) {
  if (total <= 0) return '';
  const failed = Number(summary?.failed) || 0;
  const cls = failed > 0 ? 'a-assert-pill is-fail' : 'a-assert-pill is-pass';
- const text = failed > 0 ? `⚠ ${failed} ${failed === 1 ? 'bruten kontroll' : 'brutna kontroller'}` : `✓ ${total}/${total} kontroller`;
- return `<button type="button" class="${cls}${open ? ' on' : ''}" data-action="assert-pop" title="Visa modellkontroller (=KONTROLL / =ASSERT)">${escHtml(text)}</button>`;
+ const text = failed > 0 ? `${failed} ${failed === 1 ? 'bruten kontroll' : 'brutna kontroller'}` : `${total}/${total} kontroller`;
+ return `<button type="button" class="${cls}${open ? ' on' : ''}" data-action="assert-pop" title="Visa modellkontroller (=KONTROLL / =ASSERT)">${iconSvg(failed > 0 ? 'alert' : 'check', {size: 12})}<span>${escHtml(text)}</span></button>`;
 }
 
 /**
@@ -33,7 +34,7 @@ export function renderAssertPopoverHtml({summary = null, canEdit = false} = {}) 
   ? items
      .map(
       it => `<button type="button" class="a-assert-row${it.passed ? ' is-pass' : ' is-fail'}" data-assert-jump-sheet="${escHtml(it.sheetId)}" data-assert-jump-key="${escHtml(it.key)}" title="${escHtml(it.raw)}">
-       <span class="a-assert-ico">${it.passed ? '✓' : '✕'}</span>
+       <span class="a-assert-ico">${iconSvg(it.passed ? 'check' : 'x', {size: 12})}</span>
        <span class="a-assert-meta">
         <strong>${escHtml(it.label || it.key)}</strong>
         <small>${escHtml(it.passed ? it.okLabel : it.message)}</small>
@@ -62,7 +63,7 @@ export function renderAssertPopoverHtml({summary = null, canEdit = false} = {}) 
 
 /**
  * Kopplar klickhändelser inuti modellkontroll-popoveren.
- * @param {{ popEl: HTMLElement | null, onJumpCell?: (sheetId: string, key: string) => void, onQuickAdd?: () => void }} [opts]
+ * @param {{ popEl?: HTMLElement | null, onJumpCell?: (sheetId: string, key: string) => void, onQuickAdd?: () => void }} [opts]
  */
 export function wireAssertPopover({popEl, onJumpCell, onQuickAdd} = {}) {
  if (!popEl) return;

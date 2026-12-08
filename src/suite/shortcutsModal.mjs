@@ -2,7 +2,8 @@
 // Ren ESM utan externa beroenden; använder svitens delade `.suite-info-*`-modalmönster.
 
 import {normalizeBrandToolKey, toolFullName, toolShortName} from './brand.mjs';
-import {trackOpenSuiteModal} from './toolElementBase.mjs';
+import {syncOverlayThemeMode} from './themes.mjs';
+import {handleTopSuiteOverlayEscape, pushSuiteOverlay, removeSuiteOverlay, trackOpenSuiteModal} from './toolElementBase.mjs';
 
 const CANVAS_TOOLS = new Set(['deck', 'whiteboard', 'mindmap']);
 
@@ -220,6 +221,7 @@ export function openShortcutsModal(mountEl, {tool = 'deck', initialTab = 'all'} 
 
  const backdrop = doc.createElement('div');
  backdrop.className = 'suite-info-backdrop suite-shortcuts-backdrop';
+ syncOverlayThemeMode(backdrop, mountEl);
  backdrop.setAttribute('role', 'dialog');
  backdrop.setAttribute('aria-modal', 'true');
  backdrop.setAttribute('aria-label', `Hjälp och kortkommandon i ${toolFullName(norm)}`);
@@ -356,21 +358,18 @@ export function openShortcutsModal(mountEl, {tool = 'deck', initialTab = 'all'} 
  backdrop.append(dialog);
 
  const close = () => {
-  registerModalOpen(backdrop, false);
+  removeSuiteOverlay(backdrop);
   globalThis.removeEventListener?.('keydown', onKeyDown, true);
   backdrop.remove();
  };
 
  const onKeyDown = e => {
-  if (!backdrop.isConnected) {
+  if (backdrop.isConnected === false) {
    close();
    return;
   }
   if (e.key === 'Escape') {
-   e.preventDefault();
-   e.stopPropagation();
-   e.stopImmediatePropagation?.();
-   close();
+   handleTopSuiteOverlayEscape(e, backdrop, close);
   }
  };
 
@@ -381,7 +380,7 @@ export function openShortcutsModal(mountEl, {tool = 'deck', initialTab = 'all'} 
  });
 
  globalThis.addEventListener?.('keydown', onKeyDown, true);
- registerModalOpen(backdrop, true);
+ pushSuiteOverlay({el: backdrop, kind: 'shortcuts', close});
  root.append(backdrop);
  globalThis.requestAnimationFrame?.(() => closeBtn.focus?.());
 

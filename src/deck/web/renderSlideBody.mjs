@@ -2,8 +2,10 @@
 
 import {escHtml} from '../../core/sanitize.mjs';
 import {qrSvg} from '../../qr/qr.mjs';
+import {DECK_CHART_TYPES, DECK_CHART_TYPE_LABELS, renderAnimatedChartHtml} from '../animatedCharts.mjs';
 import {computeAutoToc} from '../model.mjs';
 import {EVENT_SOURCE_LABELS} from './deckConstants.mjs';
+import {renderSlideDataFrontHtml} from './renderSlideBack.mjs';
 
 const esc = escHtml;
 
@@ -15,6 +17,14 @@ export function renderDeckSlideBodyHtml(el, slide, curIdx = 0) {
    ? `<div ${el.blockAttrs(slide, 'subtitle')}><div class="${el.revealClass(slide, 1, 'subtitle')}">${el.gripHtml('subtitle')}${el.objFxBtn(slide, 'subtitle')}${el.blockResizeHandleHtml('subtitle')}<p class="sub" ${el.inlineAttrs('subtitle', 'Klicka för att lägga till underrubrik…', slide.subtitle || '')}>${el.rich(slide.subtitle || '', slide, curIdx)}</p></div></div>`
    : '';
 
+ if (slide.dataSourceId && slide.dataView?.mode && slide.dataView.mode !== 'none') {
+  const ds = (el.doc?.dataSources || []).find(d => d.id === slide.dataSourceId);
+  if (ds) {
+   return `${titleHtml}${slide.subtitle ? subHtml : ''}${renderSlideDataFrontHtml(el, slide, curIdx, ds)}`;
+  }
+ }
+
+ if (slide.layout === 'canvas') return '';
  if (slide.layout === 'title') return `${titleHtml}${subHtml}`;
  if (slide.layout === 'toc') {
   const toc = computeAutoToc(el.doc, {tocSlideId: slide.id, fallbackOfficeName: el.officeFallback});
@@ -248,6 +258,38 @@ export function renderDeckSlideBodyHtml(el, slide, curIdx = 0) {
     <div ${el.blockAttrs(slide, 'body')}>
      <div class="deck-source-head"><span class="deck-source-status ${isSnapshot ? 'is-snapshot' : ''}">${esc(statusLabel)}</span>${controls}</div>
      ${bodyMarkup}
+    </div>`;
+ }
+ if (slide.layout === 'chart') {
+  const curType = slide.chart?.type || 'bar';
+  const chartAnimKey = `${slide.id}:${el._chartAnimSeq || 0}`;
+  const shouldAnimateChart = el._lastAnimatedChartKey !== chartAnimKey;
+  el._lastAnimatedChartKey = chartAnimKey;
+  const toolbar =
+   !el.presenting && el.canInteractiveEdit
+    ? `<div class="deck-chart-bar">
+       <div class="deck-chart-type-pills" role="group" aria-label="Diagramtyp">
+        ${DECK_CHART_TYPES.map(t => `<button type="button" class="deck-btn sm ${curType === t ? 'primary' : ''}" data-chart-type="${esc(t)}">${esc(DECK_CHART_TYPE_LABELS[t] || t)}</button>`).join('')}
+       </div>
+       <div class="deck-row">
+        <button type="button" class="deck-btn sm" data-chart-replay title="Spela upp animation igen">▶ Spela</button>
+        <button type="button" class="deck-btn sm" data-act="edit">✎ Redigera data</button>
+       </div>
+      </div>`
+    : `<div class="deck-chart-bar deck-chart-bar-present">
+       <button type="button" class="deck-btn sm" data-chart-replay title="Spela upp animation igen">▶ Spela animation</button>
+      </div>`;
+  const chartHtml = renderAnimatedChartHtml(slide.chart, {
+   themeId: el.activeThemeId(),
+   accent: slide.accent,
+   animKey: el._chartAnimSeq || 0,
+   animate: shouldAnimateChart
+  });
+  return `${titleHtml}${slide.subtitle ? subHtml : ''}
+    <div ${el.blockAttrs(slide, 'body', 'deck-chart-block')}>
+     ${el.gripHtml('body')}${el.objFxBtn(slide, 'body')}${el.blockResizeHandleHtml('body')}
+     ${toolbar}
+     ${chartHtml}
     </div>`;
  }
  const lines = String(slide.body || '')

@@ -1,6 +1,7 @@
 // Hjälpare för popover "Välj vad som visas" (diagram, tabell, text, värden och formler) i Concept | Ark.
 // Genererar rena HTML-strängar utan direkt DOM-injektion.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml} from '../../suite/tokens.mjs';
 import {VIEW_LAYER_PRESETS, detectActiveViewPreset, isDefaultViewLayers, normalizeViewLayers} from '../viewLayers.mjs';
 
@@ -14,10 +15,18 @@ const LAYER_TOGGLES = Object.freeze([
 
 /**
  * Renderar HTML för visningslager-popoveren i Concept | Ark.
- * @param {{ layers?: any, chartCount?: number, formulaCount?: number }} [opts]
+ * @param {{ layers?: any, chartCount?: number, formulaCount?: number, allowReactions?: boolean, canToggleReactions?: boolean, hasHistory?: boolean, timelineOpen?: boolean }} [opts]
  * @returns {string}
  */
-export function renderViewLayersPopoverHtml({layers = null, chartCount = 0, formulaCount = 0} = {}) {
+export function renderViewLayersPopoverHtml({
+ layers = null,
+ chartCount = 0,
+ formulaCount = 0,
+ allowReactions = false,
+ canToggleReactions = true,
+ hasHistory = false,
+ timelineOpen = false
+} = {}) {
  const cur = normalizeViewLayers(layers);
  const activePreset = detectActiveViewPreset(cur);
  const isDefault = isDefaultViewLayers(cur);
@@ -48,6 +57,19 @@ export function renderViewLayersPopoverHtml({layers = null, chartCount = 0, form
    ).join('')}
   </div>
 
+  <div class="a-calc-toggles">
+   <div class="a-calc-sub-lbl">Interaktion</div>
+   <label class="a-tbl-val-item">
+    <input type="checkbox" class="a-chk" data-view-toggle-reactions ${allowReactions ? 'checked' : ''} ${canToggleReactions ? '' : 'disabled'}>
+    <span>Tillåt emojis &amp; röstningar</span>
+   </label>
+   ${
+    hasHistory
+     ? `<button type="button" class="a-calc-opt${timelineOpen ? ' on' : ''}" data-view-toggle-timeline title="Visa eller dölj redigeringstidslinjen (Alt+T)">${iconSvg('history', {size: 13})}<span>Historik &amp; Tidsresa</span></button>`
+     : ''
+   }
+  </div>
+
   ${
    !isDefault
     ? `<div style="display:flex;justify-content:flex-end">
@@ -60,9 +82,9 @@ export function renderViewLayersPopoverHtml({layers = null, chartCount = 0, form
 
 /**
  * Kopplar klick- och kryssrutehändelser i visningslager-popoveren.
- * @param {{ popEl: HTMLElement | null, onPreset?: (id: string) => void, onToggle?: (key: string, checked: boolean) => void, onReset?: () => void }} [opts]
+ * @param {{ popEl?: HTMLElement | null, onPreset?: (id: string) => void, onToggle?: (key: string, checked: boolean) => void, onToggleReactions?: (enabled: boolean) => void, onToggleTimeline?: () => void, onReset?: () => void }} [opts]
  */
-export function wireViewLayersPopover({popEl, onPreset, onToggle, onReset} = {}) {
+export function wireViewLayersPopover({popEl, onPreset, onToggle, onToggleReactions, onToggleTimeline, onReset} = {}) {
  if (!popEl) return;
  popEl.addEventListener('pointerdown', e => e.stopPropagation());
  popEl.addEventListener('click', e => e.stopPropagation());
@@ -80,6 +102,13 @@ export function wireViewLayersPopover({popEl, onPreset, onToggle, onReset} = {})
    if (key) onToggle?.(key, Boolean(/** @type {HTMLInputElement} */ (chk).checked));
   });
  });
+
+ popEl.querySelector('[data-view-toggle-reactions]')?.addEventListener('change', ev => {
+  const input = /** @type {HTMLInputElement | null} */ (ev.currentTarget);
+  onToggleReactions?.(Boolean(input?.checked));
+ });
+
+ popEl.querySelector('[data-view-toggle-timeline]')?.addEventListener('click', () => onToggleTimeline?.());
 
  popEl.querySelector('[data-view-reset]')?.addEventListener('click', () => onReset?.());
 }

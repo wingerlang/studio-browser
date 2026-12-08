@@ -6,6 +6,14 @@ import {cellKey, parseCellKey, parseRangeRef} from './formulaRanges.mjs';
 import {canEditArk, makeCell, nextId, safeStr} from './modelState.mjs';
 import {ARK_VISIBILITIES, ARK_WIDGET_KINDS, snapshotArkInputs} from './scenarios.mjs';
 import {buildTableTotalsCells, isTotalsRowAt, parseTableBounds, restoreTableSortOrderInSheet, sortTableRowsInSheet} from './tables.mjs';
+import {
+ addTableCalculatedColumn,
+ aggregateTableInSheet,
+ applyTableSnapshotToSheet,
+ deduplicateTableRowsInSheet,
+ reverseTableRowsInSheet,
+ transposeTableInSheet
+} from './tableSmartOps.mjs';
 
 export function applyWidgetOp(next, doc, op, actor) {
  switch (op.type) {
@@ -184,6 +192,19 @@ export function applyWidgetOp(next, doc, op, actor) {
      updated.range = `${parsed.start.key}:${parsed.end.key}`;
     }
    }
+   if (op.patch.totalsFns !== undefined && op.patch.totalsFns && typeof op.patch.totalsFns === 'object') {
+    updated.totalsFns = {...op.patch.totalsFns};
+    const bounds = parseTableBounds(updated, sheet.name);
+    if (bounds && updated.showTotalsRow) {
+     const totalsRowIdx = isTotalsRowAt(sheet, bounds.c1, bounds.r2) ? bounds.r2 : bounds.r2;
+     const ev = evaluateSheet(next, sheet.id);
+     const totalsCells = buildTableTotalsCells(sheet, ev.cells, updated, totalsRowIdx);
+     for (const [k, cell] of Object.entries(totalsCells)) {
+      if (cell === null) delete sheet.cells[k];
+      else sheet.cells[k] = cell;
+     }
+    }
+   }
    if (op.patch.showTotalsRow !== undefined) {
     const nextTotals = Boolean(op.patch.showTotalsRow);
     const bounds = parseTableBounds(updated, sheet.name);
@@ -198,7 +219,8 @@ export function applyWidgetOp(next, doc, op, actor) {
      const ev = evaluateSheet(next, sheet.id);
      const totalsCells = buildTableTotalsCells(sheet, ev.cells, updated, totalsRowIdx);
      for (const [k, cell] of Object.entries(totalsCells)) {
-      sheet.cells[k] = cell;
+      if (cell === null) delete sheet.cells[k];
+      else sheet.cells[k] = cell;
      }
      updated.showTotalsRow = true;
     } else if (bounds && !nextTotals && tbl.showTotalsRow) {
@@ -213,6 +235,63 @@ export function applyWidgetOp(next, doc, op, actor) {
     }
    }
    sheet.tables[op.tableId] = updated;
+   return next;
+  }
+  case 'table:reverse': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = reverseTableRowsInSheet(next, sid, op.tableId);
+   return res.ok ? next : doc;
+  }
+  case 'table:transpose': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = transposeTableInSheet(next, sid, op.tableId);
+   return res.ok ? next : doc;
+  }
+  case 'table:dedupe': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = deduplicateTableRowsInSheet(next, sid, op.tableId, op.keyCol);
+   return res.ok ? next : doc;
+  }
+  case 'table:addCalcCol': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = addTableCalculatedColumn(next, sid, op.tableId, {
+    calcKind: op.calcKind,
+    sourceCol: op.sourceCol
+   });
+   return res.ok ? next : doc;
+  }
+  case 'table:aggregate': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   const res = aggregateTableInSheet(next, sid, op.tableId, {
+    groupCol: op.groupCol,
+    valueCol: op.valueCol,
+    aggFns: op.aggFns,
+    target: op.target,
+    newSheetId: op.newSheetId || nextId('sh'),
+    newTableId: op.newTableId || nextId('tbl')
+   });
+   return res.ok ? next : doc;
+  }
+  case 'table:restoreSnapshot': {
+   if (!canEditArk(next, actor)) return doc;
+   const sid = op.sheetId || next.activeSheetId;
+   if (op.deleteSheetId && next.sheets?.[op.deleteSheetId]) {
+    next.sheets = {...next.sheets};
+    delete next.sheets[op.deleteSheetId];
+    next.sheetOrder = (next.sheetOrder || []).filter(id => id !== op.deleteSheetId);
+    if (next.activeSheetId === op.deleteSheetId) {
+     next.activeSheetId = next.sheets[sid] ? sid : next.sheetOrder[0];
+    }
+    return next;
+   }
+   const sheet = next.sheets?.[sid];
+   if (!sheet || !op.snapshot) return doc;
+   applyTableSnapshotToSheet(sheet, op.snapshot, {removeTableId: op.removeTableId || null});
    return next;
   }
   case 'table:delete': {
@@ -256,6 +335,39 @@ export function applyWidgetOp(next, doc, op, actor) {
    const chartType = op.chartType ?? existing?.type ?? 'bar';
    const type = ARK_CHART_TYPES.includes(chartType) ? chartType : (existing?.type ?? 'bar');
    const canonRange = `${parsed.start.key}:${parsed.end.key}`;
+   const labelCol =
+    op.labelCol === null
+     ? null
+     : op.labelCol !== undefined && Number.isInteger(Number(op.labelCol)) && Number(op.labelCol) >= 0
+       ? Math.trunc(Number(op.labelCol))
+       : (existing?.labelCol ?? null);
+   const valueCols =
+    op.valueCols === null
+     ? null
+     : Array.isArray(op.valueCols)
+       ? [...new Set(op.valueCols.map(n => Math.trunc(Number(n))).filter(n => Number.isInteger(n) && n >= 0))]
+       : (existing?.valueCols ?? null);
+   const switchRowsCols = op.switchRowsCols !== undefined ? Boolean(op.switchRowsCols) : Boolean(existing?.switchRowsCols);
+   const rawExtra = op.extraSeries !== undefined ? op.extraSeries : existing?.extraSeries;
+   const extraSeries = Array.isArray(rawExtra)
+    ? rawExtra
+       .filter(
+        entry =>
+         entry &&
+         ((typeof entry.range === 'string' && entry.range.trim() !== '') ||
+          (typeof entry.cell === 'string' && entry.cell.trim() !== '') ||
+          (typeof entry.value === 'number' && Number.isFinite(entry.value)))
+       )
+       .slice(0, 12)
+       .map((entry, idx) => ({
+        id: safeStr(entry.id || `xs_${idx}`).replace(/[^A-Za-z0-9_-]/g, '') || `xs_${idx}`,
+        kind: entry.kind === 'point' ? 'point' : 'series',
+        ...(typeof entry.range === 'string' && entry.range.trim() ? {range: safeStr(entry.range).trim().toUpperCase()} : {}),
+        ...(typeof entry.cell === 'string' && entry.cell.trim() ? {cell: safeStr(entry.cell).trim().toUpperCase()} : {}),
+        ...(typeof entry.value === 'number' && Number.isFinite(entry.value) ? {value: entry.value} : {}),
+        ...(safeStr(entry.label).trim() ? {label: safeStr(entry.label).trim().slice(0, 60)} : {})
+       }))
+    : [];
    sheet.charts[id] = {
     id,
     title:
@@ -265,6 +377,10 @@ export function applyWidgetOp(next, doc, op, actor) {
     type,
     range: canonRange,
     tableId: op.tableId !== undefined ? (op.tableId ? safeStr(op.tableId) : null) : (existing?.tableId ?? null),
+    labelCol,
+    ...(valueCols && valueCols.length > 0 ? {valueCols} : {}),
+    ...(switchRowsCols ? {switchRowsCols: true} : {}),
+    ...(extraSeries.length > 0 ? {extraSeries} : {}),
     excludeTotals: op.excludeTotals !== undefined ? Boolean(op.excludeTotals) : (existing?.excludeTotals ?? true),
     showValues: op.showValues !== undefined ? Boolean(op.showValues) : (existing?.showValues ?? true),
     showLegend: op.showLegend !== undefined ? Boolean(op.showLegend) : (existing?.showLegend ?? true),

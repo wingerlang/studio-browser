@@ -2,7 +2,12 @@
 
 const reduceMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function toast(root, text, {tone = 'info', ms, actionLabel = '', actionHref = '', onAction = null} = {}) {
+/**
+ * @param {HTMLElement} root
+ * @param {string} text
+ * @param {{ tone?: string, ms?: number, actionLabel?: string, actionHref?: string, onAction?: (() => void) | null }} [opts]
+ */
+export function toast(root, text, {tone = 'info', ms = undefined, actionLabel = '', actionHref = '', onAction = null} = {}) {
  let stack = root.querySelector('.toasts');
  if (!stack) {
   stack = document.createElement('div');
@@ -37,13 +42,15 @@ export function toast(root, text, {tone = 'info', ms, actionLabel = '', actionHr
   actEl.className = 'toast-action';
   actEl.textContent = actionLabel;
   if (actEl.tagName === 'A') {
-   actEl.href = actionHref;
-   actEl.target = '_blank';
-   actEl.rel = 'noopener';
-   actEl.addEventListener('click', () => dismiss());
+   const linkEl = /** @type {HTMLAnchorElement} */ (actEl);
+   linkEl.href = actionHref;
+   linkEl.target = '_blank';
+   linkEl.rel = 'noopener';
+   linkEl.addEventListener('click', () => dismiss());
   } else {
-   actEl.type = 'button';
-   actEl.addEventListener('click', ev => {
+   const btnEl = /** @type {HTMLButtonElement} */ (actEl);
+   btnEl.type = 'button';
+   btnEl.addEventListener('click', ev => {
     ev.stopPropagation();
     onAction?.();
     dismiss();
@@ -59,7 +66,14 @@ export function toast(root, text, {tone = 'info', ms, actionLabel = '', actionHr
  return el;
 }
 
-/** Emojis som sprutar ut från en punkt (skärmkoordinater i root). */
+/**
+ * Emojis som sprutar ut från en punkt (skärmkoordinater i root).
+ * @param {HTMLElement} root
+ * @param {number} x
+ * @param {number} y
+ * @param {string | string[]} [emoji]
+ * @param {number} [count]
+ */
 export function burst(root, x, y, emoji = '🎉', count = 14) {
  if (reduceMotion()) count = 3;
  for (let i = 0; i < count; i++) {
@@ -99,25 +113,27 @@ export function confetti(root, count = 120) {
 
 /** Stor nedräkning mitt på skärmen: 3, 2, 1 och sedan valfri text. */
 export function countdown(root, finalText = 'Avslöjat!') {
- return new Promise(resolve => {
-  const el = document.createElement('div');
-  el.className = 'countdown';
-  root.append(el);
-  const steps = reduceMotion() ? [finalText] : ['3', '2', '1', finalText];
-  let i = 0;
-  const next = () => {
-   if (i >= steps.length) {
-    el.remove();
-    resolve();
-    return;
-   }
-   el.textContent = steps[i];
-   el.classList.remove('pop');
-   void el.offsetWidth;
-   el.classList.add('pop');
-   i++;
-   setTimeout(next, i === steps.length ? 900 : 650);
-  };
-  next();
- });
+ return new Promise(
+  /** @param {(value?: void) => void} resolve */ resolve => {
+   const el = document.createElement('div');
+   el.className = 'countdown';
+   root.append(el);
+   const steps = reduceMotion() ? [finalText] : ['3', '2', '1', finalText];
+   let i = 0;
+   const next = () => {
+    if (i >= steps.length) {
+     el.remove();
+     resolve();
+     return;
+    }
+    el.textContent = steps[i];
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    el.classList.add('pop');
+    i++;
+    setTimeout(next, i === steps.length ? 900 : 650);
+   };
+   next();
+  }
+ );
 }

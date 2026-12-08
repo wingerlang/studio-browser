@@ -120,6 +120,12 @@ function formatDeckSlidesMarkdown(title, slideCount, qaCount, slides) {
     lines.push(`- **${k.value}** — ${k.label}${k.source ? ` _(${k.source})_` : ''}`);
    }
    if (s.body) lines.push('', s.body);
+  } else if (s.layout === 'chart' && s.chart) {
+   lines.push('');
+   const unit = s.chart.unit ? ` ${s.chart.unit}` : '';
+   for (const it of s.chart.items ?? []) lines.push(`- **${it.label}**: ${it.value}${unit}`);
+  } else if (s.layout === 'canvas' && (s.freeBlocks ?? []).some(fb => fb.text)) {
+   // Canvas-slides exporterar textblocken nedan utan att dubblera body
   } else if (s.body) {
    lines.push('');
    lines.push(s.body);
@@ -159,7 +165,7 @@ export function deckToHtml(state) {
  const rep = buildDeckReport(state);
  const sections = rep.slides
   .map(s => {
-   let inner = `<p style="white-space:pre-wrap">${esc(s.body)}</p>`;
+   let inner = s.layout === 'canvas' && (s.freeBlocks ?? []).some(fb => fb.text) ? '' : `<p style="white-space:pre-wrap">${esc(s.body)}</p>`;
    if (s.layout === 'split') {
     inner = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px"><div><h3>${esc(s.leftTitle)}</h3><p style="white-space:pre-wrap">${esc(s.leftBody)}</p></div><div><h3>${esc(s.rightTitle)}</h3><p style="white-space:pre-wrap">${esc(s.rightBody)}</p></div></div>`;
    } else if (s.layout === 'quote') {
@@ -175,6 +181,9 @@ export function deckToHtml(state) {
     inner = `<ul>${(s.spotlight?.facts ?? []).map(f => `<li><strong>${esc(f.label)}:</strong> ${esc(f.value)}</li>`).join('')}</ul>`;
    } else if (s.layout === 'kpi-digest') {
     inner = `<div style="display:flex;gap:12px;flex-wrap:wrap;margin:10px 0">${(s.kpis ?? []).map(k => `<div style="border:1px solid #cbd5e1;padding:10px 14px;min-width:140px"><div style="font-size:20px;font-weight:800">${esc(k.value)}</div><div>${esc(k.label)}</div></div>`).join('')}</div>${s.body ? `<p style="white-space:pre-wrap">${esc(s.body)}</p>` : ''}`;
+   } else if (s.layout === 'chart' && s.chart) {
+    const unit = s.chart.unit ? ` ${esc(s.chart.unit)}` : '';
+    inner = `<ul>${(s.chart.items ?? []).map(it => `<li><strong>${esc(it.label)}:</strong> ${esc(String(it.value))}${unit}</li>`).join('')}</ul>`;
    }
    const extraHtml = (s.freeBlocks ?? [])
     .filter(fb => fb.text)

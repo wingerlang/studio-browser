@@ -1,7 +1,7 @@
 // Kärnfunktioner för formler (bas, logik, villkor, matte, text och uppslag) samt alias-mappning.
 
 import {parseNumericInput} from './formulaFormat.mjs';
-import {callExtraFunction, evalMetaCountFunction} from './formulaFunctionsExtra.mjs';
+import {callExtraFunction, evalGoalFormula, evalMetaCountFunction, evalOrgFormula, evalSuiteFormulaFunction} from './formulaFunctionsExtra.mjs';
 import {ArkFormulaError, isArkError} from './formulaRanges.mjs';
 import {compareValues, matchesCriterion, toBool, toNumber} from './formulaTokens.mjs';
 
@@ -20,6 +20,14 @@ const FUNC_ALIASES = Object.freeze({
  SUMMAOM: 'SUMIF',
  'ANTAL.OM': 'COUNTIF',
  ANTALOM: 'COUNTIF',
+ 'MEDEL.OM': 'AVERAGEIF',
+ MEDELOM: 'AVERAGEIF',
+ 'MIN.OM': 'MINIF',
+ MINOM: 'MINIF',
+ 'MAX.OM': 'MAXIF',
+ MAXOM: 'MAXIF',
+ UNIKA: 'COUNTUNIQUE',
+ UNIK: 'COUNTUNIQUE',
  AVRUNDA: 'ROUND',
  LÄNGD: 'LEN',
  VERSALER: 'UPPER',
@@ -77,7 +85,25 @@ const FUNC_ALIASES = Object.freeze({
  RÖSTER: 'VOTES',
  ROSTER: 'VOTES',
  GILLAR: 'LIKES',
- KOMMENTARER: 'COMMENTS'
+ KOMMENTARER: 'COMMENTS',
+ MÖTESTID: 'MEETING_HOURS',
+ MOTESTID: 'MEETING_HOURS',
+ MEETINGHOURS: 'MEETING_HOURS',
+ TILLGÄNGLIG: 'AVAILABLE_HOURS',
+ TILLGANGLIG: 'AVAILABLE_HOURS',
+ AVAILABLEHOURS: 'AVAILABLE_HOURS',
+ TEAMSTORLEK: 'TEAM_SIZE',
+ TEAMSIZE: 'TEAM_SIZE',
+ DONE: 'KLARA',
+ ATT_GORA: 'ATT_GÖRA',
+ TODO: 'ATT_GÖRA',
+ PULSE: 'PULS',
+ WHITEBOARD: 'BOARD',
+ LENS: 'LINS',
+ HANDELSER: 'HÄNDELSER',
+ EVENTS: 'HÄNDELSER',
+ PARTICIPANTS: 'DELTAGARE',
+ ATTENDEES: 'DELTAGARE'
 });
 
 function flattenArgValues(arg) {
@@ -156,6 +182,15 @@ export function callBuiltinFunction(rawName, evalArgNodes, ctx) {
  }
  if (name === 'VOTES' || name === 'LIKES' || name === 'COMMENTS') {
   return evalMetaCountFunction(name, evalArgNodes, ctx);
+ }
+ if (name === 'MEETING_HOURS' || name === 'AVAILABLE_HOURS' || name === 'TEAM_SIZE') {
+  return evalOrgFormula(name, evalArgNodes, ctx);
+ }
+ if (name === 'PULS' || name === 'BOARD') {
+  return evalSuiteFormulaFunction(name, evalArgNodes, ctx);
+ }
+ if (name === 'LINS' || name === 'HÄNDELSER' || name === 'DELTAGARE') {
+  return evalGoalFormula(name, evalArgNodes, ctx);
  }
 
  const args = evalArgNodes.map(fn => fn());
@@ -253,6 +288,62 @@ export function callBuiltinFunction(rawName, evalArgNodes, ctx) {
     if (matchesCriterion(v, crit)) count++;
    }
    return count;
+  }
+  case 'AVERAGEIF': {
+   if (args.length < 2) throw new ArkFormulaError('#VALUE!');
+   const vals = flattenArgValues(args[0]);
+   const crit = args[1];
+   const avgVals = flattenArgValues(args[2] || args[0]);
+   let total = 0;
+   let hits = 0;
+   for (let i = 0; i < vals.length; i++) {
+    if (!matchesCriterion(vals[i], crit)) continue;
+    const sv = avgVals[i];
+    if (typeof sv === 'number' && Number.isFinite(sv)) {
+     total += sv;
+     hits++;
+    } else {
+     const p = parseNumericInput(sv);
+     if (p) {
+      total += p.numeric;
+      hits++;
+     }
+    }
+   }
+   return hits ? total / hits : 0;
+  }
+  case 'MINIF':
+  case 'MAXIF': {
+   if (args.length < 2) throw new ArkFormulaError('#VALUE!');
+   const vals = flattenArgValues(args[0]);
+   const crit = args[1];
+   const targetVals = flattenArgValues(args[2] || args[0]);
+   let best = null;
+   const isMin = name === 'MINIF';
+   for (let i = 0; i < vals.length; i++) {
+    if (!matchesCriterion(vals[i], crit)) continue;
+    const sv = targetVals[i];
+    let num = null;
+    if (typeof sv === 'number' && Number.isFinite(sv)) num = sv;
+    else {
+     const p = parseNumericInput(sv);
+     if (p) num = p.numeric;
+    }
+    if (num !== null) {
+     best = best === null ? num : isMin ? Math.min(best, num) : Math.max(best, num);
+    }
+   }
+   return best ?? 0;
+  }
+  case 'COUNTUNIQUE': {
+   const seen = new Set();
+   for (const a of args) {
+    for (const v of flattenArgValues(a)) {
+     if (v === null || v === undefined || v === '') continue;
+     seen.add(String(v).trim());
+    }
+   }
+   return seen.size;
   }
   case 'ROUND': {
    const val = toNumber(args[0]);

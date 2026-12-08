@@ -1,9 +1,19 @@
 // HTML-rendering för diagram (övre panel, fria överlägg & diagramläge) i Concept | Ark.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml, getStudioTheme} from '../../suite/tokens.mjs';
-import {ARK_CHART_TYPES, ARK_CHART_TYPE_LABELS, computeDefaultChartFrame, extractChartDataset, normalizeChartLayout, renderChartSvg} from '../charts.mjs';
+import {
+ ARK_CHART_TYPES,
+ ARK_CHART_TYPE_LABELS,
+ computeDefaultChartFrame,
+ computeDockChartSvgSize,
+ extractChartDataset,
+ normalizeChartLayout,
+ renderChartSvg
+} from '../charts.mjs';
 import {canEditArk} from '../model.mjs';
 import {normalizeViewLayers} from '../viewLayers.mjs';
+import {renderChartRangePickerHtml} from './chartRangePicker.mjs';
 
 export function renderChartsDockHtml(host, sheet, themeId) {
  const charts = Object.values(sheet?.charts || {}).filter(ch => ch?.placement === 'dock');
@@ -14,21 +24,23 @@ export function renderChartsDockHtml(host, sheet, themeId) {
  if (host.chartsCollapsed) {
   return `<div class="a-charts-dock">
    <div class="a-charts-dock-head">
-    <strong>📈 Diagram i panel (${charts.length})</strong>
+    <strong>${iconSvg('lineChart', {size: 13})} Diagram i panel (${charts.length})</strong>
     <button type="button" class="a-btn" data-charts-toggle>Visa diagram ▾</button>
    </div>
   </div>`;
  }
 
+ const containerWidth = host.shell?.querySelector('.a-sheet-wrap')?.clientWidth || 960;
+ const hasSingle = charts.length === 1;
  return `<section class="a-charts-dock" aria-label="Live-diagram" style="--a-dock-h:${Math.max(160, Math.min(520, host.dockChartHeight || 220))}px">
   <div class="a-charts-dock-head">
-   <strong>📈 Diagram i panel (${charts.length}) — uppdateras direkt när du ändrar celler</strong>
+   <strong>${iconSvg('lineChart', {size: 13})} Diagram i panel (${charts.length}) — uppdateras direkt när du ändrar celler</strong>
    <div style="display:flex;gap:6px">
     ${canEdit ? `<button type="button" class="a-btn" data-action="create-chart">+ Nytt diagram</button>` : ''}
     <button type="button" class="a-btn" data-charts-toggle>Dölj diagram ▴</button>
    </div>
   </div>
-  <div class="a-charts-grid">
+  <div class="a-charts-grid${hasSingle ? ' is-single' : ''}">
    ${charts
     .map(ch => {
      const ds = extractChartDataset(host.workingDoc(), sheet.id, ch, {
@@ -36,11 +48,19 @@ export function renderChartsDockHtml(host, sheet, themeId) {
      });
      const isWide = host.expandedChartId === ch.id;
      const isPicking = host.editingChartRangeId === ch.id;
-     const svgH = Math.max(140, (host.dockChartHeight || 220) - 48);
+     const hasLegend = (ds.series.length > 1 || ds.hasMultiverseShadow) && ch.type !== 'donut';
+     const dockSize = computeDockChartSvgSize({
+      dockHeight: host.dockChartHeight || 220,
+      containerWidth,
+      chartCount: charts.length,
+      isWide,
+      isPicking,
+      hasLegend
+     });
      const svg = renderChartSvg(ds, {
       type: ch.type,
-      width: isWide ? 820 : 480,
-      height: isWide ? Math.max(240, svgH) : svgH,
+      width: dockSize.width,
+      height: dockSize.height,
       showValues: ch.showValues !== false,
       themeMode,
       themeId,
@@ -64,22 +84,15 @@ export function renderChartsDockHtml(host, sheet, themeId) {
         ${canEdit ? `<button type="button" class="a-btn" style="height:22px;padding:0 6px;font-size:11px" data-chart-del="${escHtml(ch.id)}" title="Ta bort diagram">×</button>` : ''}
        </div>
       </div>
+      ${isPicking ? renderChartRangePickerHtml(host, sheet, ch) : ''}
+      <div class="a-chart-dock-body" data-chart-body="${escHtml(ch.id)}" style="height:${dockSize.bodyHeight}px" title="${canEdit ? 'Klicka på diagrammet för att ändra cellurval' : ''}">${svg}</div>
       ${
-       isPicking
-        ? `<div class="a-chart-range-bar">
-         <span>Urval:</span>
-         <input type="text" class="a-chart-range-input" data-chart-range-input="${escHtml(ch.id)}" value="${escHtml(ch.range)}" aria-label="Diagrammets cellurval">
-         <span class="a-chart-range-hint">Dra över celler på arket</span>
-         <button type="button" class="a-btn primary" style="height:22px;padding:0 7px;font-size:11px" data-chart-pick-done>✓ Klar</button>
-        </div>`
-        : ''
-      }
-      <div class="a-chart-dock-body" data-chart-body="${escHtml(ch.id)}" title="${canEdit ? 'Klicka på diagrammet för att ändra cellurval' : ''}">${svg}</div>
-      ${
-       ds.series.length > 1 && ch.type !== 'donut'
+       hasLegend
         ? `<div class="a-chart-legend">${ds.series
            .map(s => `<span class="a-chart-leg-item"><span class="a-chart-leg-dot" style="background:${s.color}"></span><span>${escHtml(s.name)}</span></span>`)
-           .join('')}</div>`
+           .join(
+            ''
+           )}${ds.hasMultiverseShadow ? `<span class="a-chart-leg-item"><span class="a-chart-leg-dot is-shadow"></span><span>Värld B (streckad)</span></span>` : ''}</div>`
         : ''
       }
      </article>`;
@@ -97,6 +110,7 @@ export function renderOverlayChartsHtml(host, sheet, themeId, colLeft, rowTop, s
  const canEdit = canEditArk(host.doc, host.me);
  const logicalColLeft = colLeft.map(v => Math.round(v / scale));
  const logicalRowTop = rowTop.map(v => Math.round(v / scale));
+ const viewportW = Math.max(320, host.shell?.querySelector?.('.a-grid-wrap')?.clientWidth || host.shell?.clientWidth || globalThis.innerWidth || 1200);
 
  return charts
   .map((ch, idx) => {
@@ -106,16 +120,18 @@ export function renderOverlayChartsHtml(host, sheet, themeId, colLeft, rowTop, s
     rowTop: logicalRowTop,
     existingCount: idx
    });
-   const x = Math.round((layout.x ?? fallback.x) * scale);
-   const y = Math.round((layout.y ?? fallback.y) * scale);
-   const width = Math.round((layout.width || 440) * scale);
+   const rawW = Math.round((layout.width || 440) * scale);
+   const width = Math.min(rawW, Math.max(260, viewportW - 24));
    const height = Math.round((layout.height || 270) * scale);
+   const rawX = Math.round((layout.x ?? fallback.x) * scale);
+   const x = Math.max(12, Math.min(rawX, Math.max(12, viewportW - width - 16)));
+   const y = Math.round((layout.y ?? fallback.y) * scale);
    const isSelected = host.selectedChartId === ch.id;
    const isPicking = host.editingChartRangeId === ch.id;
    const ds = extractChartDataset(host.workingDoc(), sheet.id, ch, {
     themeId
    });
-   const hasLegend = ds.series.length > 1 && ch.type !== 'donut';
+   const hasLegend = (ds.series.length > 1 || ds.hasMultiverseShadow) && ch.type !== 'donut';
    const svgW = Math.max(220, width - 20);
    const svgH = Math.max(110, height - (isPicking ? 106 : 74) - (hasLegend ? 22 : 0));
    const svg = renderChartSvg(ds, {
@@ -146,22 +162,15 @@ export function renderOverlayChartsHtml(host, sheet, themeId, colLeft, rowTop, s
        `<button type="button" class="a-fx-chip${ch.type === t ? ' on' : ''}" data-chart-type="${escHtml(ch.id)}" data-type="${t}" ${canEdit ? '' : 'disabled'}>${escHtml(ARK_CHART_TYPE_LABELS[t] || t)}</button>`
      ).join('')}
     </div>
-    ${
-     isPicking
-      ? `<div class="a-chart-range-bar">
-       <span>Urval:</span>
-       <input type="text" class="a-chart-range-input" data-chart-range-input="${escHtml(ch.id)}" value="${escHtml(ch.range)}" aria-label="Diagrammets cellurval">
-       <span class="a-chart-range-hint">Klicka/dra celler på arket</span>
-       <button type="button" class="a-btn primary" style="height:22px;padding:0 7px;font-size:11px" data-chart-pick-done>✓ Klar</button>
-      </div>`
-      : ''
-    }
+    ${isPicking ? renderChartRangePickerHtml(host, sheet, ch) : ''}
     <div class="a-overlay-chart-body" data-chart-body="${escHtml(ch.id)}" title="${canEdit ? 'Klicka på diagrammet för att ändra urval' : ''}">${svg}</div>
     ${
      hasLegend
       ? `<div class="a-chart-legend a-overlay-chart-leg">${ds.series
          .map(s => `<span class="a-chart-leg-item"><span class="a-chart-leg-dot" style="background:${s.color}"></span><span>${escHtml(s.name)}</span></span>`)
-         .join('')}</div>`
+         .join(
+          ''
+         )}${ds.hasMultiverseShadow ? `<span class="a-chart-leg-item"><span class="a-chart-leg-dot is-shadow"></span><span>Värld B (streckad)</span></span>` : ''}</div>`
       : ''
     }
     ${canEdit ? `<div class="a-chart-resize" data-chart-resize="${escHtml(ch.id)}" title="Dra för att ändra storlek på diagrammet"></div>` : ''}
@@ -207,7 +216,7 @@ export function renderChartsOnlyStageHtml(host, sheet, themeId) {
      <strong>${escHtml(ch.title || 'Diagram')}</strong>
      <span class="a-chart-range-btn">⌖ ${escHtml(ch.range)}</span>
     </div>
-    <div class="a-chart-dock-body">${svg}</div>
+    <div class="a-chart-dock-body" style="height:270px">${svg}</div>
    </article>`;
   })
   .join('')}</div></div>`;

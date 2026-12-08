@@ -3,10 +3,16 @@
 import {qrSvg} from '../qr/qr.mjs';
 import {createAiCommandBarController} from './aiCommandBar.mjs';
 import {openPaletteForHost, registerCommandHost} from './commandPalette.mjs';
+import {openConceptDocumentDialog} from './conceptOpenDialog.mjs';
+import {openDemoSandboxOverlay} from './demoGalleryModal.mjs';
+import {createDocBarFacilitateBridge} from './docBarFacilitate.mjs';
 import {queryLiveSpaceDocs} from './graphClient.mjs';
+import {getHostAdapter} from './hostAdapter.mjs';
+import {openLiveGuideModal} from './liveGuideModal.mjs';
 import {createMyInboxController} from './myInbox.mjs';
 import {attachRootRefPicker} from './refPicker.mjs';
-import {escHtml} from './tokens.mjs';
+import {escHtml, syncOverlayThemeMode} from './tokens.mjs';
+import {handleTopSuiteOverlayEscape, hasOpenSuiteOverlay, isTopSuiteOverlay, pushSuiteOverlay, removeSuiteOverlay} from './toolElementBase.mjs';
 
 const TOOL_SEGMENTS = {
  whiteboard: 'b',
@@ -17,6 +23,7 @@ const TOOL_SEGMENTS = {
  notes: 'n',
  ark: 'a',
  source: 'src',
+ messages: 'msg',
  studio: 's'
 };
 
@@ -28,6 +35,7 @@ const TOOL_LABELS = {
  notes: 'Notes',
  ark: 'Ark',
  source: 'Source',
+ messages: 'Messages',
  studio: 'Space'
 };
 
@@ -129,9 +137,10 @@ export function describeAccessPill(access) {
  *  getTicket?: () => string,
  *  getTitle?: () => string,
  *  getAccess?: () => Record<string, unknown> | null,
- *  getSaveState?: () => 'saved' | 'dirty' | 'saving',
+ *  getSaveState?: () => 'saved' | 'dirty' | 'saving' | 'local',
  *  getShareUrl?: (() => string) | null,
  *  isAdmin?: () => boolean,
+ *  canRename?: (() => boolean) | null,
  *  onRename?: ((title: string) => void) | null,
  *  onOpenDoc?: ((arg: string | { id: string, tool?: string, adminKey?: string }, tool?: string) => unknown | Promise<unknown>) | null,
  *  onImport?: (() => void) | null,
@@ -139,7 +148,14 @@ export function describeAccessPill(access) {
  *  onHistory?: (() => void) | null,
  *  onAccessChanged?: ((next: unknown) => void) | null,
  *  onToast?: ((msg: string) => void) | null,
- *  canShowInbox?: (() => boolean) | null
+ *  canShowInbox?: (() => boolean) | null,
+ *  getFacilitateState?: (() => import('../types/core.d.mts').FacilitateState | null | undefined) | null,
+ *  onFacilitateChange?: ((next: import('../types/core.d.mts').FacilitateState | null, meta?: { source?: string }) => void) | null,
+ *  onFacilitateAction?: ((action: import('../types/core.d.mts').FacilitateAction, result?: Record<string, unknown>) => void) | null,
+ *  onFacilitateActions?: ((actions: import('../types/core.d.mts').FacilitateAction[], result: Record<string, unknown>) => void) | null,
+ *  getFacilitateContext?: (() => Record<string, unknown>) | null,
+ *  facilitateCapabilities?: Parameters<typeof import('./docBarFacilitate.mjs').createDocBarFacilitateBridge>[0]['facilitateCapabilities'],
+ *  showFacilitate?: (() => boolean) | boolean | null
  * }} [opts]
  */
 export function createDocumentBarController({
@@ -163,7 +179,14 @@ export function createDocumentBarController({
  onHistory = null,
  onAccessChanged = null,
  onToast = null,
- canShowInbox = null
+ canShowInbox = null,
+ getFacilitateState = null,
+ onFacilitateChange = null,
+ onFacilitateAction = null,
+ onFacilitateActions = null,
+ getFacilitateContext = null,
+ facilitateCapabilities = undefined,
+ showFacilitate = null
 } = {}) {
  let openMenu = null; // null | 'file' | 'access'
  let subView = 'menu'; // 'menu' | 'open' | 'new'
@@ -216,7 +239,7 @@ export function createDocumentBarController({
       popoverHostEl: getHost(),
       queryDocs: () => queryLiveSpaceDocs(rootHost || mountEl),
       onOpenFinder: () => rootHost?.openFinder?.(),
-      humanMentions: tool === 'notes'
+      humanMentions: tool === 'notes' || tool === 'deck'
      })
    : () => {};
 
@@ -243,17 +266,39 @@ export function createDocumentBarController({
   onToast
  });
 
+ const facBridge = createDocBarFacilitateBridge({
+  tool,
+  getFacilitateState,
+  onFacilitateChange,
+  onFacilitateAction,
+  onFacilitateActions,
+  getFacilitateContext,
+  facilitateCapabilities,
+  showFacilitate,
+  onBeforeOpen: () => {
+   closeMenu();
+   inbox.close();
+   aiBar.close();
+  }
+ });
+
+ const docBarMenuToken = {kind: 'docbar-menu'};
+ let activePopEl = null;
+
  function closeMenu() {
   if (!openMenu) return;
   openMenu = null;
   subView = 'menu';
+  removeSuiteOverlay(docBarMenuToken);
   removePopover();
   updateTriggerStates();
  }
 
  function removePopover() {
+  activePopEl = null;
+  removeSuiteOverlay(docBarMenuToken);
   getHost()
-   ?.querySelectorAll?.('.suite-doc-popover')
+   ?.querySelectorAll?.('.suite-doc-popover:not(.suite-fac-popover)')
    ?.forEach(el => el.remove());
  }
 
@@ -307,6 +352,7 @@ export function createDocumentBarController({
 
   const pop = document.createElement('div');
   pop.className = 'suite-doc-popover';
+  syncOverlayThemeMode(pop, mountEl || host);
   pop.setAttribute('role', 'dialog');
   let shareUrl = getShareUrl?.() || (globalThis.location ? `${globalThis.location.origin}${adapter.toolUrl(roomId, tool)}` : '');
 
@@ -367,8 +413,8 @@ export function createDocumentBarController({
    } else {
     pop.innerHTML = `
      <div class="suite-pop-section">
-      <button type="button" class="suite-pop-item" data-pop-nav="new"><span>✦ Nytt dokument…</span></button>
-      <button type="button" class="suite-pop-item" data-pop-nav="open"><span>📂 Öppna dokument…</span></button>
+      <button type="button" class="suite-pop-item" data-pop-nav="open"><span>📂 Öppna dokument… (Ctrl+O)</span></button>
+      <button type="button" class="suite-pop-item" data-pop-nav="new"><span>✦ + Nytt tomt dokument…</span></button>
       <button type="button" class="suite-pop-item" data-doc-act="duplicate" ${busy ? 'disabled' : ''}><span>⧉ Duplicera som privat</span></button>
      </div>
      <div class="suite-pop-sep"></div>
@@ -443,6 +489,8 @@ export function createDocumentBarController({
   }
 
   host.append(pop);
+  activePopEl = pop;
+  pushSuiteOverlay({el: pop, token: docBarMenuToken, kind: 'docbar-menu', close: closeMenu});
   positionPopover(pop, trigger);
 
   // Wire popover actions
@@ -450,10 +498,13 @@ export function createDocumentBarController({
    const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async e => {
     e.stopPropagation();
-    subView = btn.dataset.popNav || 'menu';
-    if (subView === 'open') {
-     docsCache = await adapter.listDocs().catch(() => []);
+    const targetNav = btn.dataset.popNav || 'menu';
+    if (targetNav === 'open') {
+     closeMenu();
+     openDocumentPicker();
+     return;
     }
+    subView = targetNav;
     await renderPopover();
    });
   });
@@ -606,13 +657,22 @@ export function createDocumentBarController({
 
  const onDocPointerDown = e => {
   if (!openMenu) return;
+  if (activePopEl?.isConnected === false) {
+   closeMenu();
+   return;
+  }
   const path = e.composedPath ? e.composedPath() : [e.target];
   if (path.some(el => el?.classList?.contains?.('suite-doc-popover') || el?.dataset?.docMenu)) return;
   closeMenu();
  };
  const onDocKeyDown = e => {
   if (e.key === 'Escape' && openMenu) {
-   closeMenu();
+   if (activePopEl?.isConnected === false) {
+    closeMenu();
+    return;
+   }
+   if (hasOpenSuiteOverlay() && !isTopSuiteOverlay(docBarMenuToken)) return;
+   handleTopSuiteOverlayEscape(e, docBarMenuToken, closeMenu);
   }
  };
  globalThis.addEventListener?.('pointerdown', onDocPointerDown, true);
@@ -620,6 +680,7 @@ export function createDocumentBarController({
 
  function sync() {
   if (!mountEl) return;
+  facBridge.syncMounted();
   const title = String(getTitle?.() || `Concept | ${TOOL_LABELS[tool] || tool}`);
   const access = getAccess?.() || {
    mode: 'public',
@@ -629,7 +690,7 @@ export function createDocumentBarController({
   const pill = describeAccessPill(access);
   const saveState = getSaveState?.() || 'saved';
   const inboxEligible = showInbox();
-  const sig = `${title}|${pill.mode}|${pill.label}|${saveState}|${Boolean(isAdmin?.())}|${inboxEligible}|${inboxBadge}`;
+  const sig = `${title}|${pill.mode}|${pill.label}|${saveState}|${Boolean(isAdmin?.())}|${inboxEligible}|${inboxBadge}|${facBridge.enabled}`;
   const editingTitle = Boolean(mountEl.querySelector('.suite-doc-title-input:focus'));
   if (sig === lastSyncSig || editingTitle) return;
   lastSyncSig = sig;
@@ -644,6 +705,7 @@ export function createDocumentBarController({
     <button type="button" class="suite-doc-btn" data-doc-menu="file" aria-haspopup="menu" aria-expanded="${openMenu === 'file' ? 'true' : 'false'}">Arkiv ▾</button>
    </div>
    <div class="suite-docbar-right">
+    <button type="button" class="suite-doc-btn" data-doc-action="guide" aria-haspopup="dialog" title="Live-guide &amp; exempel (?)">?</button>
     <button type="button" class="suite-doc-btn" data-doc-action="palette" aria-haspopup="dialog" title="Kommandopalett &amp; snabbsök (Ctrl+K)">⌘K</button>
     ${
      inboxEligible
@@ -651,6 +713,7 @@ export function createDocumentBarController({
       : ''
     }
     <span class="suite-doc-sync" data-state="${escHtml(saveState)}" title="${escHtml(syncTitle)}" aria-label="${escHtml(syncTitle)}">${syncIcon}</span>
+    ${facBridge.enabled ? '<span class="suite-doc-fac-slot" data-doc-fac-slot="1"></span>' : ''}
     <button type="button" class="suite-doc-pill mode-${escHtml(pill.mode)}" data-doc-menu="access" aria-haspopup="dialog" aria-expanded="${openMenu === 'access' ? 'true' : 'false'}" title="Dokumentets åtkomst & delning">${pill.icon} <span>${escHtml(pill.label)}</span></button>
    </div>
   `;
@@ -665,15 +728,38 @@ export function createDocumentBarController({
    if (e.key === 'Enter') {
     e.preventDefault();
     titleInp.blur();
+    e.stopPropagation();
    } else if (e.key === 'Escape') {
+    if (hasOpenSuiteOverlay()) return;
     titleInp.value = title;
     titleInp.blur();
+    e.stopPropagation();
+   } else {
+    e.stopPropagation();
    }
+  });
+
+  mountEl.querySelector('[data-doc-action="guide"]')?.addEventListener('click', e => {
    e.stopPropagation();
+   facBridge.close();
+   closeMenu();
+   inbox.close();
+   aiBar.close();
+   openLiveGuideModal(globalThis.document?.body || getHost(), {
+    tool,
+    themeSourceEl: getHost(),
+    onOpenDemo: demoId =>
+     openDemoSandboxOverlay(globalThis.document?.body || getHost(), {
+      demoId,
+      themeSourceEl: getHost(),
+      loadArkModule: () => import('../ark/web/element.mjs')
+     })
+   });
   });
 
   mountEl.querySelector('[data-doc-action="palette"]')?.addEventListener('click', e => {
    e.stopPropagation();
+   facBridge.close();
    closeMenu();
    inbox.close();
    aiBar.close();
@@ -682,6 +768,7 @@ export function createDocumentBarController({
 
   mountEl.querySelector('[data-doc-action="ai"]')?.addEventListener('click', e => {
    e.stopPropagation();
+   facBridge.close();
    closeMenu();
    inbox.close();
    aiBar.toggle();
@@ -689,6 +776,7 @@ export function createDocumentBarController({
 
   mountEl.querySelector('[data-doc-action="mitt"]')?.addEventListener('click', e => {
    e.stopPropagation();
+   facBridge.close();
    closeMenu();
    aiBar.close();
    void inbox.toggle();
@@ -698,6 +786,7 @@ export function createDocumentBarController({
    const btn = /** @type {HTMLElement} */ (node);
    btn.addEventListener('click', async e => {
     e.stopPropagation();
+    facBridge.close();
     inbox.close();
     aiBar.close();
     const kind = btn.dataset.docMenu || '';
@@ -715,11 +804,41 @@ export function createDocumentBarController({
     await renderPopover();
    });
   });
+
+  facBridge.mount(mountEl.querySelector('[data-doc-fac-slot]'), getHost());
  }
 
  const popRoot = /** @type {ShadowRoot | Document | null} */ (popoverHostEl?.getRootNode?.() ?? null);
  const popHost = popRoot && 'host' in popRoot ? popRoot.host : null;
  const resolvedHost = /** @type {HTMLElement | null} */ (hostEl || rootHost || popHost || null);
+
+ function openDocumentPicker(dialogOpts = {}) {
+  const hostAdapter = getHostAdapter();
+  const dialogMount = globalThis.document?.body || getHost();
+  const loadDocuments = typeof hostAdapter.listDocuments === 'function' ? hostAdapter.listDocuments : () => adapter.listDocs().catch(() => []);
+  return openConceptDocumentDialog(dialogMount, {
+   tool,
+   themeSourceEl: getHost(),
+   activeDocumentId: getRoomId?.() || null,
+   items: docsCache,
+   loadDocuments,
+   onOpenDocument: async item => {
+    await navigateToDoc(item.uuid, item.tool || tool);
+   },
+   onCreateNew: async targetTool => {
+    if (typeof hostAdapter.createDocument === 'function') {
+     const created = await hostAdapter.createDocument({tool: targetTool, visibility: 'personal'});
+     const cid = created && typeof created === 'object' ? String(created.uuid || created.id || '') : '';
+     if (cid) await navigateToDoc(cid, String(created.tool || targetTool));
+     return;
+    }
+    const created = await adapter.createDoc({targetTool, access: 'private'});
+    await navigateToDoc(created.id, targetTool, created.adminKey);
+   },
+   ...dialogOpts
+  });
+ }
+
  const unregisterCommandHost = resolvedHost
   ? registerCommandHost(resolvedHost, () => ({
      tool,
@@ -741,6 +860,7 @@ export function createDocumentBarController({
      aiBar,
      inbox,
      navigateToDoc,
+     openDocumentPicker,
      popoverHostEl: getHost()
     }))
   : () => {};
@@ -755,10 +875,11 @@ export function createDocumentBarController({
   globalThis.removeEventListener?.('keydown', onDocKeyDown, true);
   unregisterCommandHost();
   detachRefPicker?.();
+  facBridge.destroy();
   aiBar.destroy();
   inbox.destroy();
   removePopover();
  }
 
- return {sync, closeMenu, destroy, openPalette, adapter, inbox, aiBar};
+ return {sync, closeMenu, destroy, openPalette, openDocumentPicker, adapter, inbox, aiBar, facilitateBar: facBridge.controller};
 }

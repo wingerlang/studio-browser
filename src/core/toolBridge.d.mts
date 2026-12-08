@@ -52,7 +52,8 @@ export declare function filterContributions(appType: string, toolDoc: Record<str
  * Projicerar en verktygs-facet för `principalId` med cellnivå-/formel-taint i Ark, talarmanusskydd + inbäddad RefNode
  * i Deck, samt valfri filtrering på **"våra tillägg"**.
  */
-export declare function projectToolFacetForPrincipal(graph: any, facetNodeId: any, principalId: any, { directory, labelRegistry, partitionStore, filterContributionsByPrincipalId, cellSecurityBySheet, declassifiedKeysBySheet, demoAnonymize, demoSeed }?: {
+export declare function projectToolFacetForPrincipal(graph: any, facetNodeId: any, principalId: any, { directory, labelRegistry, partitionStore, filterContributionsByPrincipalId, cellSecurityBySheet, declassifiedKeysBySheet, audienceView, demoAnonymize, demoSeed }?: {
+    audienceView?: boolean | undefined;
     cellSecurityBySheet?: null | undefined;
     declassifiedKeysBySheet?: null | undefined;
     demoAnonymize?: boolean | undefined;

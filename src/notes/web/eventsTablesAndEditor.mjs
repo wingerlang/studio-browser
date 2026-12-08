@@ -1,17 +1,19 @@
 // Tabeller, datakällor, smart paste och rich-text/CRDT-blockredigering för Concept | Notes.
 
 import {serializeRichEditable} from '../../suite/conceptChips.mjs';
+import {findPeerEditingBlock} from '../collabGuard.mjs';
 import {attachRefPicker} from '../../suite/refPicker.mjs';
 import {buildNotesSampleOps} from '../../suite/sampleGenerators.mjs';
 import {canEditNotes} from '../model.mjs';
 import {checklistToTable, looksLikeChecklist, matchParagraphListShortcut, parseAnyDataToTable, parseChecklistText, tableToChecklistItems} from '../parsers.mjs';
 import {humanizeNotesText} from '../report.mjs';
+import {claimNotesBind, querySelfAndAll} from './sync.mjs';
 
 const safeCell = v => (v === null || v === undefined ? '' : String(v));
 
 export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
  const editorEl = s.querySelector('.n-editor');
- if (editorEl) {
+ if (editorEl && claimNotesBind(editorEl, 'notesEditorBound')) {
   editorEl.addEventListener('paste', e => {
    if (e.target.closest('input, textarea, select, [data-tbl-hdr], [data-tbl-cell], [data-chk-edit-id], [data-chk-owner-id]')) return;
    const raw = e.clipboardData?.getData('text/plain') || '';
@@ -40,6 +42,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
  }
 
  s.querySelectorAll('[data-add-chk]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const itemId = `chk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
    el.sendOp({type: 'block:addCheckItem', pageId: btn.dataset.pageId, blockId: btn.dataset.addChk, itemId, text: ''});
@@ -47,6 +50,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-chk-to-table]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.chkToTable);
    if (!blk) return;
@@ -56,6 +60,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-to-chk]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.tblToChk);
    if (!blk) return;
@@ -65,6 +70,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-hdr]').forEach(inp => {
+  if (!claimNotesBind(inp)) return;
   const key = `tblHdr:${inp.dataset.tblHdr}`;
   inp.addEventListener('input', () => {
    const blk = el.doc.pages?.[inp.dataset.pageId]?.blocks?.find(b => b.id === inp.dataset.tblHdr);
@@ -76,6 +82,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   inp.addEventListener('blur', () => el.flushTextOps(key));
  });
  s.querySelectorAll('[data-tbl-cell]').forEach(inp => {
+  if (!claimNotesBind(inp)) return;
   const key = `tblCell:${inp.dataset.tblCell}`;
   const resolveCellSaveValue = () => {
    const raw = inp.dataset.rawVal ?? '';
@@ -123,6 +130,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   inp.addEventListener('blur', () => el.flushTextOps(key));
  });
  s.querySelectorAll('[data-tbl-ghost]').forEach(inp => {
+  if (!claimNotesBind(inp)) return;
   const commitGhost = nextColDelta => {
    const blk = el.doc.pages?.[inp.dataset.pageId]?.blocks?.find(b => b.id === inp.dataset.tblGhost);
    if (!blk) return;
@@ -150,6 +158,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-add-row]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.tblAddRow);
    if (!blk) return;
@@ -161,6 +170,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-add-col]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.tblAddCol);
    if (!blk) return;
@@ -177,6 +187,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-del-row]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.tblDelRow);
    if (!blk || (blk.rows || []).length <= 1) return;
@@ -186,6 +197,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-tbl-del-col]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.tblDelCol);
    if (!blk || (blk.headers || []).length <= 1) return;
@@ -197,6 +209,7 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-ds-type]').forEach(sel => {
+  if (!claimNotesBind(sel)) return;
   sel.addEventListener('change', () => {
    const blk = el.doc.pages?.[sel.dataset.pageId]?.blocks?.find(b => b.id === sel.dataset.dsType);
    if (!blk) return;
@@ -210,12 +223,14 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
   });
  });
  s.querySelectorAll('[data-ds-sync]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const blk = el.doc.pages?.[btn.dataset.pageId]?.blocks?.find(b => b.id === btn.dataset.dsSync);
    if (blk) el.refreshDataSource(btn.dataset.pageId, blk);
   });
  });
  s.querySelectorAll('[data-send-blk]').forEach(btn => {
+  if (!claimNotesBind(btn)) return;
   btn.addEventListener('click', () => {
    const page = el.doc.pages?.[btn.dataset.pageId];
    const blk = page?.blocks?.find(b => b.id === btn.dataset.sendBlk);
@@ -226,11 +241,13 @@ export function bindNotesTablesAndSendEvents(el, s, pageToTransferItems) {
 
 export function bindNotesEditableBlocks(el, container) {
  if (!container) return;
- container.querySelectorAll('[data-ce-blk]').forEach(ce => {
+ querySelfAndAll(container, '[data-ce-blk]').forEach(ce => {
+  if (!claimNotesBind(ce, 'notesCeBound')) return;
   const key = `blk:${ce.dataset.ceBlk}`;
   const pageId = ce.dataset.pageId;
   const blockId = ce.dataset.ceBlk;
   const crdtKey = `${pageId}:${blockId}`;
+  let initialPrevText = el.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId)?.text ?? '';
 
   attachRefPicker(ce, {
    server: el.server,
@@ -285,8 +302,23 @@ export function bindNotesEditableBlocks(el, container) {
   });
 
   ce.addEventListener('focus', () => {
+   const blk = el.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
+   initialPrevText = blk?.text ?? serializeRichEditable(ce) ?? '';
+   const activePeer = findPeerEditingBlock(el.remotePeers, pageId, blockId, el.me?.id);
+   if (activePeer && initialPrevText === '' && pageId) {
+    const page = el.doc?.pages?.[pageId];
+    const idx = page?.blocks ? page.blocks.findIndex(b => b.id === blockId) : -1;
+    const forkId = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    el.sendOp({type: 'block:add', pageId, id: forkId, kind: 'paragraph', text: '', index: idx >= 0 ? idx + 1 : undefined});
+    el.showToast?.(`✏️ ${activePeer.name} skriver här — skapade ditt eget block direkt under`);
+    requestAnimationFrame(() => {
+     el.root?.querySelector?.(`[data-ce-blk="${forkId}"][data-page-id="${pageId}"]`)?.focus?.();
+    });
+    return;
+   }
+   el.rt?.presence?.({focusPageId: pageId, focusBlockId: blockId, editingAt: Date.now()});
+   el.rt?.signal?.('notes-editing', {pageId, blockId, editing: true, name: el.me?.name, color: el.me?.color});
    if (el.rt?.crdt && pageId && blockId) {
-    const blk = el.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
     const crdt = el.ensureBlockCrdt(pageId, blockId, blk?.text ?? serializeRichEditable(ce) ?? '');
     el.rt.crdt(crdtKey, {op: 'sync', vector: crdt.getStateVector(), baseText: blk?.text ?? ''});
    }
@@ -321,7 +353,8 @@ export function bindNotesEditableBlocks(el, container) {
    return true;
   };
 
-  ce.addEventListener('input', () => {
+  ce.addEventListener('input', e => {
+   if (e?.target?.closest?.('[data-lp-slider], .c-chip-slider')) return;
    const txt = serializeRichEditable(ce);
    if (txt === '') el.clearSuppressedTriggersForBlock(blockId);
    const blk = el.doc?.pages?.[pageId]?.blocks?.find(b => b.id === blockId);
@@ -345,7 +378,7 @@ export function bindNotesEditableBlocks(el, container) {
      return;
     }
    }
-   el.scheduleTextOp(key, {type: 'block:update', pageId, blockId, text: txt});
+   el.scheduleTextOp(key, {type: 'block:update', pageId, blockId, text: txt, expectedPrevText: initialPrevText});
   });
   ce.addEventListener('keydown', e => {
    if (el.root.querySelector('.suite-ref-popover')) return;
@@ -370,6 +403,8 @@ export function bindNotesEditableBlocks(el, container) {
   });
   ce.addEventListener('blur', () => {
    if (el.root.querySelector('.suite-ref-popover')) return;
+   el.rt?.presence?.({focusPageId: null, focusBlockId: null, editingAt: null});
+   el.rt?.signal?.('notes-editing', {pageId, blockId, editing: false});
    if (!converted && ce.isConnected) el.flushTextOps(key);
   });
  });

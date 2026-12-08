@@ -10,11 +10,13 @@ import * as acPopup from './autocompletePopup.mjs';
 import {renderCellInner} from './gridRenderer.mjs';
 import * as impLayer from './impulseLayer.mjs';
 import * as keyCtrl from './keyboardController.mjs';
+import * as lockPop from './lockPopover.mjs';
 import * as panelCtrl from './panelsController.mjs';
 import * as patCtrl from './patternController.mjs';
 import * as popRend from './popoverRenderer.mjs';
 import * as rtSync from './realtimeSync.mjs';
 import * as scenCtrl from './scenarioController.mjs';
+import * as scrubCtrl from './scrubController.mjs';
 import * as selCtrl from './selectionController.mjs';
 import * as sheetAct from './sheetActionsController.mjs';
 import * as slashCtrl from './slashCommandController.mjs';
@@ -60,6 +62,10 @@ export function installArkPrototype(proto) {
   'toggleTimelinePlayback',
   'cycleTimelineSpeed',
   'exitTimeTravel',
+  'openTimelinePopup',
+  'closeTimelinePopup',
+  'toggleTimelinePopup',
+  'requestRestoreTimelineStep',
   'syncTimelineBarUi',
   'updateSaveUi'
  ]);
@@ -82,6 +88,7 @@ export function installArkPrototype(proto) {
   'selectionRangeRef',
   'selectedKeys',
   'setSelection',
+  'toggleCellInSelection',
   'stepFromActiveCell',
   'broadcastCursor',
   'computeSelectionStats',
@@ -90,7 +97,15 @@ export function installArkPrototype(proto) {
   'renderRemoteCursors',
   'selectAllCells'
  ]);
- bindProtoGroup(proto, editCtrl, ['startInlineEdit', 'commitInlineEdit', 'cancelInlineEdit']);
+ bindProtoGroup(proto, editCtrl, [
+  'startInlineEdit',
+  'commitInlineEdit',
+  'cancelInlineEdit',
+  'commitFxEdit',
+  'cancelFxEdit',
+  'clearFxDirtyState',
+  'syncFxDirtyFromInput'
+ ]);
  bindProtoGroup(proto, slashCtrl, ['executeSlashCommand', 'acceptAutocompleteItem']);
  bindProtoGroup(proto, keyCtrl, ['handleHostKeyUp', 'recordArrowKeyDown', 'getHeldArrowMoveDir', 'handleHostKeyDown']);
  bindProtoGroup(proto, dragCtrl, [
@@ -172,9 +187,15 @@ export function installArkPrototype(proto) {
   'focusSearchMatch',
   'openFinder',
   'sendSelectionTo',
-  'startLiveBoardProjection'
+  'startLiveBoardProjection',
+  'openDemoGallery',
+  'launchDemoSandbox',
+  'resetDemoSandboxUi',
+  'closeDemoSandboxUi'
  ]);
  bindProtoGroup(proto, popRend, ['hasOpenPopover', 'closeAllPopovers', 'positionFixedPopovers']);
+ bindProtoGroup(proto, lockPop, ['openCellLockPopover']);
+ bindProtoGroup(proto, scrubCtrl, ['startCellScrub', 'updateCellScrub', 'finishCellScrub', 'cancelCellScrub']);
  bindProtoGroup(proto, fileCtrl, ['openDataFilePicker', 'importDataFileContent', 'saveLinkedDataFile', 'reloadLinkedDataFile']);
  bindProtoGroup(proto, tblCtrl, [
   'selectedTable',
@@ -206,7 +227,9 @@ export function installArkPrototype(proto) {
   'toggleKpiActiveCell',
   'openLiveSourceForCell',
   'unlinkLiveCell',
-  'updateViewLayers'
+  'updateViewLayers',
+  'collapseMultiverseCell',
+  'openGroupEstimatePopover'
  ]);
 
  proto.renderCellInner = function (...args) {

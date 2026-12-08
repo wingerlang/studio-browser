@@ -164,7 +164,7 @@ function preserveUnknownFields(source, target) {
 /**
  * Skapar och normaliserar en universell Concept-nod.
  * @param {Record<string, any>} input
- * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string }} [opts]
+ * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string, changeSetId?: string | null }} [opts]
  */
 export function createNode(input, {actorId = 'system', now = Date.now(), idGenerator = defaultIdGenerator} = {}) {
  if (!input || typeof input !== 'object') {
@@ -284,7 +284,7 @@ export function wouldCreateParentCycle(graph, nodeId, newParentId) {
  * Lägger till en ny nod i grafen (med duplikat- och cykelskydd).
  * @param {ReturnType<typeof createNodeGraph>} graph
  * @param {Record<string, any>} nodeInput
- * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string }} [opts]
+ * @param {{ actorId?: string, now?: number | string, idGenerator?: () => string, changeSetId?: string | null }} [opts]
  */
 export function addNode(graph, nodeInput, opts = {}) {
  const node = createNode(nodeInput, opts);

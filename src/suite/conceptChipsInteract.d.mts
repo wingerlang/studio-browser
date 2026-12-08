@@ -27,7 +27,8 @@ export type ChipCatalog = import('./conceptChipsTokens.mjs').ChipCatalog;
  *  onNavigateRoom?: ((roomId: string) => unknown) | null,
  *  onOpenView?: ((payload: Record<string, unknown>) => unknown) | null,
  *  onConvertToText?: ((payload: Record<string, unknown>) => unknown) | null,
- *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null
+ *  onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null,
+ *  onOpenEntity?: ((payload: Record<string, unknown>) => unknown) | null
  * }} ctx
  */
 export declare function wireHoverCardListeners(card: HTMLElement, ctx: {
@@ -53,4 +54,5 @@ export declare function wireHoverCardListeners(card: HTMLElement, ctx: {
     onOpenView?: ((payload: Record<string, unknown>) => unknown) | null;
     onConvertToText?: ((payload: Record<string, unknown>) => unknown) | null;
     onPingPerson?: ((payload: Record<string, unknown>) => unknown) | null;
+    onOpenEntity?: ((payload: Record<string, unknown>) => unknown) | null;
 }): void;

@@ -11,6 +11,59 @@ import {applyDeckOp, applyDeckPatch} from '../model.mjs';
 import {DECK_CONNECT_TIMEOUT_MS, resolveInitialDeckPresenting} from './connectionState.mjs';
 import {EDITABLE_CE_SEL, resolveDeckEscapeAction} from './deckConstants.mjs';
 
+export function computeDeckVisualSignature(doc) {
+ if (!doc || typeof doc !== 'object') return '';
+ try {
+  return JSON.stringify({
+   title: doc.title ?? '',
+   theme: doc.theme ?? '',
+   surface: doc.surface ?? '',
+   activeSlideId: doc.activeSlideId ?? '',
+   slides: doc.slides ?? [],
+   master: doc.master ?? null,
+   context: doc.context ?? null,
+   permissions: doc.permissions ?? null,
+   followOnly: Boolean(doc.followOnly),
+   qa: doc.qa ?? [],
+   timer: doc.timer ?? null,
+   watermark: doc.watermark ?? null,
+   liveWidgets: doc.liveWidgets ?? null,
+   dataSources: doc.dataSources ?? [],
+   accessScope: doc.accessScope ?? ''
+  });
+ } catch {
+  return '';
+ }
+}
+
+export function handleDeckCrdtMessage(el, msg) {
+ const sep = String(msg?.key || '').indexOf(':');
+ if (sep <= 0 || !el.doc?.slides) return;
+ const slideId = msg.key.slice(0, sep);
+ const field = msg.key.slice(sep + 1);
+ const slide = el.doc.slides.find(s => s.id === slideId);
+ if (!slide) return;
+ let crdt = el._crdtMap.get(msg.key);
+ if (!crdt) {
+  crdt = createCrdtText({clientId: el.me?.id || `dk_${Math.random().toString(36).slice(2, 7)}`, initialText: slide[field] ?? ''});
+  el._crdtMap.set(msg.key, crdt);
+ }
+ const res = crdt.applyUpdate(msg.ops || []);
+ if (res.changed || (msg.op === 'sync' && typeof msg.text === 'string' && crdt.toString() !== slide[field])) {
+  slide[field] = crdt.toString();
+  const activeEl = el.root?.activeElement;
+  if (activeEl?.dataset?.inlineField === field && el.currentSlide?.id === slideId) {
+   if (serializeRichEditable(activeEl) !== slide[field]) {
+    const curIdx = Math.max(
+     0,
+     (el.doc?.slides || []).findIndex(s => s.id === slideId)
+    );
+    el._setNodeHtml(activeEl, el.rich(slide[field], slide, curIdx));
+   }
+  } else el.render();
+ }
+}
+
 export function connectDeckRealtime(el) {
  el._detachBatchUndo?.();
  el._detachBatchUndo = null;
@@ -67,6 +120,7 @@ export function connectDeckRealtime(el) {
   const validSavedSlide = saved.localSlideId && slides.some(s => s.id === saved.localSlideId) ? saved.localSlideId : null;
   el.localSlideId = validSavedSlide || el.doc?.activeSlideId || slides[0]?.id || null;
   if (saved.resizeMode === 'slide' || saved.resizeMode === 'global') el.resizeMode = saved.resizeMode;
+  if (typeof saved.showSidebar === 'boolean') el.showSidebar = saved.showSidebar;
   for (const r of Array.isArray(el.doc?.reactions) ? el.doc.reactions : []) el.lastRxIds.add(r.id);
   try {
    el.render();
@@ -108,9 +162,11 @@ export function connectDeckRealtime(el) {
   }
   el.checkNewReactions();
   el.dispatchEvent(new CustomEvent('studio-source-updated', {bubbles: true, composed: true, detail: {sourceTool: 'deck', sourceRoomId: el.roomId, doc}}));
+  const nextSig = computeDeckVisualSignature(doc);
   if (el._isDraggingBlock) el._deferredDocRender = true;
-  else if (!activeTyping) el.render();
-  else {
+  else if (!activeTyping) {
+   if (!nextSig || nextSig !== el._lastRenderedDocSig) el.render();
+  } else {
    if (inEmbedPicker) el.refreshEmbedPickerList?.();
    if (activeEl) {
     syncLiveWidgetChipsInPlace(activeEl, {
@@ -170,26 +226,7 @@ export function connectDeckRealtime(el) {
    el.render();
   }
  });
- rt.on('crdt', msg => {
-  const sep = String(msg?.key || '').indexOf(':');
-  if (sep <= 0 || !el.doc?.slides) return;
-  const slideId = msg.key.slice(0, sep);
-  const field = msg.key.slice(sep + 1);
-  const slide = el.doc.slides.find(s => s.id === slideId);
-  if (!slide) return;
-  let crdt = el._crdtMap.get(msg.key);
-  if (!crdt) {
-   crdt = createCrdtText({clientId: el.me?.id || `dk_${Math.random().toString(36).slice(2, 7)}`, initialText: slide[field] ?? ''});
-   el._crdtMap.set(msg.key, crdt);
-  }
-  const res = crdt.applyUpdate(msg.ops || []);
-  if (res.changed || (msg.op === 'sync' && typeof msg.text === 'string' && crdt.toString() !== slide[field])) {
-   slide[field] = crdt.toString();
-   const activeEl = el.root?.activeElement;
-   if (activeEl?.dataset?.inlineField === field && el.activeSlide()?.id === slideId) activeEl.textContent = slide[field];
-   else el.render();
-  }
- });
+ rt.on('crdt', msg => handleDeckCrdtMessage(el, msg));
  el._detachBatchUndo = bindRemoteBatchUndo(rt, el.history, {onBatch: () => el.render(), getActorId: () => el.me?.id || ''});
  rt.on('saveState', st => {
   el.saveState = st || 'saved';
@@ -216,7 +253,7 @@ export async function createNewDeckFromRescue(el) {
   el.connectError = '';
   el.rescueCreating = false;
   if (!el.hasAttribute('in-studio') && globalThis.history?.replaceState) {
-   const base = document.querySelector('meta[name=emergens-base]')?.content ?? '';
+   const base = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name=emergens-base]'))?.content ?? '';
    globalThis.history.replaceState(null, '', `${base}/d/${data.id}`);
   }
   el.setAttribute('room', data.id);
@@ -232,9 +269,17 @@ export function handleDeckKeyDown(el, e) {
  if (isEventInsideSuiteModal(e)) return;
  const path = e.composedPath?.() ?? [e.target];
  const inRoot = path.includes(el) || Boolean(el.root?.contains?.(el.root?.activeElement));
- const isPresentingEscape = e.key === 'Escape' && el.presenting;
+ const isHiddenHost = Boolean(el.hidden || el.style?.display === 'none' || el.closest?.('[hidden]'));
+ const isPresentingActive = Boolean(el.presenting && !isHiddenHost);
  const isRootModalEscape = e.key === 'Escape' && Boolean(el.modalKind && el.root?.querySelector?.('.deck-modal-bg, .deck-master-drawer, [role="dialog"]'));
- if (!inRoot && !isPresentingEscape && !isRootModalEscape) return;
+ const inOtherToolHost = path.some(node => node?.nodeType === 1 && node !== el && /^EMERGENS-/.test(String(node.tagName || '')));
+ if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f' && !isHiddenHost && (!inOtherToolHost || isPresentingActive)) {
+  e.preventDefault();
+  e.stopPropagation();
+  el.openSearch();
+  return;
+ }
+ if (!inRoot && !isPresentingActive && !isRootModalEscape) return;
 
  if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v' && (inRoot || el.presenting)) {
   e.preventDefault();
@@ -369,6 +414,12 @@ export function handleDeckKeyDown(el, e) {
  if (el.presenting && (e.key === ' ' || e.code === 'Space')) {
   e.preventDefault();
   el.stepForward();
+  return;
+ }
+ if (el.presenting && e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey && el.isAdmin) {
+  e.preventDefault();
+  el.presentShowNotes = !el.presentShowNotes;
+  el.render();
   return;
  }
  if (e.key === 'ArrowDown') {

@@ -12,29 +12,13 @@ export declare function buildDeckInlinePickerOptions(el: any, slide: any, freeBl
     getHeaders: () => any;
     shadowRoot: any;
     enableSlash: boolean;
+    preserveContextTokens: boolean;
+    resolveToken: (raw: any) => any;
     onOpenFinder: () => any;
     onOpenView: (view: any) => any;
     onInsertImage: (item: any) => void;
     onUploadImage: (file: any) => Promise<void>;
-    getExtraItems: (mode: any) => ({
-        kind: string;
-        actionId: string;
-        payload: string;
-        label: string;
-        detail: string;
-    } | {
-        actionId?: undefined;
-        kind: string;
-        label: string;
-        detail: any;
-        insertText: string;
-    } | {
-        insertText?: undefined;
-        kind: string;
-        actionId: string;
-        label: string;
-        detail: string;
-    })[];
+    getExtraItems: (mode: any) => any[];
     onAction: (item: any, { el: targetEl }: {
         el: any;
     }) => void;

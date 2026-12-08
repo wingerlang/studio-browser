@@ -19,7 +19,7 @@ export function openColHeaderContextMenu(host, sheet, c, e) {
   title: hasCustomName ? `Kolumn ${lbl} · ${curColTitle}` : `Kolumn ${lbl}`,
   items: [
    {
-    label: `✎ Döp om kolumn ${lbl}…`,
+    label: `Döp om kolumn ${lbl}…`,
     onSelect: () => host.startColumnRename(c)
    },
    ...(hasCustomName
@@ -88,7 +88,7 @@ export function openColHeaderContextMenu(host, sheet, c, e) {
    ...(c < 5
     ? [
        {
-        label: `❄️ Frys t.o.m. kolumn ${lbl}`,
+        label: `Frys t.o.m. kolumn ${lbl}`,
         onSelect: () => {
          host.sendOp({
           type: 'sheet:setFrozen',
@@ -134,6 +134,35 @@ export function openColHeaderContextMenu(host, sheet, c, e) {
        }
       ]
     : []),
+   {divider: true},
+   {
+    label: 'Behörighetslager: Öppet (Standard)',
+    onSelect: () => {
+     host.sendOp({type: 'col:setSecurity', sheetId: sheet.id, col: c, depthTier: 'standard'});
+     host.showToast(`Kolumn ${lbl}: öppet standardlager`);
+    }
+   },
+   {
+    label: 'Behörighetslager: Chef (Manager)',
+    onSelect: () => {
+     host.sendOp({type: 'col:setSecurity', sheetId: sheet.id, col: c, depthTier: 'elevated:manager', denyMode: 'invisible'});
+     host.showToast(`Kolumn ${lbl} skyddad i chefslager (kollapsas för obehöriga)`);
+    }
+   },
+   {
+    label: 'Behörighetslager: HR',
+    onSelect: () => {
+     host.sendOp({type: 'col:setSecurity', sheetId: sheet.id, col: c, depthTier: 'elevated:hr', denyMode: 'invisible'});
+     host.showToast(`Kolumn ${lbl} skyddad i HR-lager (kollapsas för obehöriga)`);
+    }
+   },
+   {
+    label: 'Behörighetslager: AMO / Skyddsombud',
+    onSelect: () => {
+     host.sendOp({type: 'col:setSecurity', sheetId: sheet.id, col: c, depthTier: 'elevated:amo', denyMode: 'invisible'});
+     host.showToast(`Kolumn ${lbl} skyddad i AMO-lager (kollapsas för obehöriga)`);
+    }
+   },
    {divider: true},
    {
     label: 'Infoga kolumn till vänster',
@@ -248,7 +277,7 @@ export function openRowHeaderContextMenu(host, sheet, r, e) {
     : []),
    {divider: true},
    {
-    label: `❄️ Frys t.o.m. rad ${targetFrozen}`,
+    label: `Frys t.o.m. rad ${targetFrozen}`,
     onSelect: () => {
      host.sendOp({
       type: 'sheet:setFrozen',
@@ -319,7 +348,7 @@ export function openSheetTabContextMenu(host, sid, e) {
   title: `Blad · ${curSheet.name}`,
   items: [
    {
-    label: '✎ Döp om blad…',
+    label: 'Döp om blad…',
     onSelect: () => host.startSheetTabRename(sid)
    },
    {

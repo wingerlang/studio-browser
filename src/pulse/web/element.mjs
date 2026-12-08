@@ -1,5 +1,6 @@
 // Webbkomponent <emergens-pulse>: Concept | Pulse — Korsord, Tight Klump, Ordkaos, Konstellation, Fritt läge med box-markering, delade färger/rubriker & Konvertera till Board.
 
+import {isFacilitateEditingLocked} from '../../core/facilitate.mjs';
 import {escHtml} from '../../core/sanitize.mjs';
 import {openContextMenu} from '../../suite/contextMenu.mjs';
 import {clearActiveClipboardTool, markActiveClipboardTool} from '../../suite/clipboardHistory.mjs';
@@ -7,6 +8,7 @@ import {isEventInsideSuiteModal} from '../../suite/commandPalette.mjs';
 import {COMMAND_COLLECT_EVENT} from '../../suite/commands.mjs';
 import {docToTransferItems, pulseToBoardState, transferItemsToTargetOps} from '../../suite/convert.mjs';
 import {createDocumentBarController} from '../../suite/docBar.mjs';
+import {createToolFacilitateHooks} from '../../suite/docBarFacilitate.mjs';
 import {syncIdleFooter} from '../../suite/docStats.mjs';
 import {openShareQrModal, resolveShareInfo} from '../../suite/share.mjs';
 import {attachToolStyles} from '../../suite/styleLoader.mjs';
@@ -40,6 +42,7 @@ import {
  playPulseTone
 } from './pulseRenderer.mjs';
 import {
+ LOCKED_PULSE_OPS,
  applyPulseSearchState,
  buildPulseUndoEntry,
  connectPulseRealtime,
@@ -62,6 +65,8 @@ export class EmergensPulse extends ConceptToolElement {
   this.localTheme = null;
   this.themePopOpen = false;
   this.soundOn = true;
+  this.checkinOpen = false;
+  this.checkinQrMode = false;
   this.dupWarning = '';
   this.lastReactions = {};
   this.selectedWords = new Set();
@@ -75,8 +80,12 @@ export class EmergensPulse extends ConceptToolElement {
   this._searchCtrl = null;
   this._searchCursor = 0;
   this.history = createHistoryStack(40);
+  /** @type {'saved' | 'dirty' | 'saving'} */
   this.saveState = 'saved';
+  /** @type {Record<string, unknown> | null} */
   this.docAccess = null;
+  /** @type {((state: unknown) => void) | null} */
+  this.onConvertToBoard = null;
   this.docBar = null;
   this.docBarEl = null;
   this._lastSurfaceTheme = null;
@@ -106,12 +115,19 @@ export class EmergensPulse extends ConceptToolElement {
  }
 
  static get observedAttributes() {
-  return ['mode', 'room', 'view', 'theme', 'studio-sound', 'surface', 'frameless'];
+  return ['mode', 'room', 'view', 'theme', 'studio-sound', 'surface', 'frameless', 'checkin'];
  }
 
  attributeChangedCallback(name, _old, val) {
   if (name === 'view' && (val === 'participant' || val === 'screen' || val === 'duel')) this.view = val;
-  if (name === 'theme' && val) this.localTheme = null;
+  if (name === 'checkin') {
+   this.checkinOpen = val !== 'false' && val !== '0';
+   this.checkinQrMode = this.checkinOpen;
+  }
+  if (name === 'theme') {
+   this.localTheme = val === null ? null : normalizeStudioThemeId(val);
+   applyStudioTheme([this, this.wrapEl, this.docBarEl], this.activeThemeId());
+  }
   if (name === 'studio-sound' && (val === 'false' || val === '0')) this.soundOn = false;
   if (name === 'surface' && this.root) {
    const host = this.root.querySelector('.pulse-surface-host');
@@ -123,6 +139,14 @@ export class EmergensPulse extends ConceptToolElement {
   this.render();
  }
 
+ activeThemeId() {
+  return normalizeStudioThemeId(this.localTheme || this.getAttribute('theme') || 'space');
+ }
+ setThemeInstant(id) {
+  this.localTheme = normalizeStudioThemeId(id);
+  applyStudioTheme([this, this.wrapEl, this.docBarEl], this.localTheme);
+  this.render();
+ }
  get server() {
   return (this.getAttribute('server') || location.origin).replace(/\/$/, '');
  }
@@ -139,7 +163,11 @@ export class EmergensPulse extends ConceptToolElement {
   this.runLifecycleCleanups();
   const signal = this.createLifecycleAbortSignal();
   const attrView = this.getAttribute('view');
-  if (this.mode === 'mobile' || attrView === 'participant') this.view = 'participant';
+  if (this.hasAttribute('checkin') || String(globalThis.location?.search || '').includes('checkin=1')) {
+   this.checkinOpen = true;
+   this.checkinQrMode = true;
+   this.view = 'participant';
+  } else if (this.mode === 'mobile' || attrView === 'participant') this.view = 'participant';
   else if (this.mode === 'card' && !attrView) this.view = 'screen';
   else if (attrView === 'screen' || attrView === 'duel') this.view = attrView;
   if (this.getAttribute('studio-sound') === 'false') this.soundOn = false;
@@ -148,16 +176,17 @@ export class EmergensPulse extends ConceptToolElement {
    surface: this.getAttribute('surface'),
    theme: this.localTheme || this.getAttribute('theme') || 'space'
   });
-  this.wrapEl = this.root.querySelector('.pulse');
+  this.wrapEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.pulse'));
+  applyStudioTheme([this, this.wrapEl], this.activeThemeId());
   attachToolStyles(this.root, {
    hrefs: [new URL('../../suite/suite.css', import.meta.url).href, new URL('./pulse.css', import.meta.url).href],
    revealEl: this.wrapEl
   });
-  this.layerEl = this.root.querySelector('.pulse-layer');
-  this.bulkEl = this.root.querySelector('.p-bulk-wrap');
-  this.wmEl = this.root.querySelector('.suite-watermark');
-  this.floatsEl = this.root.querySelector('.pulse-floats');
-  this.docBarEl = this.root.querySelector('.suite-docbar');
+  this.layerEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.pulse-layer'));
+  this.bulkEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.p-bulk-wrap'));
+  this.wmEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.suite-watermark'));
+  this.floatsEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.pulse-floats'));
+  this.docBarEl = /** @type {HTMLElement | null} */ (this.root.querySelector('.suite-docbar'));
   this.barEl = this.root.querySelector('.pulse-bar');
   this.docBar = createDocumentBarController({
    mountEl: this.docBarEl,
@@ -177,10 +206,35 @@ export class EmergensPulse extends ConceptToolElement {
    },
    onExport: () => this.openPulseReport(),
    onAccessChanged: access => {
-    this.docAccess = access;
+    this.docAccess = /** @type {Record<string, unknown> | null} */ (access);
     this.docBar?.sync();
    },
-   onToast: msg => this.spawnFloat(msg)
+   onToast: msg => this.spawnFloat(msg),
+   ...createToolFacilitateHooks({
+    getDoc: () => this.doc,
+    setDocFacilitate: nextFac => {
+     if (this.doc) this.doc = {...this.doc, facilitate: nextFac};
+    },
+    canControl: () => this.me?.role === 'admin' || !this.rt,
+    getContext: () => ({responseCount: Array.isArray(this.doc?.responses) ? this.doc.responses.length : 0}),
+    onRevealHidden: show => {
+     if (this.doc) void this.op({type: 'results.toggle', visible: show});
+    },
+    onSyncTimer: timer => {
+     if (!this.doc) return;
+     if (timer?.running && timer.endsAt) {
+      const sec = Math.max(5, Math.ceil((timer.endsAt - Date.now()) / 1000));
+      void this.op({type: 'timer.start', seconds: sec});
+     } else if (this.doc.timer) {
+      void this.op({type: 'timer.stop'});
+     }
+    },
+    onToast: msg => this.spawnFloat(msg),
+    onAfterChange: () => {
+     if (this.doc) this.render();
+     else this.docBar?.sync();
+    }
+   })
   });
   this.trackCleanup(() => {
    this.docBar?.destroy?.();
@@ -193,7 +247,8 @@ export class EmergensPulse extends ConceptToolElement {
   this.wrapEl.addEventListener(
    'keydown',
    e => {
-    if (this.mode === 'card' || e.target?.closest?.('input, textarea, select')) e.stopPropagation();
+    const tgt = e.target instanceof Element ? e.target : null;
+    if (this.mode === 'card' || tgt?.closest?.('input, textarea, select')) e.stopPropagation();
    },
    {signal}
   );
@@ -296,9 +351,10 @@ export class EmergensPulse extends ConceptToolElement {
   this.bulkEl.innerHTML = buildPulseBulkBarHtml(words, isAdmin, this.localTheme || this.doc?.theme || this.getAttribute('theme') || 'space');
   this.bulkEl.onclick = e => {
    e.stopPropagation();
-   const color = e.target.closest('[data-bulk-color]')?.dataset.bulkColor;
+   const tgt = e.target instanceof Element ? e.target : null;
+   const color = /** @type {HTMLElement | null} */ (tgt?.closest('[data-bulk-color]'))?.dataset.bulkColor;
    if (color) return void this.op({type: 'word.color', words, color});
-   const act = e.target.closest('[data-bulk-act]')?.dataset.bulkAct;
+   const act = /** @type {HTMLElement | null} */ (tgt?.closest('[data-bulk-act]'))?.dataset.bulkAct;
    if (act === 'clear') {
     this.selectedWords = new Set();
     this.render();
@@ -353,7 +409,7 @@ export class EmergensPulse extends ConceptToolElement {
  updateSaveUi() {
   this.docBar?.sync();
   if (this.doc) syncIdleFooter(this.footEl, this, 'pulse', {inlineSlot: true});
-  const btn = this.barEl?.querySelector('[data-pact="save"]');
+  const btn = /** @type {HTMLElement | null} */ (this.barEl?.querySelector('[data-pact="save"]'));
   if (!btn) return;
   const ui = describeSaveState(this.saveState);
   btn.dataset.saveState = this.saveState || 'saved';
@@ -397,6 +453,10 @@ export class EmergensPulse extends ConceptToolElement {
  }
 
  async op(operation, {skipHistory = false} = {}) {
+  if (isFacilitateEditingLocked(this.doc) && this.me?.role !== 'admin' && LOCKED_PULSE_OPS.has(operation?.type)) {
+   this.spawnFloat('Redigering är låst av facilitatorn.');
+   return {ok: false, error: 'Redigering är låst av facilitatorn.'};
+  }
   const undoEntry = skipHistory ? null : this.buildUndoEntry(operation);
   this.dispatchEvent(new CustomEvent('studio-activity', {bubbles: true, composed: true, detail: {source: 'pulse', room: this.roomId, op: operation?.type}}));
   if (this.rt) {
@@ -445,7 +505,7 @@ export class EmergensPulse extends ConceptToolElement {
    .replace(/\s+/g, ' ')
    .toLowerCase();
   this.bodyEl.querySelectorAll('[data-word-key]').forEach(el => {
-   el.classList.toggle('is-dup-match', Boolean(target) && el.dataset.wordKey === target);
+   el.classList.toggle('is-dup-match', Boolean(target) && /** @type {HTMLElement} */ (el).dataset.wordKey === target);
   });
  }
 
@@ -489,7 +549,7 @@ export class EmergensPulse extends ConceptToolElement {
    const maxV = Number.isFinite(this.doc?.maxVotesPerWord) ? this.doc.maxVotesPerWord : 1;
    this.dupWarning = maxV > 0 ? `Max ${maxV} röst${maxV === 1 ? '' : 'er'} per ord på ”${word}”.` : res.error || 'Kunde inte rösta.';
    this.highlightMatchingWord(String(word).toLowerCase());
-   const msgEl = this.bodyEl?.querySelector('[data-dup-msg]');
+   const msgEl = /** @type {HTMLElement | null} */ (this.bodyEl?.querySelector('[data-dup-msg]'));
    if (msgEl) {
     msgEl.textContent = this.dupWarning;
     msgEl.hidden = false;
@@ -518,7 +578,8 @@ export class EmergensPulse extends ConceptToolElement {
    this.layerEl.innerHTML = '';
   };
   bd.addEventListener('click', e => {
-   if (e.target === bd || e.target.closest('[data-pm-close]')) close();
+   const tgt = e.target instanceof Element ? e.target : null;
+   if (e.target === bd || tgt?.closest('[data-pm-close]')) close();
   });
   globalThis.addEventListener('keydown', onEsc, true);
   return {el: bd.querySelector('.p-modal'), close};
@@ -536,7 +597,7 @@ export class EmergensPulse extends ConceptToolElement {
   let fmt = 'html';
   const stage = el.querySelector('.p-rep-stage');
   const draw = () => {
-   el.querySelectorAll('[data-rfmt]').forEach(b => b.classList.toggle('on', b.dataset.rfmt === fmt));
+   el.querySelectorAll('[data-rfmt]').forEach(b => b.classList.toggle('on', /** @type {HTMLElement} */ (b).dataset.rfmt === fmt));
    if (fmt === 'html') {
     const fr = document.createElement('iframe');
     fr.className = 'p-rep-frame';
@@ -552,16 +613,17 @@ export class EmergensPulse extends ConceptToolElement {
   };
   draw();
   el.addEventListener('click', async e => {
-   const rf = e.target.closest('[data-rfmt]')?.dataset.rfmt;
+   const tgt = e.target instanceof Element ? e.target : null;
+   const rf = /** @type {HTMLElement | null} */ (tgt?.closest('[data-rfmt]'))?.dataset.rfmt;
    if (rf) {
     fmt = rf;
     draw();
    }
-   if (e.target.closest('[data-rcopy]')) {
+   if (tgt?.closest('[data-rcopy]')) {
     await globalThis.navigator?.clipboard?.writeText(md);
     this.spawnFloat('Kopierad!');
    }
-   if (e.target.closest('[data-rdl]')) {
+   if (tgt?.closest('[data-rdl]')) {
     const blob = new Blob([fmt === 'html' ? html : md], {type: fmt === 'html' ? 'text/html' : 'text/markdown'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -575,7 +637,8 @@ export class EmergensPulse extends ConceptToolElement {
   if (!this.doc) return;
   const {el, close} = this.openPulseModal(`Facilitera · ${toolFullName('pulse')}`, buildPulseFacilitatorHtml(this.doc));
   el.addEventListener('click', async e => {
-   const fa = e.target.closest('[data-fa]')?.dataset.fa;
+   const tgt = e.target instanceof Element ? e.target : null;
+   const fa = /** @type {HTMLElement | null} */ (tgt?.closest('[data-fa]'))?.dataset.fa;
    if (!fa) return;
    if (fa.startsWith('limit-')) {
     await this.op({type: 'votes.limit.set', maxVotesPerWord: Number(fa.slice(6))});
@@ -583,14 +646,15 @@ export class EmergensPulse extends ConceptToolElement {
     return void this.openPulseFacilitator();
    }
    if (fa === 'wm-save') {
-    const preset = el.querySelector('[name=wmPreset]').value;
-    const text = el.querySelector('[name=wmText]').value.trim();
+    const preset = /** @type {HTMLSelectElement} */ (el.querySelector('[name=wmPreset]')).value;
+    const text = /** @type {HTMLInputElement} */ (el.querySelector('[name=wmText]')).value.trim();
     await this.op({type: 'watermark.set', watermark: preset === 'consid' || text ? {preset, text, style: 'center', opacity: 0.08} : null});
    } else if (fa === 'wm-clear') await this.op({type: 'watermark.set', watermark: null});
    else if (fa === 't1' || fa === 't3' || fa === 't5') await this.op({type: 'timer.start', seconds: fa === 't1' ? 60 : fa === 't3' ? 180 : 300});
    else if (fa === 'tstop') await this.op({type: 'timer.stop'});
    else if (fa === 'vis') await this.op({type: 'results.toggle'});
    else if (fa === 'pv-all' || fa === 'pv-mine' || fa === 'pv-off') await this.op({type: 'preview.set', mode: fa.slice(3)});
+   else if (fa === 'checkin-toggle') await this.op({type: 'checkin.config', enabled: !this.doc?.checkinConfig?.enabled});
    close();
   });
  }
@@ -603,12 +667,16 @@ export class EmergensPulse extends ConceptToolElement {
    shareUrl: this.getAttribute('share-url') || '',
    code: this.getAttribute('room-code') || ''
   });
+  const checkinSuffix = this.doc?.checkinConfig?.enabled || this.checkinOpen ? '&checkin=1' : '';
+  const targetJoinUrl = baseUrl.includes('view=')
+   ? `${baseUrl}${checkinSuffix && !baseUrl.includes('checkin=') ? checkinSuffix : ''}`
+   : `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}view=participant${checkinSuffix}`;
   openShareQrModal(this.layerEl, {
    title: `Dela & QR · ${toolFullName('pulse')}`,
-   joinUrl: baseUrl.includes('view=') ? baseUrl : `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}view=participant`,
+   joinUrl: targetJoinUrl,
    code,
    extraHtml:
-    '<p style="margin:0 0 8px;color:var(--stage-muted);font-size:12.5px">Skanna QR-koden eller skicka länken så hamnar deltagarna direkt i <strong>Svara</strong>-läget.</p>',
+    '<p style="margin:0 0 8px;color:var(--stage-muted);font-size:12.5px">Skanna QR-koden eller skicka länken så hamnar deltagarna direkt i <strong>Svara &amp; 1-trycks incheckning</strong>.</p>',
    onCopied: () => this.spawnFloat('Länk kopierad!')
   });
  }
@@ -667,7 +735,7 @@ export class EmergensPulse extends ConceptToolElement {
   if (choices.length === 1) return void this.tryEchoWord(questionId, choices[0].word, 1);
   this.layerEl?.querySelector('.p-cw-chooser')?.remove();
   const rect = cellBtn.getBoundingClientRect();
-  const hostEl = this.wrapEl || this;
+  const hostEl = /** @type {HTMLElement} */ (this.wrapEl || this);
   const hostRect = hostEl.getBoundingClientRect();
   const sx = hostRect.width / (hostEl.offsetWidth || hostRect.width || 1) || 1;
   const sy = hostRect.height / (hostEl.offsetHeight || hostRect.height || 1) || 1;
@@ -693,7 +761,8 @@ export class EmergensPulse extends ConceptToolElement {
    }
   };
   pop.addEventListener('click', e => {
-   const w = e.target.closest('[data-pick-word]')?.dataset.pickWord;
+   const tgt = e.target instanceof Element ? e.target : null;
+   const w = /** @type {HTMLElement | null} */ (tgt?.closest('[data-pick-word]'))?.dataset.pickWord;
    if (!w) return;
    close();
    void this.tryEchoWord(questionId, w, 1);
@@ -706,7 +775,7 @@ export class EmergensPulse extends ConceptToolElement {
  }
 
  wireFreeCanvas() {
-  const stage = this.bodyEl?.querySelector('.viz-free-stage');
+  const stage = /** @type {HTMLElement | null} */ (this.bodyEl?.querySelector('.viz-free-stage'));
   if (!stage) return;
   stage.onpointerdown = e => {
    if (e.button !== 0) return;
@@ -718,8 +787,8 @@ export class EmergensPulse extends ConceptToolElement {
   if (!this.wrapEl || !this.doc) return;
   this.wrapEl.dataset.mode = this.mode;
   this.wrapEl.classList.toggle('is-frameless', this.hasAttribute('frameless'));
-  const themeId = normalizeStudioThemeId(this.localTheme || this.getAttribute('theme') || 'space');
-  applyStudioTheme(this.wrapEl, themeId);
+  const themeId = this.activeThemeId();
+  applyStudioTheme([this, this.wrapEl, this.docBarEl], themeId);
   this.docBar?.sync();
   if (!this.getAttribute('surface') && this._lastSurfaceTheme !== themeId) {
    const sHost = this.root.querySelector('.pulse-surface-host');
@@ -734,7 +803,7 @@ export class EmergensPulse extends ConceptToolElement {
    } else this.wmEl.hidden = true;
   }
 
-  const activeInput = this.root.activeElement;
+  const activeInput = /** @type {HTMLInputElement | null} */ (this.root.activeElement);
   const typing = {
    typingWord: activeInput?.matches?.('input[name="word"]') ? {val: activeInput.value, start: activeInput.selectionStart, end: activeInput.selectionEnd} : null,
    typingInline: activeInput?.matches?.('input[name="editVal"]')
@@ -766,7 +835,9 @@ export class EmergensPulse extends ConceptToolElement {
    themeId,
    themePopOpen: this.themePopOpen,
    isAdmin,
-   soundOn: this.soundOn
+   soundOn: this.soundOn,
+   checkinOpen: Boolean(this.checkinOpen || this.doc?.checkinConfig?.enabled),
+   checkinCount: Object.keys(this.doc?.checkins || {}).length
   });
   if (this._barHtml !== barHtml) {
    this._barHtml = barHtml;
@@ -804,8 +875,9 @@ export class EmergensPulse extends ConceptToolElement {
    this.footEl.innerHTML = footHtml;
   }
   syncIdleFooter(this.footEl, this, 'pulse', {inlineSlot: true});
-  this.footEl.onclick = e => {
-   const em = e.target.closest('[data-wave]')?.dataset.wave;
+  /** @type {HTMLElement} */ (this.footEl).onclick = e => {
+   const tgt = e.target instanceof Element ? e.target : null;
+   const em = /** @type {HTMLElement | null} */ (tgt?.closest('[data-wave]'))?.dataset.wave;
    if (!em) return;
    this.spawnFloat(em);
    if (this.soundOn) playPulseTone('wave');

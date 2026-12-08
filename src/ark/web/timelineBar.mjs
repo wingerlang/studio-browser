@@ -1,37 +1,15 @@
 // Skrivskyddad redigeringstidslinje ("Tidsresa") i botten av Concept | Ark.
 // Byggd enbart med rena DOM-API:er (inga HTML-strängar) och persistent utanför .ark så att drag i slidern aldrig tappar fokus.
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+import {createIconEl} from '../../suite/icons.mjs';
 
-function createLockSvg() {
- const svg = document.createElementNS(SVG_NS, 'svg');
- svg.setAttribute('viewBox', '0 0 16 16');
- svg.setAttribute('width', '13');
- svg.setAttribute('height', '13');
- svg.setAttribute('fill', 'none');
- svg.setAttribute('stroke', 'currentColor');
- svg.setAttribute('stroke-width', '1.6');
- svg.setAttribute('stroke-linecap', 'round');
- svg.setAttribute('stroke-linejoin', 'round');
- svg.setAttribute('aria-hidden', 'true');
- const rect = document.createElementNS(SVG_NS, 'rect');
- rect.setAttribute('x', '3');
- rect.setAttribute('y', '7');
- rect.setAttribute('width', '10');
- rect.setAttribute('height', '7');
- rect.setAttribute('rx', '1');
- const path = document.createElementNS(SVG_NS, 'path');
- path.setAttribute('d', 'M5 7V5a3 3 0 0 1 6 0v2');
- svg.append(rect, path);
- return svg;
-}
-
-function makeBtn(label, title, dataAttr) {
+function makeBtn(iconName, title, dataAttr) {
  const btn = document.createElement('button');
  btn.type = 'button';
  btn.className = 'a-tl-btn';
- btn.textContent = label;
+ if (iconName) btn.append(createIconEl(iconName, {size: 12}));
  btn.title = title;
+ btn.setAttribute('aria-label', title);
  btn.setAttribute(dataAttr, '');
  return btn;
 }
@@ -46,17 +24,18 @@ function formatTimeHms(ts) {
 /**
  * Skapar och styr den persistenta bottenslidern för stegvis tidsresa genom Ark-redigeringar.
  * @param {{
- *  mountEl: HTMLElement | null,
+ *  mountEl?: HTMLElement | null,
  *  onScrub?: (stepIndex: number) => void,
  *  onStep?: (delta: number) => void,
  *  onTogglePlay?: () => void,
  *  onCycleSpeed?: () => void,
  *  onJumpStart?: () => void,
  *  onJumpEnd?: () => void,
+ *  onRestoreHere?: () => void,
  *  onExit?: () => void
  * }} opts
  */
-export function createTimelineBarController({mountEl, onScrub, onStep, onTogglePlay, onCycleSpeed, onJumpStart, onJumpEnd, onExit} = {}) {
+export function createTimelineBarController({mountEl, onScrub, onStep, onTogglePlay, onCycleSpeed, onJumpStart, onJumpEnd, onRestoreHere, onExit} = {}) {
  if (!mountEl || typeof document === 'undefined') {
   return {sync: () => {}, destroy: () => {}};
  }
@@ -79,15 +58,14 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
  badgeEl.hidden = true;
  const badgeTxt = document.createElement('span');
  badgeTxt.textContent = 'Skrivskyddat · Tidsresa';
- badgeEl.append(createLockSvg(), badgeTxt);
+ badgeEl.append(createIconEl('lock', {size: 13}), badgeTxt);
 
- const startBtn = makeBtn('⏮', 'Hoppa till början (steg 0)', 'data-tl-start');
- const prevBtn = makeBtn('◀', 'Föregående redigering', 'data-tl-prev');
- const playBtn = makeBtn('▶', 'Spela upp redigeringar steg för steg', 'data-tl-play');
- const nextBtn = makeBtn('▶', 'Nästa redigering', 'data-tl-next');
+ const startBtn = makeBtn('skipBack', 'Hoppa till början (steg 0)', 'data-tl-start');
+ const prevBtn = makeBtn('chevronLeft', 'Föregående redigering', 'data-tl-prev');
+ const playBtn = makeBtn('play', 'Spela upp redigeringar steg för steg', 'data-tl-play');
+ const nextBtn = makeBtn('chevronRight', 'Nästa redigering', 'data-tl-next');
  nextBtn.classList.add('is-step-next');
- nextBtn.textContent = '▸';
- const endBtn = makeBtn('⏭', 'Hoppa till sista steget', 'data-tl-end');
+ const endBtn = makeBtn('skipForward', 'Hoppa till sista steget', 'data-tl-end');
 
  startBtn.hidden = true;
  nextBtn.hidden = true;
@@ -117,8 +95,17 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
  metaEl.setAttribute('data-tl-meta', '');
  metaEl.hidden = true;
 
- const speedBtn = makeBtn('1×', 'Ändra uppspelningshastighet', 'data-tl-speed');
+ const speedBtn = makeBtn('', 'Ändra uppspelningshastighet', 'data-tl-speed');
+ speedBtn.textContent = '1×';
  speedBtn.hidden = true;
+
+ const restoreBtn = document.createElement('button');
+ restoreBtn.type = 'button';
+ restoreBtn.className = 'a-tl-restore';
+ restoreBtn.setAttribute('data-tl-restore', '');
+ restoreBtn.textContent = 'Återgå hit';
+ restoreBtn.title = 'Återställ arbetsboken till detta steg (skapar ny historikpunkt)';
+ restoreBtn.hidden = true;
 
  const exitBtn = document.createElement('button');
  exitBtn.type = 'button';
@@ -128,7 +115,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
  exitBtn.title = 'Avsluta skrivskyddat läge och återgå till redigering (Esc)';
  exitBtn.hidden = true;
 
- rightGrp.append(stepEl, metaEl, speedBtn, exitBtn);
+ rightGrp.append(stepEl, metaEl, speedBtn, restoreBtn, exitBtn);
  bar.append(leftGrp, range, rightGrp);
  mountEl.replaceChildren(bar);
 
@@ -138,6 +125,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
  nextBtn.addEventListener('click', () => onStep?.(1));
  endBtn.addEventListener('click', () => onJumpEnd?.());
  speedBtn.addEventListener('click', () => onCycleSpeed?.());
+ restoreBtn.addEventListener('click', () => onRestoreHere?.());
  exitBtn.addEventListener('click', () => onExit?.());
 
  range.addEventListener('input', () => {
@@ -159,6 +147,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
    *  isReplay?: boolean,
    *  isPlaying?: boolean,
    *  speed?: number,
+   *  canEdit?: boolean,
    *  entry?: { by?: string, summary?: string, at?: number } | null
    * }} state
    */
@@ -172,6 +161,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
    const isReplay = Boolean(state.isReplay && total > 0);
    const isPlaying = Boolean(state.isPlaying);
    const speed = Number(state.speed) || 1;
+   const canRestore = Boolean(isReplay && idx < total && state.canEdit !== false);
 
    bar.dataset.mode = isReplay ? 'replay' : 'live';
    titleEl.hidden = isReplay;
@@ -181,6 +171,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
    endBtn.hidden = !isReplay;
    metaEl.hidden = !isReplay;
    speedBtn.hidden = !isReplay;
+   restoreBtn.hidden = !canRestore;
    exitBtn.hidden = !isReplay;
 
    range.min = '0';
@@ -192,7 +183,7 @@ export function createTimelineBarController({mountEl, onScrub, onStep, onToggleP
    startBtn.disabled = noSteps || idx <= 0;
    prevBtn.disabled = noSteps || idx <= 0;
    playBtn.disabled = noSteps;
-   playBtn.textContent = isPlaying ? '⏸' : '▶';
+   playBtn.replaceChildren(createIconEl(isPlaying ? 'pause' : 'play', {size: 12}));
    playBtn.title = isPlaying ? 'Pausa uppspelning' : 'Spela upp redigeringar steg för steg';
    nextBtn.disabled = noSteps || idx >= total;
    endBtn.disabled = noSteps || idx >= total;

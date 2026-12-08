@@ -1,5 +1,6 @@
 // Blockrendering (rena HTML-strängar, 0 .innerHTML) för Concept | Notes.
 
+import {describeLayerBadge} from '../../core/layerSecurity.mjs';
 import {renderItemMetaBadgesHtml} from '../../suite/itemMetaBar.mjs';
 import {escHtml, suiteName, toolShortName} from '../../suite/tokens.mjs';
 import {humanizeNotesText} from '../report.mjs';
@@ -132,7 +133,7 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
     </div>
    `;
  } else if (b.kind === 'embed') {
-  inner = `<div style="font-size:12.5px;color:var(--muted)">🧩 Inbäddat Studio-kort: <strong>${escHtml(b.embedTool)}</strong> (${escHtml(b.embedRoomId)})</div>`;
+  inner = `<div class="n-embed-surface" data-embed-mount="${escHtml(b.id)}" data-embed-page="${escHtml(pageId)}" data-embed-tool="${escHtml(b.embedTool || 'ark')}" data-embed-room="${escHtml(b.embedRoomId || '')}" data-embed-title="${escHtml(b.embedTitle || '')}"></div>`;
  }
 
  const liveSourceLabel = b.liveRef ? [toolShortName(b.liveRef.sourceTool) || b.liveRef.sourceTool, b.liveRef.sourceTitle].filter(Boolean).join(' · ') : '';
@@ -147,11 +148,15 @@ export function renderNotesBlockHtml(el, pageId, b, editable) {
   : '';
 
  const itemMetaHtml = renderItemMetaBadgesHtml(b.meta, {targetId: `${pageId}::${b.id}`, actorId: el.me?.id, compact: true});
+ const layerBadge = describeLayerBadge(b.security || (b.depthTier ? {depthTier: b.depthTier} : null));
+ const layerHtml = layerBadge
+  ? `<span class="n-layer-shield" data-blk-layer-tier="${escHtml(layerBadge.tier)}" title="${escHtml(layerBadge.label)}">🛡️ ${escHtml(layerBadge.label)}</span>`
+  : '';
 
  return `
-   <div class="n-block${el.selectedBlockIds.has(b.id) ? ' selected' : ''}${b.liveRef ? ' is-live' : ''}${b.liveRef && el._liveUpdatedBlockIds.has(b.id) ? ' is-live-pulse' : ''}" draggable="${editable}" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}">
+   <div class="n-block${el.selectedBlockIds.has(b.id) ? ' selected' : ''}${b.liveRef ? ' is-live' : ''}${b.liveRef && el._liveUpdatedBlockIds.has(b.id) ? ' is-live-pulse' : ''}${layerBadge ? ' is-layered' : ''}" draggable="${editable}" data-blk-id="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}"${layerBadge ? ` data-layer-tier="${escHtml(layerBadge.tier)}"` : ''}>
     ${editable ? `<span class="n-drag-handle" title="Dra för att sortera eller skicka till annan ${escHtml(suiteName())}-panel">⋮⋮</span>` : ''}
-    <div class="n-block-body">${liveBarHtml}${inner}${itemMetaHtml}</div>
+    <div class="n-block-body">${liveBarHtml}${layerHtml}${inner}${itemMetaHtml}</div>
     <div class="n-block-actions">
      ${b.liveRef ? `<span class="n-live-pill" title="⚡ Live-länkad — uppdateras automatiskt">⚡ LIVE</span>` : ''}
      <button type="button" class="n-obj-copy-btn" data-copy-block="${escHtml(b.id)}" data-page-id="${escHtml(pageId)}" title="Kopiera fält/objekt (⧉)">⧉</button>

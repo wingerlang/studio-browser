@@ -1,3 +1,5 @@
+import { mergeProjectedRoomState } from './layerSecurity.mjs';
+export { mergeProjectedRoomState };
 /**
  * Projicerar en nod (och valfritt dess barn) för en specifik Principal.
  * @param {any} graph
@@ -14,6 +16,9 @@
  *  cellSecurityBySheet?: Record<string, any> | null,
  *  declassifiedKeysBySheet?: Record<string, unknown> | null,
  *  stripSpeakerNotes?: boolean,
+ *  audienceView?: boolean,
+ *  parentPlaceIds?: string[],
+ *  resolver?: import('../types/core.d.mts').PersonIdentityResolver | null,
  *  _demoMapper?: { scrubText: (text: string) => string, mapPerson?: (orig: string) => string, mapEmail?: (orig: string, linked?: string | null) => string, mapEntity?: (kind: string, orig: string) => string } | null
  * }} [ctx]
  */
@@ -28,6 +33,9 @@ export declare function projectNodeForPrincipal(graph: any, nodeId: string, prin
     cellSecurityBySheet?: Record<string, any> | null;
     declassifiedKeysBySheet?: Record<string, unknown> | null;
     stripSpeakerNotes?: boolean;
+    audienceView?: boolean;
+    parentPlaceIds?: string[];
+    resolver?: import('../types/core.d.mts').PersonIdentityResolver | null;
     _demoMapper?: {
         scrubText: (text: string) => string;
         mapPerson?: (orig: string) => string;
@@ -155,3 +163,15 @@ export declare function projectExportTree(graph: any, rootId: any, principalId: 
     lastOpenedAt: any;
     redacted: boolean;
 } | null;
+/**
+ * Bygger Zero-Leak-säkrat korsverktygs-index ovanpå en Concept Graph via serverns `projectNodeForPrincipal`.
+ * @param {Record<string, unknown>} [input]
+ */
+export declare function buildEntityBacklinkIndexForGraph(input?: Record<string, unknown>): import("../types/core.d.mts").EntityBacklinkIndex;
+/**
+ * Projicerar ett enskilt rumstillstånd (`ark`, `notes`, `deck`, `messages`, `source`) för `principalId` med `audienceView` och lagerskydd.
+ * @param {Record<string, any> | null | undefined} state
+ * @param {string} principalId
+ * @param {Record<string, any>} [ctx]
+ */
+export declare function projectRoomStateForPrincipal(state: Record<string, any> | null | undefined, principalId: string, ctx?: Record<string, any>): any;

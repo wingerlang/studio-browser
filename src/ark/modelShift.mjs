@@ -14,7 +14,7 @@ export function shiftSheetCellHistory(sheet, dCol, dRow, {minCol = 0, minRow = 0
   if (dCol < 0 && parsed.col >= minCol && parsed.col < minCol - dCol) continue;
   const newCol = dCol !== 0 && parsed.col >= minCol ? parsed.col + dCol : parsed.col;
   const newRow = dRow !== 0 && parsed.row >= minRow ? parsed.row + dRow : parsed.row;
-  if (newCol < 0 || newRow < 0) continue;
+  if (newCol < 0 || newRow < 0 || newCol >= 52 || newRow >= 500) continue;
   nextHist[cellKey(newCol, newRow)] = [...list];
  }
  sheet.cellHistory = nextHist;
@@ -31,7 +31,7 @@ export function shiftSheetCells(sheet, dCol, dRow, {minCol = 0, minRow = 0, shee
 
   const newCol = dCol !== 0 && parsed.col >= minCol ? parsed.col + dCol : parsed.col;
   const newRow = dRow !== 0 && parsed.row >= minRow ? parsed.row + dRow : parsed.row;
-  if (newCol < 0 || newRow < 0) continue;
+  if (newCol < 0 || newRow < 0 || newCol >= 52 || newRow >= 500) continue;
 
   const cloned = {...cell};
   if (cloned.raw && cloned.raw.startsWith('=')) {
@@ -117,6 +117,31 @@ export function shiftSheetObjects(sheet, {dCol = 0, dRow = 0, minCol = 0, minRow
    }
   }
  }
+ shiftSheetLockedTargets(sheet, {dCol, dRow, minCol, minRow});
+}
+
+export function shiftSheetLockedTargets(sheet, {dCol = 0, dRow = 0, minCol = 0, minRow = 0} = {}) {
+ if (!sheet?.lockedTargets || typeof sheet.lockedTargets !== 'object') return;
+ const shiftKey = rawKey => {
+  const parsed = parseCellKey(rawKey);
+  if (!parsed) return null;
+  if (dRow < 0 && parsed.row >= minRow && parsed.row < minRow - dRow) return null;
+  if (dCol < 0 && parsed.col >= minCol && parsed.col < minCol - dCol) return null;
+  const newCol = dCol !== 0 && parsed.col >= minCol ? parsed.col + dCol : parsed.col;
+  const newRow = dRow !== 0 && parsed.row >= minRow ? parsed.row + dRow : parsed.row;
+  if (newCol < 0 || newRow < 0) return null;
+  return cellKey(newCol, newRow);
+ };
+ const nextLocks = {};
+ for (const [rawTKey, lock] of Object.entries(sheet.lockedTargets)) {
+  if (!lock || typeof lock !== 'object') continue;
+  const nextT = shiftKey(lock.targetKey || rawTKey);
+  const nextB = shiftKey(lock.byKey);
+  if (!nextT || !nextB) continue;
+  nextLocks[nextT] = {...lock, targetKey: nextT, byKey: nextB};
+ }
+ if (Object.keys(nextLocks).length > 0) sheet.lockedTargets = nextLocks;
+ else delete sheet.lockedTargets;
 }
 
 export function shiftSheetColumns(sheet, dCol, minCol) {

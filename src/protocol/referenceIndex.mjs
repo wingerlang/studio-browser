@@ -110,7 +110,7 @@ function extractTokensFromLine(line, entraPeople = []) {
  };
 
  // 1. Stabila Entra-taggar [[ref:entra:id|@Handle]] eller [[ref:entra:id|@Handle|view=full]]
- for (const m of str.matchAll(/\[\[ref:entra:([A-Za-z0-9_-]+)(?:\|(?!view=)([^|\]]*))?(?:\|view=[^\]]*)?\]\]/gi)) {
+ for (const m of str.matchAll(/\[\[ref:entra:([A-Za-z0-9_.:@-]+)(?:\|(?!view=)([^|\]]*))?(?:\|view=[^\]]*)?\]\]/gi)) {
   pushHandle(m[2] || m[1], m[0], m[1]);
  }
 

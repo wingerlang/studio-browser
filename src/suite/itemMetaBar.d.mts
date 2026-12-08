@@ -15,7 +15,7 @@ export declare function renderItemMetaBadgesHtml(meta: ItemMeta | null | undefin
 }): string;
 /**
  * Öppnar klick-utanför-stängbar snabbpopover för reaktioner, like, röst, ikon & kommentar.
- * @param {{ anchorEl?: Element | null, popoverHostEl?: Element | ShadowRoot | null, meta?: ItemMeta | null, targetId: string, actorId?: string | null, actorRole?: string | null, canEdit?: boolean, readOnly?: boolean, onOp?: MetaOpHandler, onClose?: () => void }} opts
+ * @param {{ anchorEl?: Element | null, popoverHostEl?: Element | ShadowRoot | null, meta?: ItemMeta | null, targetId: string, actorId?: string | null, actorRole?: string | null, canEdit?: boolean, readOnly?: boolean, getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null, getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null, onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null, onOp?: MetaOpHandler, onClose?: () => void }} opts
  */
 export declare function openItemMetaPopover(opts: {
     anchorEl?: Element | null;
@@ -26,6 +26,11 @@ export declare function openItemMetaPopover(opts: {
     actorRole?: string | null;
     canEdit?: boolean;
     readOnly?: boolean;
+    getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null;
+    getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null;
+    getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null;
+    getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null;
+    onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null;
     onOp?: MetaOpHandler;
     onClose?: () => void;
 }): {
@@ -56,7 +61,7 @@ export declare function createItemMetaBar(opts: {
 /**
  * Kopplar gemensam klick-delegering för `renderItemMetaBadgesHtml` på en ShadowRoot eller container.
  * @param {Element | ShadowRoot | null | undefined} rootEl
- * @param {{ getMeta: (targetId: string) => ItemMeta | null | undefined, onOp: MetaOpHandler, getActorId?: () => string | null | undefined, getActorRole?: () => string | null | undefined, canEdit?: (targetId: string) => boolean, isReadOnly?: () => boolean, getPopoverHost?: () => Element | ShadowRoot | null | undefined }} opts
+ * @param {{ getMeta: (targetId: string) => ItemMeta | null | undefined, onOp: MetaOpHandler, getActorId?: () => string | null | undefined, getActorRole?: () => string | null | undefined, canEdit?: (targetId: string) => boolean, isReadOnly?: () => boolean, getPopoverHost?: () => Element | ShadowRoot | null | undefined, getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null, getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null, getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null, onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null }} opts
  * @returns {() => void}
  */
 export declare function bindItemMetaBarDelegation(rootEl: Element | ShadowRoot | null | undefined, opts: {
@@ -67,4 +72,9 @@ export declare function bindItemMetaBarDelegation(rootEl: Element | ShadowRoot |
     canEdit?: (targetId: string) => boolean;
     isReadOnly?: () => boolean;
     getPopoverHost?: () => Element | ShadowRoot | null | undefined;
+    getCatalog?: (() => import('./conceptChipsTokens.mjs').ChipCatalog) | null;
+    getWidgetState?: ((id: string, now?: number) => Record<string, unknown> | null) | null;
+    getRoomTimer?: ((id: string, now?: number) => Record<string, unknown> | null) | null;
+    getRoomContext?: (() => Record<string, unknown>) | Record<string, unknown> | null;
+    onWidgetAction?: ((act: Record<string, unknown>) => unknown) | null;
 }): () => void;

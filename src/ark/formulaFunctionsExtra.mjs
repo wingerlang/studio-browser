@@ -5,8 +5,14 @@ import {createPrng, deriveCellSeed, pickSyntheticValue} from '../suite/datasets.
 import {parseNumericInput} from './formulaFormat.mjs';
 import {ArkFormulaError} from './formulaRanges.mjs';
 import {toNumber} from './formulaTokens.mjs';
+import {evaluateNotesChecklistFormula} from './notesFormulas.mjs';
 import {parseProbNumber} from './probSpec.mjs';
+import {evalOrgFormula} from './orgFormulas.mjs';
+import {evalGoalFormula} from './goalFormulas.mjs';
 import {getSmartObjectField, parseDurationToSeconds, parseSmartToNumber} from './smartObjects.mjs';
+import {evalSuiteFormulaFunction} from './suiteFormulas.mjs';
+
+export {evalGoalFormula, evalOrgFormula, evalSuiteFormulaFunction};
 
 function evalFormulaDistribution(spec, ctx) {
  if (typeof ctx?.sampleMcSpec === 'function') {
@@ -293,6 +299,11 @@ export function callExtraFunction(name, args, evalArgNodes, ctx) {
    if (args.length === 0) throw new ArkFormulaError('#VALUE!');
    const smart = resolveSmartFromArgNode(evalArgNodes[0], ctx);
    return getSmartObjectField(smart, args[1], args[0]);
+  }
+  case 'KLARA':
+  case 'ATT_GÖRA': {
+   if (args.length === 0) throw new ArkFormulaError('#VALUE!');
+   return evaluateNotesChecklistFormula(name, args[0], args[1] ?? '', ctx);
   }
   default:
    throw new ArkFormulaError('#NAME?');

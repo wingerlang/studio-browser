@@ -6,6 +6,7 @@ import {ARK_DEFAULT_STATUS_OPTIONS} from '../model.mjs';
 import {findTableAtCell} from '../tables.mjs';
 import {openCellContextMenu} from './contextMenuController.mjs';
 import {openColHeaderContextMenu, openRowHeaderContextMenu, openSheetTabContextMenu} from './headerContextMenus.mjs';
+import {resolveTargetColumnsForResize} from './selectionController.mjs';
 
 /** Kopplar händelser för rutnät, rubriker, storleksändring, bladflikar och zoom. */
 export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
@@ -16,8 +17,15 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
   const row = Number(td.dataset.row);
   const key = td.dataset.key;
 
+  td.addEventListener('mousedown', e => {
+   if (e.button !== 0) return;
+   if (host.isDraggingPointRef || host.canPickCellForFormula()) {
+    e.preventDefault();
+   }
+  });
   td.addEventListener('pointerdown', e => {
    if (e.button !== 0) return;
+   host._altTapClean = false;
    if (host.editingChartRangeId && sheet) {
     e.preventDefault();
     e.stopPropagation();
@@ -44,11 +52,30 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
    }
    if (
     e.target.closest?.(
-     '.a-chk, .a-status-pill, .a-fill-handle, .a-cell-editor, .a-tbl-col-btn, .c-chip-dice, .c-dice-btn, [data-dice-roll], .c-meta-bar, .c-meta-add, .c-meta-pill'
+     '.a-chk, .a-status-pill, .a-fill-handle, .a-cell-editor, .a-tbl-col-btn, .a-cell-lock-btn, .a-cell-elastic-badge, .c-chip-dice, .c-dice-btn, [data-dice-roll], .c-meta-bar, .c-meta-add, .c-meta-pill, .a-mv-pick, .a-ge-pill, .a-prob-chip'
     )
    )
     return;
+   if (e.altKey && !e.ctrlKey && !e.metaKey && host.startCellScrub?.(key, e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+   }
    if (e.target.closest?.('.a-live-badge') && !(e.ctrlKey || e.metaKey)) return;
+   if (host.mergeNeighborPick?.sheetId === sheet.id) {
+    const match = (host.mergeNeighborPick.neighbors || []).find(n => n.col === col && n.row === row);
+    if (match) {
+     e.preventDefault();
+     e.stopPropagation();
+     host.mergeNeighborPick = null;
+     host.selAnchor = {col: match.c1, row: match.r1};
+     host.selFocus = {col: match.c2, row: match.r2};
+     host.activeCell = {col: match.c1, row: match.r1};
+     host.mergeSelectedCells?.();
+     return;
+    }
+    host.mergeNeighborPick = null;
+   }
    if (host.selectedChartId) {
     host.selectedChartId = null;
     s.querySelectorAll('.a-overlay-chart.is-selected').forEach(el => el.classList.remove('is-selected'));
@@ -57,43 +84,62 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
    if (host.editingKey && host.editingKey !== key) {
     host.commitInlineEdit(false);
    }
+   if (host._fxDirtyKey) {
+    host.commitFxEdit?.();
+   }
+   if (host.root?.activeElement?.classList?.contains?.('a-fx-input')) {
+    host.shell?.focus({preventScroll: true});
+   }
    if (host.dismissedTableBarId && findTableAtCell(sheet, col, row)?.id === host.dismissedTableBarId) {
     host.dismissedTableBarId = null;
    }
-   const isCtrlClickCopy = Boolean((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey);
-   const prevAnchor = {...host.selAnchor};
-   const prevFocus = {...host.selFocus};
-   const prevExtras = [...(host.extraSelections || [])];
-   const wasInSel = host.isCellSelected(col, row);
-   host.setSelection(col, row, e.shiftKey, {
-    addRange: isCtrlClickCopy,
-    keepExtras: Boolean(e.ctrlKey || e.metaKey)
-   });
-   if (isCtrlClickCopy) {
-    host._ctrlClickCandidate = {
-     col,
-     row,
-     key,
-     td,
-     wasInSelection: wasInSel,
-     moved: false,
-     prevAnchor,
-     prevFocus,
-     prevExtras
-    };
+   const isCtrlToggle = Boolean((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey);
+   if (isCtrlToggle && typeof host.toggleCellInSelection === 'function') {
+    const res = host.toggleCellInSelection(col, row);
+    if (res?.added) host.isDraggingSel = true;
+   } else if (isCtrlToggle) {
+    host.setSelection(col, row, false, {addRange: true, keepExtras: true});
+    host.isDraggingSel = true;
+   } else {
+    host.setSelection(col, row, e.shiftKey, {
+     keepExtras: Boolean(e.ctrlKey || e.metaKey)
+    });
+    if (!e.shiftKey) host.isDraggingSel = true;
    }
-   if (!e.shiftKey) host.isDraggingSel = true;
    host.shell?.focus({preventScroll: true});
   });
 
   td.addEventListener('dblclick', e => {
-   if (e.target.closest?.('.a-chk, .a-status-pill, .a-tbl-col-btn, .a-live-badge, .c-meta-bar, .c-meta-add, .c-meta-pill')) return;
+   if (
+    e.target.closest?.('.a-chk, .a-status-pill, .a-tbl-col-btn, .a-live-badge, .c-meta-bar, .c-meta-add, .c-meta-pill, .a-mv-pick, .a-ge-pill, .a-prob-chip')
+   )
+    return;
    e.preventDefault();
+   if (host._fxDirtyKey) {
+    host.commitFxEdit?.();
+   }
    host.setSelection(col, row, false);
    host.startInlineEdit(key);
   });
 
   td.addEventListener('contextmenu', e => openCellContextMenu(host, sheet, evalCells, col, row, key, e));
+ });
+
+ s.querySelectorAll('[data-cell-lock]').forEach(btn => {
+  btn.addEventListener('pointerdown', e => e.stopPropagation());
+  btn.addEventListener('click', e => {
+   e.stopPropagation();
+   host.openCellLockPopover?.(btn.dataset.cellLock);
+  });
+ });
+
+ s.querySelectorAll('[data-mv-branch]').forEach(btn => {
+  btn.addEventListener('pointerdown', e => e.stopPropagation());
+  btn.addEventListener('click', e => {
+   e.preventDefault();
+   e.stopPropagation();
+   host.collapseMultiverseCell(btn.dataset.mvKey, btn.dataset.mvBranch);
+  });
  });
 
  s.querySelectorAll('[data-insert-row-at]').forEach(btn => {
@@ -129,6 +175,16 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
     atCol: sheet.colCount,
     count: 1
    });
+ });
+ s.querySelector('[data-claim-my-row]')?.addEventListener('click', e => {
+  e.stopPropagation();
+  if (!sheet) return;
+  host.sendOp({
+   type: 'row:claimForMe',
+   sheetId: sheet.id,
+   name: host.me?.name || host.getAttribute('name') || 'Deltagare',
+   office: host.getAttribute('office') || ''
+  });
  });
  s.querySelector('[data-append-row]')?.addEventListener('click', e => {
   e.stopPropagation();
@@ -270,6 +326,14 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
   th.addEventListener('dblclick', e => {
    if (e.target.closest?.('.a-col-resize, .a-hdr-plus, .a-col-rename-input') || !sheet) return;
    e.preventDefault();
+   if (typeof th.getBoundingClientRect === 'function' && Number(e.clientX) > 0) {
+    const rect = th.getBoundingClientRect();
+    const prevHdr = th.previousElementSibling?.dataset?.colHdr;
+    if (rect.width > 0 && e.clientX - rect.left <= 4 && prevHdr !== undefined) {
+     host.autoFitColumnWidth(Number(prevHdr));
+     return;
+    }
+   }
    host.startColumnRename(Number(th.dataset.colHdr));
   });
   th.addEventListener('contextmenu', e => sheet && openColHeaderContextMenu(host, sheet, Number(th.dataset.colHdr), e));
@@ -338,6 +402,7 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
    host.autoFitColumnWidth(Number(handle.dataset.colResize));
   });
   handle.addEventListener('pointerdown', e => {
+   if (typeof e.button === 'number' && e.button !== 0) return;
    e.preventDefault();
    e.stopPropagation();
    if (!sheet || !host.canMutateDoc()) {
@@ -348,14 +413,20 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
    const scale = host.gridZoom || 1;
    const startX = e.clientX;
    const startW = sheet.columns?.[String(col)]?.width || 130;
-   const th = handle.closest('.a-col-hdr');
+   const th = s.querySelector(`[data-col-hdr="${col}"]`);
    const colSpec = s.querySelector(`col[data-col-spec="${col}"]`);
    const tableEl = s.querySelector('.a-table');
    const startTableW = tableEl ? parseFloat(tableEl.style.width) || tableEl.offsetWidth || 0 : 0;
    const startScaledW = Math.round(startW * scale);
    let lastW = startW;
+   let dragging = false;
    const onMove = mv => {
-    lastW = Math.max(36, Math.min(800, Math.round(startW + (mv.clientX - startX) / scale)));
+    const dx = mv.clientX - startX;
+    if (!dragging) {
+     if (Math.abs(dx) < 4) return;
+     dragging = true;
+    }
+    lastW = Math.max(36, Math.min(800, Math.round(startW + dx / scale)));
     const scaledW = Math.round(lastW * scale);
     if (colSpec) colSpec.style.width = `${scaledW}px`;
     if (th) {
@@ -365,19 +436,35 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
     }
     if (tableEl && startTableW > 0) tableEl.style.width = `${Math.max(200, startTableW - startScaledW + scaledW)}px`;
    };
-   const onUp = () => {
+   const cleanup = () => {
     globalThis.removeEventListener('pointermove', onMove);
     globalThis.removeEventListener('pointerup', onUp);
-    if (lastW !== startW)
+    globalThis.removeEventListener('pointercancel', cleanup);
+   };
+   const onUp = () => {
+    cleanup();
+    if (!dragging || lastW === startW) return;
+    const targetCols = resolveTargetColumnsForResize(host, sheet, col);
+    if (!targetCols.length) return;
+    if (targetCols.length > 1) {
      host.sendOp({
       type: 'col:update',
       sheetId: sheet.id,
-      col,
+      cols: targetCols,
       patch: {width: lastW}
      });
+    } else {
+     host.sendOp({
+      type: 'col:update',
+      sheetId: sheet.id,
+      col: targetCols[0],
+      patch: {width: lastW}
+     });
+    }
    };
    globalThis.addEventListener('pointermove', onMove);
    globalThis.addEventListener('pointerup', onUp);
+   globalThis.addEventListener('pointercancel', cleanup);
   });
  });
 
@@ -481,6 +568,7 @@ export function wireGridAndSheetEvents(host, s, sheet, evalCells) {
    if (host.editingChartRangeId) host.editingChartRangeId = null;
    host.selectedChartId = null;
    if (host.isTimeTraveling() && host.timelinePreviewDoc?.sheets?.[sid]) {
+    host.clearFxDirtyState?.();
     host.timelineSheetId = sid;
     host.timelinePreviewDoc = {
      ...host.timelinePreviewDoc,

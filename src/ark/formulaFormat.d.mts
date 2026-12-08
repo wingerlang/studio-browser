@@ -6,3 +6,12 @@ export declare function parseNumericInput(raw: any): {
 } | null;
 /** Formatera beräknat cellvärde enligt kolumntyp och metadata. */
 export declare function formatCellValue(value: any, colType?: string, colMeta?: {}): any;
+/**
+ * Tolkar Inline Multiversum (`100k | 160k`, `12,5 % | 18,5 %`, `120 kr | 180 kr`, `Bas | Hög`).
+ * Returnerar `null` för formler (`=...`), smarta objekt (`[[...]]`/`{{...}}`) och vanliga celler.
+ * @param {unknown} raw
+ * @returns {import('../types/ark.d.mts').MultiverseSpec & { currency?: string } | null}
+ */
+export declare function parseMultiverseSpec(raw: unknown): (import('../types/ark.d.mts').MultiverseSpec & {
+    currency?: string;
+}) | null;

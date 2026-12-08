@@ -1,6 +1,8 @@
 // Universell textformatering (Ctrl+B fetstil, Ctrl+I kursiv, Ctrl+U understruken, Alt+Shift+5 genomstruken)
 // för både inline-redigering (contenteditable/input/textarea) och markerade objekt i Concept-sviten.
 
+import {getDeepActiveElement} from './toolElementBase.mjs';
+
 const FORMAT_MARKERS = Object.freeze({
  bold: '**',
  italic: '*',
@@ -245,7 +247,7 @@ export function attachUniversalTextFormatShortcuts(targetRoot, {onObjectFormat =
    return;
   }
 
-  const candidate = path[0] instanceof Element ? path[0] : targetRoot.activeElement;
+  const candidate = path[0] instanceof Element ? path[0] : getDeepActiveElement(targetRoot);
   if (candidate && isPlainTextInputEl(candidate)) {
    // Tillåt Ark att formatera hela cellen om vi bara navigerar rutnätet och inte aktivt textredigerar
    const ok = applyFormatToEditableElement(candidate, kind);

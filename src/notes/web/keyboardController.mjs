@@ -383,14 +383,80 @@ export function bindNotesBulkWrap(el, wrap, ids, viewMode, pageToTransferItems) 
    el.render();
   } else if (act === 'delete') {
    if (viewMode === 'keep') {
-    for (const pid of ids) el.sendOp({type: 'page:archive', pageId: pid});
+    const prevActivePageId = el.doc?.activePageId;
+    const deleted = [];
+    for (const pid of ids) {
+     const snap = el.doc?.pages?.[pid];
+     if (!snap) continue;
+     const before = el.doc;
+     el.sendOp({type: 'page:delete', pageId: pid}, {skipHistory: true});
+     if (el.doc !== before && !el.doc?.pages?.[pid]) deleted.push(structuredClone(snap));
+    }
+    if (deleted.length && el.history) {
+     el.history.push({
+      label: deleted.length > 1 ? `Ta bort ${deleted.length} kort` : 'Ta bort kort',
+      undo: () => {
+       let changed = false;
+       for (const snap of deleted) {
+        if (
+         el.sendOp(
+          {type: 'page:add', ...structuredClone(snap), id: snap.id, restore: true, preserveActivePage: snap.id !== prevActivePageId},
+          {skipHistory: true}
+         )
+        ) {
+         changed = true;
+        }
+       }
+       return changed;
+      },
+      redo: () => {
+       let changed = false;
+       for (const snap of deleted) {
+        if (el.sendOp({type: 'page:delete', pageId: snap.id}, {skipHistory: true})) changed = true;
+       }
+       return changed;
+      }
+     });
+    }
     el.selectedIds = new Set();
    } else {
     const pageId = el.doc?.activePageId;
-    if (pageId) for (const bid of ids) el.sendOp({type: 'block:delete', pageId, blockId: bid});
+    const blocks = pageId ? el.doc?.pages?.[pageId]?.blocks || [] : [];
+    const targets = ids
+     .map(bid => ({index: blocks.findIndex(b => b.id === bid), blk: blocks.find(b => b.id === bid)}))
+     .filter(item => item.index >= 0 && item.blk)
+     .sort((a, b) => a.index - b.index);
+    const deleted = [];
+    if (pageId) {
+     for (const {index, blk} of targets) {
+      const before = el.doc;
+      el.sendOp({type: 'block:delete', pageId, blockId: blk.id}, {skipHistory: true});
+      if (el.doc !== before) deleted.push({index, blk: structuredClone(blk)});
+     }
+    }
+    if (deleted.length && el.history) {
+     el.history.push({
+      label: deleted.length > 1 ? `Ta bort ${deleted.length} block` : 'Ta bort block',
+      undo: () => {
+       let changed = false;
+       for (const {index, blk} of deleted) {
+        if (el.sendOp({type: 'block:add', pageId, ...structuredClone(blk), index}, {skipHistory: true})) changed = true;
+       }
+       return changed;
+      },
+      redo: () => {
+       let changed = false;
+       for (const {blk} of deleted) {
+        if (el.sendOp({type: 'block:delete', pageId, blockId: blk.id}, {skipHistory: true})) changed = true;
+       }
+       return changed;
+      }
+     });
+    }
     el.selectedBlockIds = new Set();
    }
    el.render();
+   el.syncHistoryButtons?.();
   } else if (act === 'to-board' || act === 'to-deck') {
    const targetTool = act === 'to-board' ? 'whiteboard' : 'deck';
    const items = [];

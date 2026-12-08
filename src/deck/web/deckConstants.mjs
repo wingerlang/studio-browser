@@ -1,6 +1,7 @@
 // Konstanter och rena hjälpfunktioner för Concept | Deck.
 
 import {toolShortName} from '../../suite/tokens.mjs';
+import {DECK_CHART_PRESETS} from '../animatedCharts.mjs';
 
 export const EDITABLE_CE_SEL = '[contenteditable="true"], [contenteditable="plaintext-only"]';
 
@@ -10,7 +11,11 @@ export const FREE_BLOCK_KIND_LABELS = {
  text: 'T',
  bullet: '•',
  quote: '”',
- badge: '◆'
+ badge: '◆',
+ image: '🖼',
+ audio: '🔊',
+ video: '🎬',
+ file: '📎'
 };
 
 export const SMART_SLIDE_PRESETS = {
@@ -39,6 +44,30 @@ export const SMART_SLIDE_PRESETS = {
  quote: {layout: 'quote', title: 'Citat', body: 'Vad är viktigast härnäst?', quoteAuthor: 'Facilitator'},
  embed: {layout: 'embed', title: 'Live-verktyg', embedTool: 'pulse', embedRoomId: ''},
  'source-view': {layout: 'source-view', title: 'Live Source', subtitle: 'Kopplad vy från Concept | Source'},
+ 'chart-bar': {
+  layout: 'chart',
+  title: 'Tillväxt per kvartal',
+  subtitle: 'Animerat stapeldiagram',
+  chart: {...DECK_CHART_PRESETS.growth, items: DECK_CHART_PRESETS.growth.items.map(it => ({...it}))}
+ },
+ 'chart-line': {
+  layout: 'chart',
+  title: 'Utveckling över tid',
+  subtitle: 'Animerad trendkurva',
+  chart: {...DECK_CHART_PRESETS.trend, items: DECK_CHART_PRESETS.trend.items.map(it => ({...it}))}
+ },
+ 'chart-donut': {
+  layout: 'chart',
+  title: 'Fördelning per område',
+  subtitle: 'Animerat ringdiagram',
+  chart: {...DECK_CHART_PRESETS.mix, items: DECK_CHART_PRESETS.mix.items.map(it => ({...it}))}
+ },
+ 'chart-radial': {
+  layout: 'chart',
+  title: 'Måluppfyllelse',
+  subtitle: 'Animerade målringar',
+  chart: {...DECK_CHART_PRESETS.goals, items: DECK_CHART_PRESETS.goals.items.map(it => ({...it}))}
+ },
  title: {layout: 'title', title: 'Ny rubrikslide', subtitle: 'Underrubrik'}
 };
 
@@ -53,7 +82,9 @@ export const LAYOUT_LABELS = {
  spotlight: 'Event-spotlight',
  'qa-live': 'Frågor? (Live Q&A)',
  'kpi-digest': 'Siffror & KPI-kort',
- 'source-view': 'Live Source (Galleri / Kort)'
+ 'source-view': 'Live Source (Galleri / Kort)',
+ chart: 'Animerad graf',
+ canvas: 'Fri canvas (PowerPoint)'
 };
 
 export const EVENT_SOURCE_LABELS = {
@@ -162,8 +193,9 @@ export function collectEmbedRoomCandidates({catalogLinks = [], liveDocs = [], cu
 
 /**
  * Beräknar atomär `slide.moveBlocks`-operation vid piltangents-nudge av markerade block.
+ * @param {{ slide?: Record<string, unknown> | null, selectedBlockIds?: Set<string> | null, key?: string, stepPx?: number, slideRect?: DOMRect | { width?: number, height?: number } | null }} [opts]
  */
-export function computeNudgeMoveBlocksOp({slide, selectedBlockIds, key, stepPx = 1, slideRect = null} = {}) {
+export function computeNudgeMoveBlocksOp({slide = null, selectedBlockIds = null, key = '', stepPx = 1, slideRect = null} = {}) {
  if (!slide || !(selectedBlockIds instanceof Set) || selectedBlockIds.size === 0) return null;
  const dxPx = key === 'ArrowLeft' ? -stepPx : key === 'ArrowRight' ? stepPx : 0;
  const dyPx = key === 'ArrowUp' ? -stepPx : key === 'ArrowDown' ? stepPx : 0;

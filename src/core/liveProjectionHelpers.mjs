@@ -1,7 +1,7 @@
 // Hjälpare för radplanering, formelomskrivning, kolumnmetadata och riktad diff i liveProjection (T-1768).
 // Ren ESM utan Node-beroenden; hålls < 500 rader.
 
-import {pruneItemMeta} from './itemMeta.mjs';
+import {isItemMetaOpType, pruneItemMeta} from './itemMeta.mjs';
 import {cellKey, parseCellKey} from '../ark/formula.mjs';
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
@@ -191,6 +191,7 @@ export function resolveArkMetaOpRow(arkOp) {
 /** Returnerar berörda cellnycklar för riktade Ark-operationer (`null` = full radsynk). */
 export function extractTouchedKeysFromArkOp(arkOp) {
  if (!arkOp || typeof arkOp !== 'object') return null;
+ if (isItemMetaOpType(arkOp.type)) return new Set();
  if ((arkOp.type === 'cell:set' || arkOp.type === 'cell:toggleCheckbox') && arkOp.key) {
   const canon = parseCellKey(arkOp.key)?.key;
   return canon ? new Set([canon]) : null;

@@ -1,13 +1,23 @@
 // Snabba 1-klicksdiagram för Concept | Ark (stapel, liggande, linje, yta, cirkel) med ren SVG utan externa beroenden.
 
 import {getStudioTheme} from '../suite/themes.mjs';
+import {
+ ARK_CHART_DEFAULT_HEIGHT,
+ ARK_CHART_DEFAULT_WIDTH,
+ applyChartExtraSeries,
+ computeDefaultChartFrame,
+ computeDockChartSvgSize,
+ inspectChartRangeColumns,
+ normalizeChartLayout
+} from './chartRangeHelpers.mjs';
 import {cellKey, colIndexToLabel, evaluateWorkbook, parseNumericInput, parseRangeRef} from './formula.mjs';
+import {applyMultiverseToChartDataset, renderChartShadowSvg} from './multiverse.mjs';
 import {findContiguousDataBounds, findTableAtCell, parseTableBounds} from './tables.mjs';
+
+export {ARK_CHART_DEFAULT_HEIGHT, ARK_CHART_DEFAULT_WIDTH, computeDefaultChartFrame, computeDockChartSvgSize, inspectChartRangeColumns, normalizeChartLayout};
 
 export const ARK_CHART_TYPES = Object.freeze(['bar', 'hbar', 'line', 'area', 'donut']);
 export const ARK_CHART_PLACEMENTS = Object.freeze(['overlay', 'dock']);
-export const ARK_CHART_DEFAULT_WIDTH = 440;
-export const ARK_CHART_DEFAULT_HEIGHT = 270;
 
 export const ARK_CHART_TYPE_LABELS = Object.freeze({
  bar: 'Stapel',
@@ -37,73 +47,6 @@ export function getThemeSeriesColors(themeId = null) {
 }
 
 const safeStr = v => (v === null || v === undefined ? '' : String(v));
-
-function clampFinite(val, min, max) {
- const n = Number(val);
- if (!Number.isFinite(n)) return null;
- return Math.max(min, Math.min(max, Math.round(n)));
-}
-
-/** Normalisera placering och storlek (overlay/dock, x, y, width, height) för ett Ark-diagram. */
-export function normalizeChartLayout(input = {}, existing = null) {
- const placement = input?.placement === 'dock' ? 'dock' : input?.placement === 'overlay' ? 'overlay' : existing?.placement === 'dock' ? 'dock' : 'overlay';
- const width = clampFinite(input?.width, 260, 1100) ?? clampFinite(existing?.width, 260, 1100) ?? ARK_CHART_DEFAULT_WIDTH;
- const height = clampFinite(input?.height, 190, 760) ?? clampFinite(existing?.height, 190, 760) ?? ARK_CHART_DEFAULT_HEIGHT;
- const x =
-  input?.x !== undefined && input?.x !== null
-   ? clampFinite(input.x, 0, 6000)
-   : existing?.x !== undefined && existing?.x !== null
-     ? clampFinite(existing.x, 0, 6000)
-     : null;
- const y =
-  input?.y !== undefined && input?.y !== null
-   ? clampFinite(input.y, 0, 12000)
-   : existing?.y !== undefined && existing?.y !== null
-     ? clampFinite(existing.y, 0, 12000)
-     : null;
- return {
-  placement,
-  width,
-  height,
-  ...(x !== null ? {x} : {}),
-  ...(y !== null ? {y} : {})
- };
-}
-
-/** Beräkna en smart standardposition ovanpå bladet intill diagrammets cellområde. */
-export function computeDefaultChartFrame(sheet, rangeStr, {colLeft = [], rowTop = [], existingCount = 0} = {}) {
- const offset = Math.max(0, Math.trunc(Number(existingCount) || 0));
- const parsed = rangeStr ? parseRangeRef(rangeStr, sheet?.name) : null;
- if (!parsed) {
-  return {
-   x: 64 + 24 * offset,
-   y: 48 + 24 * offset,
-   width: ARK_CHART_DEFAULT_WIDTH,
-   height: ARK_CHART_DEFAULT_HEIGHT
-  };
- }
- const {start, end} = parsed;
- const colCount = sheet?.colCount || 10;
- const preferBelow = end.col >= Math.max(1, colCount - 2);
- if (preferBelow) {
-  const rawX = colLeft[start.col] ?? 44 + start.col * 130;
-  const rawY = rowTop[end.row + 1] ?? 28 + (end.row + 1) * 29;
-  return {
-   x: Math.max(52, Math.round(rawX + 20 * offset)),
-   y: Math.round(rawY + 14 + 20 * offset),
-   width: ARK_CHART_DEFAULT_WIDTH,
-   height: ARK_CHART_DEFAULT_HEIGHT
-  };
- }
- const rawX = colLeft[end.col + 1] ?? 44 + (end.col + 1) * 130;
- const rawY = rowTop[start.row] ?? 28 + start.row * 29;
- return {
-  x: Math.round(rawX + 16 + 24 * offset),
-  y: Math.max(34, Math.round(rawY + 24 * offset)),
-  width: ARK_CHART_DEFAULT_WIDTH,
-  height: ARK_CHART_DEFAULT_HEIGHT
- };
-}
 
 function escSvg(s) {
  return String(s ?? '')
@@ -211,8 +154,6 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
 
  const hasHeaderRow = r2 > r1;
  const dataStartRow = hasHeaderRow ? r1 + 1 : r1;
-
- // Identifiera vilka kolumner i [c1..c2] som är numeriska vs etikettkolumn
  const colInfo = [];
  for (let c = c1; c <= c2; c++) {
   let numHits = 0;
@@ -239,27 +180,7 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
   });
  }
 
- let labelCol = colInfo.find(ci => !ci.isNumeric)?.col ?? null;
- let valueCols = colInfo.filter(ci => ci.isNumeric && ci.col !== labelCol);
- if (valueCols.length === 0 && colInfo.length > 0) {
-  // Om alla kolumner är tal eller om bara en kolumn valts, ta sista kolumnen som värdeserie
-  if (colInfo.length >= 2) {
-   labelCol = colInfo[0].col;
-   valueCols = colInfo.slice(1);
-  } else {
-   valueCols = [colInfo[0]];
-  }
- }
-
  const paletteColors = getThemeSeriesColors(themeId);
- const labels = [];
- const series = valueCols.map((vc, idx) => ({
-  name: vc.name,
-  color: paletteColors[idx % paletteColors.length],
-  values: [],
-  cellKeys: []
- }));
-
  const toNum = (col, row) => {
   const k = cellKey(col, row);
   const rec = evalCells[k];
@@ -268,31 +189,73 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
   return p && p.kind !== 'boolean' ? p.numeric : 0;
  };
 
- for (let r = dataStartRow; r <= r2; r++) {
-  let rowHasAny = false;
-  for (let c = c1; c <= c2; c++) {
-   if (safeStr(evalCells[cellKey(c, r)]?.display ?? sheet.cells?.[cellKey(c, r)]?.raw).trim() !== '') {
-    rowHasAny = true;
-    break;
+ const labels = [];
+ let series = [];
+
+ if (chart.switchRowsCols && colInfo.length >= 2 && r2 >= dataStartRow) {
+  const numericCols = colInfo.slice(1).filter(ci => ci.isNumeric);
+  const valueCols = numericCols.length ? numericCols : colInfo.slice(1);
+  for (const vc of valueCols) labels.push(vc.name);
+  let seriesIdx = 0;
+  for (let r = dataStartRow; r <= r2; r++) {
+   const rowName = safeStr(evalCells[cellKey(c1, r)]?.display ?? sheet.cells?.[cellKey(c1, r)]?.raw).trim() || `Rad ${r + 1}`;
+   series.push({
+    name: rowName,
+    color: paletteColors[seriesIdx % paletteColors.length],
+    values: valueCols.map(vc => toNum(vc.col, r)),
+    cellKeys: valueCols.map(vc => cellKey(vc.col, r))
+   });
+   seriesIdx++;
+  }
+ } else {
+  const hasExplicitLabelCol = Number.isInteger(Number(chart.labelCol)) && Number(chart.labelCol) >= c1 && Number(chart.labelCol) <= c2;
+  let labelCol = hasExplicitLabelCol ? Number(chart.labelCol) : (colInfo.find(ci => !ci.isNumeric)?.col ?? null);
+  const explicitValCols = Array.isArray(chart.valueCols) ? colInfo.filter(ci => chart.valueCols.includes(ci.col) && ci.col !== labelCol) : null;
+  let valueCols = explicitValCols && explicitValCols.length > 0 ? explicitValCols : colInfo.filter(ci => ci.isNumeric && ci.col !== labelCol);
+  if (valueCols.length === 0 && colInfo.length > 0) {
+   if (colInfo.length >= 2) {
+    if (labelCol === null) labelCol = colInfo[0].col;
+    valueCols = colInfo.filter(ci => ci.col !== labelCol);
+   } else {
+    valueCols = [colInfo[0]];
    }
   }
-  if (!rowHasAny) continue;
 
-  const lbl =
-   labelCol !== null ? safeStr(evalCells[cellKey(labelCol, r)]?.display ?? sheet.cells?.[cellKey(labelCol, r)]?.raw).trim() || `Rad ${r + 1}` : `Rad ${r + 1}`;
-  labels.push(lbl);
-  valueCols.forEach((vc, idx) => {
-   series[idx].values.push(toNum(vc.col, r));
-   series[idx].cellKeys.push(cellKey(vc.col, r));
-  });
+  series = valueCols.map((vc, idx) => ({
+   name: vc.name,
+   color: paletteColors[idx % paletteColors.length],
+   values: [],
+   cellKeys: []
+  }));
+
+  for (let r = dataStartRow; r <= r2; r++) {
+   let rowHasAny = false;
+   for (let c = c1; c <= c2; c++) {
+    if (safeStr(evalCells[cellKey(c, r)]?.display ?? sheet.cells?.[cellKey(c, r)]?.raw).trim() !== '') {
+     rowHasAny = true;
+     break;
+    }
+   }
+   if (!rowHasAny) continue;
+
+   const lbl =
+    labelCol !== null ? safeStr(evalCells[cellKey(labelCol, r)]?.display ?? sheet.cells?.[cellKey(labelCol, r)]?.raw).trim() || `Rad ${r + 1}` : `Rad ${r + 1}`;
+   labels.push(lbl);
+   valueCols.forEach((vc, idx) => {
+    series[idx].values.push(toNum(vc.col, r));
+    series[idx].cellKeys.push(cellKey(vc.col, r));
+   });
+  }
  }
+
+ applyChartExtraSeries({labels, series, extras: chart.extraSeries, sheet, evalCells, toNum, paletteColors});
 
  const allVals = series.flatMap(s => s.values);
  const min = allVals.length ? Math.min(0, ...allVals) : 0;
  const max = allVals.length ? Math.max(0, ...allVals) : 0;
  const sumFirst = series[0]?.values?.reduce((a, b) => a + b, 0) ?? 0;
 
- return {
+ return applyMultiverseToChartDataset(doc, sid, {
   sheetId: sid,
   labels,
   series,
@@ -300,7 +263,7 @@ export function extractChartDataset(doc, sheetId, chart, {themeId = null} = {}) 
   max,
   sumFirst,
   isEmpty: labels.length === 0 || series.length === 0
- };
+ });
 }
 
 /** Rendera ren, kontraststark SVG för 5 diagramtyper (`bar`, `hbar`, `line`, `area`, `donut`). */
@@ -309,7 +272,7 @@ export function renderChartSvg(
  {type = 'bar', width = 520, height = 220, showValues = true, themeMode = 'dark', themeId = null, interactive = false} = {}
 ) {
  if (!dataset || dataset.isEmpty) {
-  return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Tomt diagram"><text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="currentColor" opacity="0.55" font-size="12">Markera rader med siffror för att rita diagram</text></svg>`;
+  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="a-chart-svg" role="img" aria-label="Tomt diagram"><text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="currentColor" opacity="0.55" font-size="12">Markera rader med siffror för att rita diagram</text></svg>`;
  }
 
  const theme = themeId ? getStudioTheme(themeId) : null;
@@ -325,7 +288,7 @@ export function renderChartSvg(
   const items = labels.map((lbl, i) => ({lbl, val: Math.max(0, s0.values[i] || 0), color: slicePalette[i % slicePalette.length]})).filter(x => x.val > 0);
   const total = items.reduce((a, b) => a + b.val, 0);
   if (total <= 0) {
-   return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg"><text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="${mutedColor}" font-size="12">Inga positiva värden för cirkeldiagram</text></svg>`;
+   return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="a-chart-svg"><text x="${width / 2}" y="${height / 2}" text-anchor="middle" fill="${mutedColor}" font-size="12">Inga positiva värden för cirkeldiagram</text></svg>`;
   }
   const cx = Math.round(width * 0.32);
   const cy = Math.round(height * 0.5);
@@ -366,7 +329,7 @@ export function renderChartSvg(
    return `<rect x="${legX}" y="${ly - 9}" width="10" height="10" rx="2" fill="${it.color}"/><text x="${legX + 16}" y="${ly}" fill="${inkColor}" font-size="11">${escSvg(shortLbl)} (${pct}%)</text>`;
   });
 
-  return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Cirkeldiagram">${paths.join('')}<text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="${mutedColor}" font-size="10">TOTALT</text><text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="${inkColor}" font-weight="700" font-size="13">${escSvg(fmtSvNum(total))}</text>${legendItems.join('')}</svg>`;
+  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="a-chart-svg" role="img" aria-label="Cirkeldiagram">${paths.join('')}<text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="${mutedColor}" font-size="10">TOTALT</text><text x="${cx}" y="${cy + 13}" text-anchor="middle" fill="${inkColor}" font-weight="700" font-size="13">${escSvg(fmtSvNum(total))}</text>${legendItems.join('')}</svg>`;
  }
 
  if (type === 'hbar') {
@@ -392,7 +355,7 @@ export function renderChartSvg(
      : '';
    return `<text x="${padL - 8}" y="${(y + barH * 0.72).toFixed(1)}" text-anchor="end" fill="${mutedColor}" font-size="11">${escSvg(shortLbl)}</text><rect${dragAttrs} x="${padL}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="${s0.color}"><title>${escSvg(lbl)}: ${escSvg(fmtSvNum(val))}</title></rect>${showValues ? `<text x="${(padL + w + 5).toFixed(1)}" y="${(y + barH * 0.72).toFixed(1)}" fill="${inkColor}" font-size="10.5">${escSvg(fmtSvNum(val))}</text>` : ''}`;
   });
-  return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Liggande stapeldiagram" data-chart-type="hbar" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="0" data-plot-max="${span}" data-svg-w="${width}" data-svg-h="${height}">${items.join('')}</svg>`;
+  return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="a-chart-svg" role="img" aria-label="Liggande stapeldiagram" data-chart-type="hbar" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="0" data-plot-max="${span}" data-svg-w="${width}" data-svg-h="${height}">${items.join('')}${renderChartShadowSvg(dataset, {type, labels, padL, padT, plotW, plotH, span, barH, rowStep})}</svg>`;
  }
 
  // Stapel, Linje & Yta
@@ -479,6 +442,8 @@ export function renderChartSvg(
  }
 
  // X-etiketter
+ const shadowSvg = renderChartShadowSvg(dataset, {type, labels, padL, padT, plotW, plotH, zeroY, yFor, stepX, count});
+ if (shadowSvg) parts.push(shadowSvg);
  const maxLabels = Math.max(2, Math.floor(plotW / 64));
  const skipEvery = Math.max(1, Math.ceil(count / maxLabels));
  labels.forEach((lbl, li) => {
@@ -488,5 +453,5 @@ export function renderChartSvg(
   parts.push(`<text x="${x.toFixed(1)}" y="${height - 10}" text-anchor="middle" fill="${mutedColor}" font-size="10">${escSvg(shortLbl)}</text>`);
  });
 
- return `<svg viewBox="0 0 ${width} ${height}" class="a-chart-svg" role="img" aria-label="Diagram" data-chart-type="${escSvg(type)}" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="${plotMin}" data-plot-max="${plotMax}" data-svg-w="${width}" data-svg-h="${height}">${parts.join('')}</svg>`;
+ return `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="a-chart-svg" role="img" aria-label="Diagram" data-chart-type="${escSvg(type)}" data-plot-pad-l="${padL}" data-plot-pad-t="${padT}" data-plot-w="${plotW}" data-plot-h="${plotH}" data-plot-min="${plotMin}" data-plot-max="${plotMax}" data-svg-w="${width}" data-svg-h="${height}">${parts.join('')}</svg>`;
 }

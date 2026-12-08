@@ -1,5 +1,6 @@
 // Vad-händer-om-simulator, Målsök (Goal Seek), scenarier, sandlådegrenar och widget-läge för Concept | Ark.
 
+import {iconSvg} from '../../suite/icons.mjs';
 import {escHtml, renderThemeBackdrop} from '../../suite/tokens.mjs';
 import {computeProposalSemanticDiff} from '../assertions.mjs';
 import {traceCellLineage} from '../deps.mjs';
@@ -425,7 +426,7 @@ export function acceptProposalBranch(host, id) {
  host.proposalPreviewDoc = null;
  host._evalDocRef = null;
  host.sendOp({type: 'proposal:accept', id});
- host.showToast('Förslag verkställt ✓ (Ctrl+Z ångrar)');
+ host.showToast('Förslag verkställt (Ctrl+Z ångrar)');
 }
 
 export function discardProposalBranch(host, id) {
@@ -462,7 +463,7 @@ export function renderWidgetModeHtml(host, themeId) {
   <div class="a-widget-embed">
    <div class="a-widget-embed-head">
     <strong style="font-size:14px">◈ ${escHtml(payload.title)}</strong>
-    <span style="font-size:11px;opacity:.75">${guest ? '🌐 Publikt läge' : '🔒 Org-vy'}</span>
+    <span style="font-size:11px;opacity:.75">${iconSvg(guest ? 'globe' : 'lock', {size: 12})}<span>${guest ? 'Publikt läge' : 'Org-vy'}</span></span>
    </div>
    ${
     hasSwitcher
@@ -481,7 +482,7 @@ export function renderWidgetModeHtml(host, themeId) {
         payload.scenarios.length
          ? 'Välj scenario ovan för att se live-uppdatering i modellen.'
          : guest
-           ? '🔒 Endast publikt godkända kalkylreglage visas här.'
+           ? 'Endast publikt godkända kalkylreglage visas här.'
            : 'Öppna ◈ Scenarier i Ark för att fästa interaktiva reglage eller KPI-kort här.'
        }</div>`
    }

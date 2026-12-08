@@ -6,6 +6,7 @@ import {sanitizeCssColor, sanitizeImageUrl} from '../core/sanitize.mjs';
 import {createBaseDocMeta} from '../protocol/modelPrimitives.mjs';
 import {getHostAdapter} from '../suite/hostAdapter.mjs';
 import {applyLiveWidgetUpdate} from '../suite/liveWidgets.mjs';
+import {resolveConcurrentEmptyBlockEdit} from './collabGuard.mjs';
 
 export const NOTES_TEMPLATES = ['blank', 'meeting_notes', 'project_keep'];
 export const NOTES_VIEW_MODES = ['keep', 'notebook'];
@@ -392,15 +393,18 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
   case 'section:add': {
    if (!canAddNotes(next, actor)) return doc;
    const id = op.id || nextId('sec');
-   const order = Object.keys(next.sections || {}).length;
+   if (next.sections?.[id]) return doc;
+   const order = isAdmin && Number.isFinite(Number(op.order)) ? Number(op.order) : Object.keys(next.sections || {}).length;
    next.sections[id] = {
     id,
     title: String(op.title ?? 'Ny sektion').trim() || 'Ny sektion',
     color: sanitizeCssColor(op.color, '#a5d8ff'),
     order,
-    createdAt: now
+    createdAt: isAdmin && Number.isFinite(Number(op.createdAt)) ? Number(op.createdAt) : now
    };
-   next.activeSectionId = id;
+   if (!op.preserveActiveSection || !next.activeSectionId || !next.sections?.[next.activeSectionId]) {
+    next.activeSectionId = id;
+   }
    return next;
   }
   case 'section:update': {
@@ -428,27 +432,37 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
   case 'page:add': {
    if (!canAddNotes(next, actor)) return doc;
    const id = op.id || nextId('page');
+   if (next.pages?.[id]) return doc;
+   const allowAuthorOverride = isAdmin || (Boolean(actor?.id) && op.authorId === actor.id);
+   const canRestore = Boolean(op.restore && (isAdmin || !op.authorId || (Boolean(actor?.id) && op.authorId === actor.id)));
    const sectionId = op.sectionId && next.sections?.[op.sectionId] ? op.sectionId : next.activeSectionId || Object.keys(next.sections)[0];
-   const order = Object.values(next.pages || {}).length;
+   const order = canRestore && Number.isFinite(Number(op.order)) ? Number(op.order) : Object.values(next.pages || {}).length;
    const blocks =
-    Array.isArray(op.blocks) && op.blocks.length > 0 ? op.blocks.map(normalizeBlockData) : [{id: nextId('blk'), kind: 'paragraph', text: safeStr(op.text)}];
+    Array.isArray(op.blocks) && (op.blocks.length > 0 || canRestore)
+     ? op.blocks.map(normalizeBlockData)
+     : [{id: nextId('blk'), kind: 'paragraph', text: safeStr(op.text)}];
    const tags = Array.isArray(op.tags) ? op.tags.map(normalizeTag).filter(Boolean) : [];
-   next.pages[id] = {
+   const cleanMeta = pruneItemMeta(op.meta);
+   const pageObj = {
     id,
     sectionId,
-    title: safeStr(op.title).trim() || 'Ny anteckning',
+    title: canRestore && typeof op.title === 'string' ? op.title : safeStr(op.title).trim() || 'Ny anteckning',
     color: sanitizeCssColor(op.color, '#fff3a8'),
     tags,
     pinned: Boolean(op.pinned),
-    archived: false,
+    archived: isAdmin && canRestore ? Boolean(op.archived) : false,
     order,
-    authorId: actor?.id || 'anon',
-    authorName: actor?.name || 'Deltagare',
-    createdAt: now,
-    updatedAt: now,
+    authorId: allowAuthorOverride && typeof op.authorId === 'string' && op.authorId ? op.authorId : actor?.id || 'anon',
+    authorName: allowAuthorOverride && typeof op.authorName === 'string' && op.authorName ? op.authorName : actor?.name || 'Deltagare',
+    createdAt: canRestore && Number.isFinite(Number(op.createdAt)) ? Number(op.createdAt) : now,
+    updatedAt: canRestore && Number.isFinite(Number(op.updatedAt)) ? Number(op.updatedAt) : now,
     blocks
    };
-   next.activePageId = id;
+   if (cleanMeta) pageObj.meta = cleanMeta;
+   next.pages[id] = pageObj;
+   if (!op.preserveActivePage || !next.activePageId || !next.pages?.[next.activePageId]) {
+    next.activePageId = id;
+   }
    return next;
   }
   case 'page:update': {
@@ -511,15 +525,21 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    const targetPageId = op.pageId || next.activePageId || Object.keys(next.pages || {})[0];
    const page = targetPageId ? next.pages?.[targetPageId] : null;
    if (!page || !canEditNotes(next, actor, page)) return doc;
+   const id = op.id || nextId('blk');
+   if (op.id && page.blocks.some(b => b.id === id)) return doc;
    const kind = NOTES_BLOCK_KINDS.includes(op.kind) ? op.kind : 'paragraph';
    const block = {
-    id: op.id || nextId('blk'),
+    id,
     kind,
-    authorId: safeStr(actor?.id),
-    authorName: safeStr(actor?.name),
-    updatedById: safeStr(actor?.id),
-    updatedByName: safeStr(actor?.name)
+    authorId: isAdmin && typeof op.authorId === 'string' && op.authorId ? op.authorId : safeStr(actor?.id),
+    authorName: isAdmin && typeof op.authorName === 'string' && op.authorName ? op.authorName : safeStr(actor?.name),
+    updatedById: isAdmin && typeof op.updatedById === 'string' && op.updatedById ? op.updatedById : safeStr(actor?.id),
+    updatedByName: isAdmin && typeof op.updatedByName === 'string' && op.updatedByName ? op.updatedByName : safeStr(actor?.name)
    };
+   const cleanMeta = pruneItemMeta(op.meta);
+   if (cleanMeta) block.meta = cleanMeta;
+   if (isAdmin && op.security && typeof op.security === 'object') block.security = structuredClone(op.security);
+   if (isAdmin && op.depthTier !== undefined && op.depthTier !== null && op.depthTier !== '') block.depthTier = op.depthTier;
    if (op.liveRef && typeof op.liveRef === 'object') block.liveRef = {...op.liveRef};
    if (kind === 'heading') {
     block.level = op.level === 2 ? 2 : 1;
@@ -547,6 +567,7 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
    } else if (kind === 'embed') {
     block.embedTool = op.embedTool || 'pulse';
     block.embedRoomId = safeStr(op.embedRoomId);
+    if (op.embedTitle !== undefined) block.embedTitle = safeStr(op.embedTitle);
     block.text = safeStr(op.text);
    } else if (kind === 'image') {
     block.imageUrl = sanitizeNoteImageUrl(op.imageUrl);
@@ -565,6 +586,17 @@ export function applyNotesOp(doc, op, actor = {id: 'anon', name: 'Deltagare', ro
   case 'block:update': {
    const page = next.pages?.[op.pageId];
    if (!page || !canEditNotes(next, actor, page)) return doc;
+   const forkRes = resolveConcurrentEmptyBlockEdit(page, op, actor, now);
+   if (forkRes.forked) {
+    next.lastAutoFork = {
+     actorId: safeStr(actor?.id),
+     pageId: op.pageId,
+     fromBlockId: forkRes.fromBlockId,
+     newBlockId: forkRes.newBlockId,
+     at: now
+    };
+    return next;
+   }
    const block = page.blocks.find(b => b.id === op.blockId);
    if (!block) return doc;
    if (op.kind && NOTES_BLOCK_KINDS.includes(op.kind)) block.kind = op.kind;
